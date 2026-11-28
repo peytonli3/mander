@@ -229,7 +229,7 @@ def _state(name, fips, abbr, crs, pop, chambers, ensemble, **extra):
         },
         "official_parser": "fec",
         "official_results_source": "FEC, Official 2024 Presidential General Election Results",
-        "precinct_shapes": "blocks", "water_contiguity_m": 2_000, "enacted_contiguity": True,
+        "precinct_shapes": "blocks", "fill_holes": True, "water_contiguity_m": 2_000, "enacted_contiguity": True,
         "ensemble": {"n_plans": 1000, "engine": "rust", "chains": 16, **ensemble},
         "optimize": {**STATES["NC"]["optimize"], "steps": {ch: 200_000 for ch in chambers}},
         "chambers": chambers, **extra,

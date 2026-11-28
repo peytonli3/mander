@@ -179,7 +179,7 @@ def assign_blocks(blocks, prec, log):
     return j[["GEOID20", "POP20", "ALAND20", "pid"]]
 
 
-def shapes_from_blocks(prec, blocks, bl, log):
+def shapes_from_blocks(prec, blocks, bl, log, fill_holes=False):
     """Rebuild each precinct's shape as the union of the land blocks assigned to it (votes unchanged).
 
     Some precinct files (NYT New York City) leave gaps along streets, highways and parks, so true
@@ -203,6 +203,29 @@ def shapes_from_blocks(prec, blocks, bl, log):
                 rest = _polygonal(shapely.make_valid(shapely.difference(geoms[i], shapely.union_all(geoms[hit]))))
                 geoms[i] = rest if not rest.is_empty else geoms[i]
     geoms = np.array([_polygonal(shapely.make_valid(x)) for x in geoms], dtype=object)
+    if fill_holes:
+        # lakes and ponds (water blocks) leave holes inside precincts: fill each precinct's holes, except
+        # where another precinct sits inside one (an enclave keeps its own shape)
+        filled = np.array([shapely.union_all([shapely.Polygon(p.exterior) for p in shapely.get_parts(x)])
+                           if not x.is_empty else x for x in geoms], dtype=object)
+        tree = shapely.STRtree(geoms)
+        a_idx, b_idx = tree.query(filled, predicate="intersects")
+        others = {}
+        for i, j in zip(a_idx.tolist(), b_idx.tolist()):
+            if i != j:
+                others.setdefault(i, []).append(j)
+        n_filled = 0
+        for i in range(len(geoms)):
+            if shapely.area(filled[i]) - shapely.area(geoms[i]) < 1.0:
+                continue
+            g = filled[i]
+            if i in others:
+                g = shapely.difference(g, shapely.union_all(geoms[others[i]]))
+            g = _polygonal(shapely.make_valid(g))
+            if not g.is_empty:
+                geoms[i] = g
+                n_filled += 1
+        log(f"filled lake/pond holes inside {n_filled} precincts")
     log(f"precinct shapes rebuilt from Census land blocks: {int(rebuilt.sum())}; "
         f"{len(keep)} precincts without land blocks keep their own shape")
     out = prec.copy()
@@ -457,7 +480,7 @@ def main(code):
     blocks = load_blocks(files["blocks"], st["crs"], log)
     bl = assign_blocks(blocks, prec, log)
     if st.get("precinct_shapes") == "blocks":
-        prec = shapes_from_blocks(prec, blocks, bl, log)
+        prec = shapes_from_blocks(prec, blocks, bl, log, fill_holes=st.get("fill_holes", False))
     pop = bl.groupby("pid").POP20.sum().reindex(range(n), fill_value=0).values.astype(int)
     prec["pop"] = pop
     prec["area"] = shapely.area(prec.geometry.values)
