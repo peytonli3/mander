@@ -40,10 +40,10 @@ index a634c0f..578de2d 100644
  }
 diff --git a/src/objectives/mander.rs b/src/objectives/mander.rs
 new file mode 100644
-index 0000000..cd4944b
+index 0000000..556b392
 --- /dev/null
 +++ b/src/objectives/mander.rs
-@@ -0,0 +1,395 @@
+@@ -0,0 +1,480 @@
 +//! `mander` objective: goal-seeking redistricting scores for the `mander` simulator
 +//! (seats with a durability margin, competitiveness, proportionality, compactness),
 +//! with an optional Polsby-Popper floor and county-split penalty / cap.
@@ -57,10 +57,15 @@ index 0000000..cd4944b
 +//!   "target": "dem" | "rep",            // seats goal: party to favor
 +//!   "margin": 0.0,                      // seats goal: count a win only if share > 0.5 + margin
 +//!   "safety_cap": 0.10,                 // seats goal: margins above the threshold count up to this
++//!   "progress_weight": 0.6,             // seats goal: weight of progress toward the next seat
++//!   "safety_weight": 0.39,              // seats goal: weight of the safety of won seats
++//!                                       // (progress_weight + safety_weight must be < 1)
 +//!   "band": [0.45, 0.55],               // competitive goal: Dem two-party share band
 +//!   "edge_weight": 0.5,                 // competitive goal: worth of a district at the band edge
 +//!                                       // (a 50-50 district is worth 1; linear in between)
-+//!   "target_seats": 7,                  // proportional goal: desired number of Dem seats
++//!   "target_seats": 7,                  // proportional goal (swing_range = 0): desired Dem seats
++//!   "swing_range": 0.06,                // proportional goal: if > 0, score proportionality across
++//!   "swing_step": 0.01,                 //   uniform swings -range..+range (see `score_with`)
 +//!   "area_col": "area", "outer_col": "outer", "shared_perim_col": "shared_perim",
 +//!   "pp_floor": 0.0,                    // mean Polsby-Popper must be >= this (0 = off)
 +//!   "pp_weight": 0.0,                   // adds pp_weight * mean PP to the score
@@ -83,7 +88,7 @@ index 0000000..cd4944b
 +use crate::partition::Partition;
 +use crate::recom::RecomProposal;
 +use serde_json::Value;
-+use std::collections::HashSet;
++use std::cell::RefCell;
 +
 +/// Synthetic per-node total perimeter (outer + all shared edges), derived at cache time.
 +const PERIM_COL: &str = "__mander_total_perim";
@@ -104,10 +109,14 @@ index 0000000..cd4944b
 +    pub target_rep: bool,
 +    pub margin: f64,
 +    pub safety_cap: f64,
++    pub progress_weight: f64,
++    pub safety_weight: f64,
 +    pub band_lo: f64,
 +    pub band_hi: f64,
 +    pub edge_weight: f64,
 +    pub target_seats: i64,
++    pub swing_range: f64,
++    pub swing_step: f64,
 +    pub area_col: &'static str,
 +    pub outer_col: &'static str,
 +    pub shared_perim_col: &'static str,
@@ -158,10 +167,14 @@ index 0000000..cd4944b
 +        target_rep: data.get("target").and_then(|v| v.as_str()) == Some("rep"),
 +        margin: f("margin", 0.0),
 +        safety_cap: f("safety_cap", 0.10),
++        progress_weight: f("progress_weight", 0.6),
++        safety_weight: f("safety_weight", 0.39),
 +        band_lo,
 +        band_hi,
 +        edge_weight: f("edge_weight", 0.5),
 +        target_seats: data.get("target_seats").and_then(|v| v.as_i64()).unwrap_or(0),
++        swing_range: f("swing_range", 0.0),
++        swing_step: f("swing_step", 0.01),
 +        area_col: s("area_col", "area"),
 +        outer_col: s("outer_col", "outer"),
 +        shared_perim_col: s("shared_perim_col", "shared_perim"),
@@ -214,6 +227,14 @@ index 0000000..cd4944b
 +    graph.float_attr.insert(PERIM_COL.to_string(), perim);
 +}
 +
++thread_local! {
++    /// (stamp per node, current stamp id) for membership tests in `district_summary`.
++    static STAMP: RefCell<(Vec<u32>, u32)> = RefCell::new((Vec::new(), 0));
++    /// The last proposal scored on this thread and its computed summaries, so that applying the
++    /// same proposal right after scoring it does not recompute them.
++    static LAST: RefCell<Option<(usize, usize, Vec<usize>, Vec<usize>, Proposed)>> = RefCell::new(None);
++}
++
 +/// (dem, rep, area, perimeter, county counts) for a set of nodes forming one district.
 +fn district_summary(
 +    p: &ManderParams,
@@ -226,7 +247,24 @@ index 0000000..cd4944b
 +    let area = &graph.float_attr[p.area_col];
 +    let perim = &graph.float_attr[PERIM_COL];
 +    let shared = &graph.edge_attr[p.shared_perim_col];
-+    let set: HashSet<usize> = nodes.iter().copied().collect();
++    // Membership test via a reusable stamp array (stamp[v] == id <=> v in `nodes`), instead of
++    // building a HashSet for every proposal.
++    let id = STAMP.with(|cell| {
++        let mut st = cell.borrow_mut();
++        if st.0.len() < graph.neighbors.len() {
++            st.0 = vec![0; graph.neighbors.len()];
++        }
++        st.1 = st.1.wrapping_add(1);
++        if st.1 == 0 {
++            st.0.iter_mut().for_each(|x| *x = 0);
++            st.1 = 1;
++        }
++        let id = st.1;
++        for &v in nodes {
++            st.0[v] = id;
++        }
++        id
++    });
 +    let (mut d, mut r, mut a, mut pr) = (0.0, 0.0, 0.0, 0.0);
 +    let mut counts = vec![0u32; n_counties];
 +    let county = p.county_col.map(|c| &graph.int_attr[c]);
@@ -241,11 +279,14 @@ index 0000000..cd4944b
 +        }
 +        let start = graph.edges_start[node];
 +        let end = if node + 1 < n_graph { graph.edges_start[node + 1] } else { graph.edges.len() };
-+        for e_idx in start..end {
-+            if set.contains(&graph.edges[e_idx].1) {
-+                pr -= 2.0 * shared[e_idx];
++        STAMP.with(|cell| {
++            let st = cell.borrow();
++            for e_idx in start..end {
++                if st.0[graph.edges[e_idx].1] == id {
++                    pr -= 2.0 * shared[e_idx];
++                }
 +            }
-+        }
++        });
 +    }
 +    (d, r, a, pr, counts)
 +}
@@ -292,6 +333,7 @@ index 0000000..cd4944b
 +    }
 +}
 +
++#[derive(Clone)]
 +struct Proposed {
 +    a: (f64, f64, f64, f64, Vec<u32>),
 +    b: (f64, f64, f64, f64, Vec<u32>),
@@ -316,18 +358,39 @@ index 0000000..cd4944b
 +
 +pub(super) fn score_proposal(p: &ManderParams, graph: &Graph, st: &ManderState, prop: &RecomProposal) -> f64 {
 +    let pr = propose(p, graph, st, prop);
-+    let (mut dem, mut rep, mut area, mut perim) = (st.dem.clone(), st.rep.clone(), st.area.clone(), st.perim.clone());
-+    for (label, s) in [(prop.a_label, &pr.a), (prop.b_label, &pr.b)] {
-+        dem[label] = s.0;
-+        rep[label] = s.1;
-+        area[label] = s.2;
-+        perim[label] = s.3;
-+    }
-+    score(p, &dem, &rep, &area, &perim, pr.splits)
++    // Score with the two changed districts overridden, without copying the per-district arrays.
++    let ov = [(prop.a_label, &pr.a), (prop.b_label, &pr.b)];
++    let get = |d: usize| -> (f64, f64, f64, f64) {
++        for (label, s) in ov.iter() {
++            if *label == d {
++                return (s.0, s.1, s.2, s.3);
++            }
++        }
++        (st.dem[d], st.rep[d], st.area[d], st.perim[d])
++    };
++    let value = score_with(p, st.dem.len(), get, pr.splits);
++    LAST.with(|cell| {
++        *cell.borrow_mut() = Some((prop.a_label, prop.b_label, prop.a_nodes.clone(), prop.b_nodes.clone(), pr));
++    });
++    value
 +}
 +
 +pub(super) fn apply_proposal(p: &ManderParams, graph: &Graph, st: &mut ManderState, prop: &RecomProposal) {
-+    let pr = propose(p, graph, st, prop);
++    let cached = LAST.with(|cell| {
++        let mut c = cell.borrow_mut();
++        match c.take() {
++            Some((a, b, an, bn, pr))
++                if a == prop.a_label && b == prop.b_label && an == prop.a_nodes && bn == prop.b_nodes =>
++            {
++                Some(pr)
++            }
++            _ => None,
++        }
++    });
++    let pr = match cached {
++        Some(pr) => pr,
++        None => propose(p, graph, st, prop),
++    };
 +    if !st.present.is_empty() {
 +        let nc = st.present.len();
 +        for c in 0..nc {
@@ -364,8 +427,13 @@ index 0000000..cd4944b
 +
 +/// The objective (higher is better).
 +fn score(p: &ManderParams, dem: &[f64], rep: &[f64], area: &[f64], perim: &[f64], splits: i64) -> f64 {
-+    let k = dem.len();
-+    let pp_mean = (0..k).map(|d| pp(area[d], perim[d])).sum::<f64>() / k as f64;
++    score_with(p, dem.len(), |d| (dem[d], rep[d], area[d], perim[d]), splits)
++}
++
++/// The objective, reading district d's (dem, rep, area, perimeter) through `get`.
++fn score_with<F: Fn(usize) -> (f64, f64, f64, f64)>(p: &ManderParams, k: usize, get: F, splits: i64) -> f64 {
++    let vals: Vec<(f64, f64, f64, f64)> = (0..k).map(&get).collect();
++    let pp_mean = vals.iter().map(|v| pp(v.2, v.3)).sum::<f64>() / k as f64;
 +
 +    let mut violation = 0.0;
 +    if p.pp_floor > 0.0 && pp_mean < p.pp_floor {
@@ -378,15 +446,17 @@ index 0000000..cd4944b
 +        return -1000.0 - violation;
 +    }
 +
-+    let shares: Vec<f64> = (0..k)
-+        .map(|d| if dem[d] + rep[d] > 0.0 { dem[d] / (dem[d] + rep[d]) } else { 0.5 })
++    let shares: Vec<f64> = vals
++        .iter()
++        .map(|v| if v.0 + v.1 > 0.0 { v.0 / (v.0 + v.1) } else { 0.5 })
 +        .collect();
 +    let primary = match p.goal {
 +        ManderGoal::Seats => {
 +            // Wins by the target party with share > 0.5 + margin. Below one seat, two
 +            // tie-breakers: progress toward the next seat (the closest district not yet won)
-+            // and the safety of seats already won (mean margin above the threshold, each
-+            // capped at safety_cap), so among plans with the most seats, safer ones score higher.
++            // and the safety of seats already won: the mean over won seats of
++            // sqrt(min(margin above the threshold / safety_cap, 1)). The square root is concave,
++            // so lifting a thin seat counts for more than padding a safe one.
 +            let thr = 0.5 + p.margin;
 +            let mut wins = 0.0;
 +            let mut best_loser: f64 = 0.0;
@@ -395,13 +465,13 @@ index 0000000..cd4944b
 +                let t = if p.target_rep { 1.0 - s } else { s };
 +                if t > thr {
 +                    wins += 1.0;
-+                    safety_sum += ((t - thr) / p.safety_cap).min(1.0);
++                    safety_sum += ((t - thr) / p.safety_cap).min(1.0).sqrt();
 +                } else {
 +                    best_loser = best_loser.max(t);
 +                }
 +            }
 +            let safety = if wins > 0.0 { safety_sum / wins } else { 0.0 };
-+            wins + 0.6 * (best_loser / thr) + 0.39 * safety
++            wins + p.progress_weight * (best_loser / thr) + p.safety_weight * safety
 +        }
 +        ManderGoal::Competitive => {
 +            // Each district inside the band is worth between edge_weight (at the band edge) and 1
@@ -418,6 +488,21 @@ index 0000000..cd4944b
 +            }
 +            let frac = if nearest.is_finite() { 1.0 - (nearest / 0.5).min(1.0) } else { 1.0 };
 +            value + 0.25 * frac
++        }
++        ManderGoal::Proportional if p.swing_range > 0.0 => {
++            // Proportional across a range of uniform swings: at each swing s, Dem seats (districts
++            // with share + s > 0.5) vs k * (statewide Dem share + s); score = minus the mean gap.
++            // Rewards a seats-votes curve that follows the proportional line, not just 2024.
++            let (dem_tot, all_tot) = vals.iter().fold((0.0, 0.0), |acc, v| (acc.0 + v.0, acc.1 + v.0 + v.1));
++            let statewide = if all_tot > 0.0 { dem_tot / all_tot } else { 0.5 };
++            let n_steps = (p.swing_range / p.swing_step).round() as i64;
++            let mut gap = 0.0;
++            for i in -n_steps..=n_steps {
++                let sw = i as f64 * p.swing_step;
++                let seats = shares.iter().filter(|&&sh| sh + sw > 0.5).count() as f64;
++                gap += (seats - k as f64 * (statewide + sw)).abs();
++            }
++            -gap / (2 * n_steps + 1) as f64
 +        }
 +        ManderGoal::Proportional => {
 +            let wins = shares.iter().filter(|&&s| s > 0.5).count() as i64;

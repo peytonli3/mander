@@ -65,7 +65,6 @@ input[type="range"] { width: 100%; accent-color: var(--ink); }
 .range-ends { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--ink-3); }
 .range-ends button { font: inherit; font-size: 12px; border: none; background: none; color: var(--ink-2); text-decoration: underline; cursor: pointer; }
 
-.statewide { margin: 0 0 10px; }
 .seat-row { padding: 6px 8px; margin: 0 -8px; border-radius: 6px; }
 .seat-row.current { background: var(--surface-2); }
 .seat-head { display: flex; justify-content: space-between; margin-bottom: 5px; }
@@ -135,6 +134,14 @@ footer a { color: inherit; }
   max-width: 320px;
 }
 .tt-title { font-weight: 600; margin-bottom: 6px; }
+.tt-votes { display: grid; grid-template-columns: 8px auto auto auto; gap: 3px 10px; align-items: center;
+  font-variant-numeric: tabular-nums; }
+.tt-votes > span:nth-child(4n + 3), .tt-votes > span:nth-child(4n + 4) { text-align: right; }
+.tt-votes .dot { margin: 0; }
+.tt-votes .lead { font-weight: 600; }
+.tt-note { font-size: 11px; margin: 3px 0 6px; }
+.statewide { margin: 0 0 10px; }
+.statewide-h { font-size: 12px; color: var(--ink-2); margin-bottom: 3px; }
 .tt-grid { display: grid; grid-template-columns: auto auto; gap: 3px 12px; font-variant-numeric: tabular-nums; }
 .tt-grid > span:nth-child(odd) { color: var(--ink-2); }
 

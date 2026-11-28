@@ -23,6 +23,7 @@ export interface PlanContext {
   pop: number[];
   dem: number[];
   rep: number[];
+  total: number[]; // all votes cast, including third parties
   tp: Float64Array;
   dem50: Float64Array; // Dem votes after the uniform swing that makes the state 50/50
   area: number[];
@@ -55,7 +56,7 @@ export function makeContext(d: StateData): PlanContext {
   const counties = [...new Set(p.county)].sort();
   const index = new Map(counties.map((c, i) => [c, i]));
   const county = Int32Array.from(p.county, (c) => index.get(c)!);
-  return { n: p.n, pop: p.pop, dem: p.dem, rep: p.rep, tp, dem50, area: p.area, outer: p.outer_len, ea, eb, elen,
+  return { n: p.n, pop: p.pop, dem: p.dem, rep: p.rep, total: p.total, tp, dem50, area: p.area, outer: p.outer_len, ea, eb, elen,
     county, nCounties: counties.length };
 }
 
@@ -63,6 +64,9 @@ export interface PlanResult {
   seats: number;
   pop: Float64Array; // index 1..seats
   share: Float64Array; // index 1..seats
+  dem: Float64Array; // Dem votes after swing, index 1..seats
+  votes: Float64Array; // two-party votes, index 1..seats
+  allVotes: Float64Array; // all votes cast (incl. third parties), index 1..seats
   pp: Float64Array; // index 1..seats
   ideal: number;
   demSeats: number;
@@ -80,6 +84,7 @@ export function evaluatePlan(ctx: PlanContext, assign: ArrayLike<number>, seats:
   const dem = new Float64Array(seats + 1);
   const dem50 = new Float64Array(seats + 1);
   const votes = new Float64Array(seats + 1);
+  const allVotesD = new Float64Array(seats + 1);
   const area = new Float64Array(seats + 1);
   const per = new Float64Array(seats + 1);
   let totalPop = 0;
@@ -88,6 +93,7 @@ export function evaluatePlan(ctx: PlanContext, assign: ArrayLike<number>, seats:
     pop[d] += ctx.pop[i];
     totalPop += ctx.pop[i];
     area[d] += ctx.area[i];
+    allVotesD[d] += ctx.total[i];
     per[d] += ctx.outer[i];
     const tp = ctx.tp[i];
     if (tp > 0) {
@@ -141,7 +147,7 @@ export function evaluatePlan(ctx: PlanContext, assign: ArrayLike<number>, seats:
   const m = list.length;
   const median = m % 2 ? list[(m - 1) / 2] : (list[m / 2 - 1] + list[m / 2]) / 2;
   return {
-    seats, pop, share, pp, ideal: totalPop / seats, demSeats,
+    seats, pop, share, dem, votes, allVotes: allVotesD, pp, ideal: totalPop / seats, demSeats,
     eg: (wastedR - wastedD) / allVotes,
     meanMedian: median - lean / m,
     bias: seats50 / seats - 0.5,

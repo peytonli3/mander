@@ -41,14 +41,25 @@ STATES = {
         # Goal-seeking plans (pipeline/optimize.py; RustReCom short bursts + the `mander` objective).
         "optimize": {
             "burst_length": 10,
+            # step budget per search (and for the first floor of a gerrymander sweep); searches run in
+            # chunks and stop early once a chunk improves the score by less than min_improvement
             "steps": {"congress": 200_000, "senate": 200_000, "house": 200_000},
+            "chunk_steps": 20_000,
+            "level_max_steps": 100_000,  # budget for each later floor of a gerrymander sweep
+            "polish_steps": 60_000,  # per floor: then polish the safety of won seats (seat count kept)
+            "min_improvement": 1e-4,
+            "patience": 2,  # consecutive non-improving chunks before stopping
             "restarts": 4,  # independent runs per base map (best kept)
-            "gerry_restarts": 2,  # per gerrymander setting
+            "gerry_restarts": 4,  # sweeps per gerrymander setting, alternating compact / enacted starts
             "margins": [0.0, 0.05],  # durability margins for gerrymanders (0 = maximize seats)
             "pp_floor_min": 0.15,  # compactness floors: pp_floor_min, +step, ... up to 0.95 x best
             "pp_floor_step": 0.025,
             "county_region_weight": 1.0,  # region-aware ReCom surcharge for county lines
             "county_split_slack": 0.25,  # county-mode gerrymanders: splits <= (1 + slack) x fewest found
+            # "match seats to the vote": minimize the mean gap between Dem seats and the proportional
+            # number across uniform swings of +-swing_range, with mean Polsby-Popper at least
+            # pp_fraction x the most compact map found (plus a small compactness bonus)
+            "proportional": {"swing_range": 0.06, "swing_step": 0.01, "pp_fraction": 0.8, "pp_weight": 0.5},
         },
         "chambers": {
             "congress": {

@@ -11,6 +11,7 @@ export interface OptEntry {
   pp_floor?: number;
   wins?: number;
   target_seats?: number;
+  swing_range?: number;
   dem_seats: number;
   eg: number;
   mean_median: number;

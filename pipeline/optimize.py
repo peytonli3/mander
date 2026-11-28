@@ -36,16 +36,16 @@ from states import STATES  # noqa: E402
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def graph_json(p, edges, start):
+def graph_dict(p, edges):
     counties = sorted(set(p["county"]))
     cid = {c: i for i, c in enumerate(counties)}
     g = nx.Graph()
     for i in range(p["n"]):
         g.add_node(i, pop=p["pop"][i], dem=p["dem"][i], rep=p["rep"][i], area=p["area"][i],
-                   outer=p["outer_len"][i], county=cid[p["county"][i]], start=int(start[i]))
+                   outer=p["outer_len"][i], county=cid[p["county"][i]], start=0)
     for a, b, length in edges:
         g.add_edge(a, b, shared_perim=length)
-    return json.dumps(nx.readwrite.json_graph.adjacency_data(g))
+    return nx.readwrite.json_graph.adjacency_data(g)
 
 
 def repair_plan(assign, g, seats, tol, seed, label):
@@ -158,39 +158,83 @@ def validate(plans, g, seats, tol, label):
                 raise SystemExit(f"[{label}] plan {k}: district {d} empty or not contiguous")
 
 
-def run_job(job):
-    """One short-bursts run. Returns (job, best plan as 1-based uint8 array, final score)."""
+def run_chunk(job, gdata, plan, objective, steps, seed, tag):
+    """One short-bursts run from `plan`. Returns (best plan, initial score, best score)."""
     tmp = Path(job["tmp"])
-    gpath, bpath, spath = (tmp / f"{job['id']}.{ext}" for ext in ("graph.json", "best.json", "scores.csv"))
-    gpath.write_text(graph_json(job["p"], job["edges"], job["start"]))
+    gpath, bpath, spath = (tmp / f"{job['id']}.{tag}.{ext}" for ext in ("graph.json", "best.json", "scores.csv"))
+    for node, label in zip(gdata["nodes"], plan):
+        node["start"] = int(label)
+    gpath.write_text(json.dumps(gdata))
     cmd = [job["binary"], "short-bursts", "--graph-json", str(gpath), "--assignment-col", "start",
-           "--pop-col", "pop", "--tol", str(job["tol"]), "--n-steps", str(job["steps"]),
-           "--burst-length", str(job["burst_length"]), "--rng-seed", str(job["seed"]),
-           "--n-threads", "1", "--objective", json.dumps(job["objective"]),
+           "--pop-col", "pop", "--tol", str(job["tol"]), "--n-steps", str(steps),
+           "--burst-length", str(job["burst_length"]), "--rng-seed", str(seed),
+           "--n-threads", "1", "--objective", json.dumps(objective),
            "--best-output-file", str(bpath), "--scores-output-file", str(spath),
            "--write-improved-scores-only", "--overwrite-output"]
     if job["region_weight"]:
         cmd += ["--region-weights", json.dumps({"county": job["region_weight"]})]
     subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    plan = np.array(json.loads(bpath.read_text()), dtype=np.uint8) + 1
-    last = spath.read_text().strip().splitlines()[-1].split(",")
-    for f in (gpath, bpath, spath):
+    best = np.array(json.loads(bpath.read_text()), dtype=np.uint8) + 1
+    rows = spath.read_text().strip().splitlines()
+    first, last = float(rows[1].split(",")[1]), float(rows[-1].split(",")[1])
+    for f in tmp.glob(f"{job['id']}.{tag}.*"):
         f.unlink()
-    return job["id"], plan, float(last[1])
+    return best, first, last
+
+
+def run_job(job):
+    """A search job: for each compactness floor in job["levels"] (or once, if None), run chunks of
+    short bursts from the current best plan until a chunk improves the score by less than
+    `min_improvement` or the step budget is used, then move on to the next (higher) floor starting
+    from that plan. Returns (job id, [(floor, plan, score)], steps used)."""
+    gdata = graph_dict(job["p"], job["edges"])
+    plan = np.asarray(job["start"], dtype=np.uint8)
+    results, used_total, chunk_no = [], 0, 0
+    levels = job.get("levels") or [None]
+    for li, floor in enumerate(levels):
+        objective = dict(job["objective"])
+        if floor is not None:
+            objective["pp_floor"] = floor
+        budget = job["max_steps"] if li == 0 else job["level_max_steps"]
+        used, score = 0, None
+        phases = [(objective, budget)]
+        if job.get("polish_steps"):
+            # polish: same seat count is guaranteed (seats are the integer part of the score), but the
+            # tie-breaker is only the safety of won seats -- no pull toward the next seat, which
+            # otherwise leaves a pointless near-50-50 losing district
+            phases.append(({**objective, "progress_weight": 0.0, "safety_weight": 0.99}, job["polish_steps"]))
+        for obj, cap in phases:
+            spent, stale = 0, 0
+            while spent < cap:
+                n = min(job["chunk_steps"], cap - spent)
+                plan, start_score, score = run_chunk(job, gdata, plan, obj, n, job["seed"] + chunk_no, chunk_no)
+                spent += n
+                chunk_no += 1
+                # stop after `patience` consecutive chunks that improve less than min_improvement
+                stale = stale + 1 if score - start_score < job["min_improvement"] else 0
+                if stale >= job["patience"]:
+                    break
+            used += spent
+        results.append((floor, plan.copy(), score))
+        used_total += used
+    return job["id"], results, used_total
 
 
 def run_all(jobs, label):
     t0 = time.time()
     out = {}
+    steps = [0]
     with mp.get_context("fork").Pool(os.cpu_count() or 1) as pool:
-        for i, (jid, plan, score) in enumerate(pool.imap_unordered(run_job, jobs), 1):
-            out[jid] = (plan, score)
-            if i % 8 == 0 or i == len(jobs):
-                print(f"[{label}] {i}/{len(jobs)} runs done ({(time.time() - t0) / 60:.1f} min)", flush=True)
+        for i, (jid, results, used) in enumerate(pool.imap_unordered(run_job, jobs), 1):
+            out[jid] = results
+            steps[0] += used
+            if i % 4 == 0 or i == len(jobs):
+                print(f"[{label}] {i}/{len(jobs)} jobs done ({(time.time() - t0) / 60:.1f} min)", flush=True)
+    print(f"[{label}] {steps[0]:,} steps in {(time.time() - t0) / 60:.1f} min", flush=True)
     return out
 
 
-def optimize(code, chamber, quick=False):
+def optimize(code, chamber, quick=False, out_dir=None):
     st = STATES[code]
     cfg = st["optimize"]
     ch = st["chambers"][chamber]
@@ -204,6 +248,10 @@ def optimize(code, chamber, quick=False):
     steps = 4_000 if quick else cfg["steps"][chamber]
     restarts = 2 if quick else cfg["restarts"]
     gerry_restarts = 1 if quick else cfg["gerry_restarts"]
+    search = dict(max_steps=steps, chunk_steps=2_000 if quick else cfg["chunk_steps"],
+                  level_max_steps=2_000 if quick else cfg["level_max_steps"],
+                  min_improvement=cfg["min_improvement"], patience=1 if quick else cfg["patience"])
+    polish_steps = 2_000 if quick else cfg["polish_steps"]
     binary = rustrecom_binary()
     dem_share = ctx.dem.sum() / ctx.tp.sum()
     prop_seats = round(dem_share * seats)
@@ -213,7 +261,7 @@ def optimize(code, chamber, quick=False):
     g.add_edges_from((a, b) for a, b, _ in edges)
     enacted = json.loads((web / "enacted.json").read_text())[chamber]["district"]
     enacted_start = repair_plan(enacted, g, seats, tol, seed=7, label=chamber)
-    base = dict(p=p, edges=edges, tol=tol, steps=steps, burst_length=cfg["burst_length"], binary=binary, tmp=tmp)
+    base = dict(p=p, edges=edges, tol=tol, burst_length=cfg["burst_length"], binary=binary, tmp=tmp, **search)
     county_obj = {"county_col": "county"}
     rw = cfg["county_region_weight"]
 
@@ -222,7 +270,6 @@ def optimize(code, chamber, quick=False):
         "compact": ({"goal": "compact"}, 0),
         "compact_county": ({"goal": "compact", **county_obj, "split_penalty": 1.0}, rw),
         "competitive": ({"goal": "competitive", "band": [0.45, 0.55], "pp_weight": 0.3}, 0),
-        "proportional": ({"goal": "proportional", "target_seats": prop_seats, "pp_weight": 1.0}, 0),
     }
     jobs = []
     for kind, (obj, region) in kinds.items():
@@ -232,8 +279,8 @@ def optimize(code, chamber, quick=False):
     res = run_all(jobs, f"{chamber}/base")
     best = {}
     for kind in kinds:
-        jid = max((j for j in res if j.startswith(kind + "#")), key=lambda j: res[j][1])
-        best[kind] = res[jid][0]
+        jid = max((j for j in res if j.startswith(kind + "#")), key=lambda j: res[j][0][2])
+        best[kind] = res[jid][0][1]
 
     m_compact = plan_metrics([best["compact"], best["compact_county"]], seats, ctx)
     max_pp_plain, max_pp_county = m_compact["pp_mean"]
@@ -260,21 +307,34 @@ def optimize(code, chamber, quick=False):
     for target in ("rep", "dem"):
         for margin in cfg["margins"]:
             for county in (False, True):
-                for floor in levels[county]:
-                    obj = {"objective": "mander", "goal": "seats", "target": target, "margin": margin,
-                           "pp_floor": floor}
-                    if county:
-                        obj.update(county_obj, max_splits=split_cap)
-                    # starting points alternate: the compact map, then the (repaired) enacted map
-                    starts = [best["compact_county"] if county else compact_start, enacted_start]
-                    for r in range(gerry_restarts):
-                        jobs.append({**base, "id": f"gerry|{target}|{margin}|{int(county)}|{floor}#{r}",
-                                     "objective": obj, "region_weight": rw if county else 0,
-                                     "start": starts[r % len(starts)], "seed": 5000 + 31 * len(jobs)})
-    gres = run_all(jobs, f"{chamber}/gerrymanders")
+                obj = {"objective": "mander", "goal": "seats", "target": target, "margin": margin}
+                if county:
+                    obj.update(county_obj, max_splits=split_cap)
+                # one job per starting point (the compact map, the repaired enacted map), each
+                # sweeping the compactness floor upward
+                starts = [best["compact_county"] if county else compact_start, enacted_start]
+                for r in range(gerry_restarts):
+                    jobs.append({**base, "id": f"gerry|{target}|{margin}|{int(county)}#{r}", "objective": obj,
+                                 "polish_steps": polish_steps,
+                                 "levels": levels[county], "region_weight": rw if county else 0,
+                                 "start": starts[r % len(starts)], "seed": 5000 + 1000 * len(jobs)})
+    # "match seats to the vote": proportional across uniform swings, with a compactness floor at a
+    # fraction of the most compact map found (a recommended map should be compact by design)
+    pc = cfg["proportional"]
+    prop_floor = round(pc["pp_fraction"] * max_pp, 4)
+    prop_obj = {"objective": "mander", "goal": "proportional", "swing_range": pc["swing_range"],
+                "swing_step": pc["swing_step"], "pp_floor": prop_floor, "pp_weight": pc["pp_weight"]}
+    for r in range(restarts):
+        jobs.append({**base, "id": f"proportional#{r}", "objective": prop_obj, "region_weight": 0,
+                     "start": [compact_start, enacted_start][r % 2], "seed": 9000 + 1000 * r})
+    gres = run_all(jobs, f"{chamber}/gerrymanders+proportional")
+    jid = max((j for j in gres if j.startswith("proportional#")), key=lambda j: gres[j][0][2])
+    best["proportional"] = gres.pop(jid)[0][1]
+    for j in [j for j in gres if j.startswith("proportional#")]:
+        gres.pop(j)
 
     # ---------------- collect: for each setting and floor, the best plan feasible at that floor
-    all_plans = [v[0] for v in gres.values()]
+    all_plans = [plan for results in gres.values() for _, plan, _ in results]
     all_m = plan_metrics(all_plans, seats, ctx)
     entries, plans = [], []
 
@@ -283,7 +343,9 @@ def optimize(code, chamber, quick=False):
         plans.append(plan)
 
     for kind in kinds:
-        add(kind, best[kind], **({"target_seats": prop_seats} if kind == "proportional" else {}))
+        add(kind, best[kind])
+    add("proportional", best["proportional"], target_seats=prop_seats, swing_range=pc["swing_range"],
+        pp_floor=prop_floor)
     for target in ("rep", "dem"):
         for margin in cfg["margins"]:
             thr = 0.5 + margin
@@ -299,9 +361,9 @@ def optimize(code, chamber, quick=False):
                             np.bincount(plan, weights=ctx.tp, minlength=seats + 1)[1:]
                         t = D / V if target == "dem" else 1 - D / V
                         won = t > thr
-                        # most seats; then safest seats (mean margin above the threshold, capped at
-                        # 10 points, as in the Rust objective); then closest to an extra seat
-                        safety = np.minimum((t[won] - thr) / 0.10, 1).mean() if won.any() else 0.0
+                        # most seats; then safest seats (mean of sqrt(margin above the threshold / 10
+                        # points), capped at 1, as in the Rust objective); then closest to an extra seat
+                        safety = np.sqrt(np.minimum((t[won] - thr) / 0.10, 1)).mean() if won.any() else 0.0
                         key = (int(won.sum()), float(safety), float(t[~won].max()) if (~won).any() else 0.0)
                         if best_key is None or key > best_key:
                             best_k, best_key = k, key
@@ -315,7 +377,8 @@ def optimize(code, chamber, quick=False):
     meta = {
         "state": code, "chamber": chamber, "seats": seats, "n_precincts": p["n"], "dtype": "uint8",
         "method": "RustReCom short bursts with the mander objective (best plan found, not a proven optimum)",
-        "steps_per_run": steps, "burst_length": cfg["burst_length"], "restarts": restarts,
+        "search": "chunked short bursts with early stopping; gerrymanders sweep the compactness floor upward",
+        **search, "burst_length": cfg["burst_length"], "restarts": restarts,
         "gerry_restarts": gerry_restarts, "pp_floor_levels": {"off": levels[False], "county": levels[True]},
         "max_pp": max_pp, "max_pp_county": max_pp_county, "min_county_splits": min_splits,
         "county_split_cap": split_cap, "proportional_target_seats": prop_seats,
@@ -325,9 +388,11 @@ def optimize(code, chamber, quick=False):
         },
         "plans": entries,
     }
-    with gzip.open(web / f"optimized_{chamber}.bin.gz", "wb", compresslevel=9) as f:
+    out_dir = out_dir or web
+    out_dir.mkdir(parents=True, exist_ok=True)
+    with gzip.open(out_dir / f"optimized_{chamber}.bin.gz", "wb", compresslevel=9) as f:
         f.write(plans.tobytes())
-    (web / f"optimized_{chamber}.json").write_text(json.dumps(meta, separators=(",", ":")))
+    (out_dir / f"optimized_{chamber}.json").write_text(json.dumps(meta, separators=(",", ":")))
     shutil.rmtree(tmp)
     print(f"[{chamber}] wrote {len(entries)} plans")
     for e in entries[:4]:
@@ -347,7 +412,8 @@ if __name__ == "__main__":
     ap.add_argument("state", choices=list(STATES))
     ap.add_argument("chamber", help="chamber key or 'all'")
     ap.add_argument("--quick", action="store_true", help="short runs for testing")
+    ap.add_argument("--out", type=Path, default=None, help="output dir (default web/public/data/<STATE>)")
     a = ap.parse_args()
     chambers = list(STATES[a.state]["chambers"]) if a.chamber == "all" else [a.chamber]
     for c in chambers:
-        optimize(a.state, c, a.quick)
+        optimize(a.state, c, a.quick, a.out)

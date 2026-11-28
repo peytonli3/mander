@@ -28,6 +28,12 @@ const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&l
 /** Small "i" bubble; its tip (trusted HTML from this file) shows on hover/focus. */
 const info = (tip: string, label = "More information") =>
   `<span class="info" tabindex="0" role="button" aria-label="${label}" data-tip="${esc(tip)}"></span>`;
+/** Decimals for vote percentages of all votes cast, from the Harris-Trump gap in points of all votes. */
+const gapDigits = (dem: number, rep: number, total: number) => {
+  const gap = total > 0 ? (Math.abs(dem - rep) / total) * 100 : 0;
+  if (gap >= 1 || gap === 0) return 1;
+  return Math.min(6, Math.floor(-Math.log10(gap)) + 2);
+};
 const pct = (x: number, digits = 1) => `${(x * 100).toFixed(digits)}%`;
 const int = (x: number) => Math.round(x).toLocaleString("en-US");
 const signedPct = (x: number) => `${x >= 0 ? "+" : "−"}${Math.abs(x * 100).toFixed(1)}%`;
@@ -370,7 +376,9 @@ function describeOpt(e: OptEntry): string {
         `${e.pp_floor ? `, mean Polsby–Popper ≥ ${e.pp_floor.toFixed(3)}` : ", no compactness limit"}` +
         `${e.county ? ", keeping counties mostly whole" : ""}`;
     case "proportional":
-      return `Democratic seats as close as possible to their vote share (target ${e.target_seats}), then as compact as possible`;
+      return `seats that track the vote: across uniform swings of ±${Math.round((e.swing_range ?? 0.06) * 100)} points, ` +
+        `Democratic seats stay as close as possible to their share of the vote (${e.target_seats} of the seats at the ` +
+        `2024 result), with compactness of at least ${(e.pp_floor ?? 0).toFixed(3)} required`;
     case "competitive":
       return "districts as close to 50–50 as possible: each district with a two-party share of 45–55% counts, " +
         "and a 50–50 district counts twice as much as one at the edge of that range";
@@ -508,6 +516,16 @@ function renderOptimizedControls(show: boolean) {
   $("opt-note").innerHTML = `${line} ${info(tip, "About optimized plans")}`;
 }
 
+function voteRowsStatewide(state: number): string {
+  const p = data.precincts;
+  let tp = 0, total = 0;
+  for (let i = 0; i < p.n; i++) {
+    tp += p.dem[i] + p.rep[i];
+    total += p.total[i];
+  }
+  return voteRows(state * tp, (1 - state) * tp, total, false, false);
+}
+
 function renderSummary() {
   const p = data.precincts;
   const state = statewideShare(p, shares);
@@ -532,11 +550,27 @@ function renderSummary() {
       </div>`;
   });
   $("summary").innerHTML =
-    `<p class="statewide">Statewide two-party: Harris <strong>${pct(state)}</strong> · Trump <strong>${pct(1 - state)}</strong></p>` +
+    `<div class="statewide"><div class="statewide-h">Statewide${swing ? " (with swing)" : ""}</div>` +
+    voteRowsStatewide(state) + `</div>` +
     rows.join("");
 }
 
 // ------------------------------------------------------------------ hover
+
+/** Two candidate rows: votes and percentage of all votes cast (third parties included in the total).
+ *  The leader is bold. `swung` labels swing estimates. */
+function voteRows(dem: number, rep: number, total: number, swung: boolean, note = true): string {
+  if (!(total > 0)) return `<div class="tt-votes"><span></span><span>No votes</span><span></span><span></span></div>`;
+  const digits = gapDigits(dem, rep, total);
+  const row = (name: string, color: string, votes: number, lead: boolean) => {
+    const cls = lead ? ' class="lead"' : "";
+    return `<span class="dot" style="background:${color}"></span><span${cls}>${name}</span>` +
+      `<span${cls}>${int(votes)}</span><span${cls}>${pct(votes / total, digits)}</span>`;
+  };
+  const text = swung ? `Votes estimated with ${$("swing-label").textContent} swing; % of all votes cast.` : "% of all votes cast.";
+  return `<div class="tt-votes">${row("Harris (D)", DEM, dem, dem > rep)}${row("Trump (R)", REP, rep, rep > dem)}</div>` +
+    (note ? `<div class="muted tt-note">${text}</div>` : "");
+}
 
 function onHover(e: MapLayerMouseEvent) {
   const f = e.features?.[0];
@@ -551,12 +585,10 @@ function onHover(e: MapLayerMouseEvent) {
     setHighlight(districtEdges.get(d) ?? []);
     setHoverPrecinct(null);
     const share = result.share[d];
-    const win = share > 0.5 ? "Harris (D)" : share < 0.5 ? "Trump (R)" : "Tie";
     html = `
       <div class="tt-title">${esc(ch.label)} district ${d}</div>
+      ${voteRows(result.dem[d], result.votes[d] - result.dem[d], result.allVotes[d], swing !== 0)}
       <div class="tt-grid">
-        <span>Winner</span><strong>${win}</strong>
-        <span>Harris share</span><span>${pct(share)} <span class="muted">(Trump ${pct(1 - share)})</span></span>
         <span>Population</span><span>${int(result.pop[d])}</span>
         <span>Competitive</span><span>${share >= COMPETITIVE_LO && share <= COMPETITIVE_HI ? "yes (45–55%)" : "no"}</span>
       </div>`;
@@ -565,14 +597,14 @@ function onHover(e: MapLayerMouseEvent) {
     setHoverPrecinct(pid);
     const p = data.precincts;
     const share = shares[pid];
+    const tp = p.dem[pid] + p.rep[pid];
     const county = p.county_names[p.county[pid]] ?? p.county[pid];
     const name = p.geoid[pid].split("-").slice(1).join("-");
     html = `
       <div class="tt-title">${esc(county)} · precinct ${esc(name)}</div>
+      ${swing && tp > 0 ? voteRows(share * tp, (1 - share) * tp, p.total[pid], true) : voteRows(p.dem[pid], p.rep[pid], p.total[pid], false)}
       <div class="tt-grid">
-        <span>Harris share</span><span>${Number.isNaN(share) ? "no votes" : pct(share)}${swing ? ' <span class="muted">(with swing)</span>' : ""}</span>
-        <span>Votes</span><span>Harris ${int(p.dem[pid])} · Trump ${int(p.rep[pid])}</span>
-        <span>Total votes</span><span>${int(p.total[pid])}</span>
+        <span>All candidates</span><span>${int(p.total[pid])} votes</span>
         <span>Population</span><span>${int(p.pop[pid])}</span>
       </div>`;
   }
