@@ -24,6 +24,20 @@ STATES = {
             # total 4,109; MH Harris 80 / Trump 281 / total 367. NYT has these exactly reversed.
             ("37055-MATO", "37055-MH"),
         ],
+        # ReCom ensembles (pipeline/ensemble.py). Thinning chosen from pilot runs so that consecutive
+        # saved plans reach ~90% of the label-matched difference between random pairs of plans
+        # (measured values are in each ensemble's stats JSON under "diagnostics"). Burn-in is
+        # several times the point where drift from the seed plan levels off.
+        # The rust and gerrychain engines were checked against each other on 2026-11-27
+        # (pipeline/compare_ensembles.py): seats, efficiency gap and mean-median agree (|z| < 2).
+        "ensemble": {
+            "n_plans": 1000,
+            "engine": "rust",  # "rust" (RustReCom, ~30-60x faster) or "gerrychain"; --engine overrides
+            "chains": 16,  # independent chains run in parallel; plans split evenly between them
+            "congress": {"burn_in": 4_000, "thin": 400, "seed": 1},
+            "senate": {"burn_in": 9_600, "thin": 1_600, "seed": 2},
+            "house": {"burn_in": 20_000, "thin": 4_000, "seed": 3},
+        },
         "chambers": {
             "congress": {
                 "label": "U.S. House",

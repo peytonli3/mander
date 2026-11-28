@@ -14,6 +14,24 @@ Needs `tippecanoe` on PATH (or at `~/.local/bin/tippecanoe`). Without root, buil
 https://github.com/felt/tippecanoe against a locally built zlib and SQLite amalgamation by passing
 `CFLAGS/CXXFLAGS=-I<prefix>/include LDFLAGS=-L<prefix>/lib` to `make`.
 
+Random-plan ensembles (GerryChain ReCom; settings in `pipeline/states.py` → `ensemble`):
+
+```sh
+.venv/bin/python pipeline/ensemble.py NC congress                 # or senate / house / all
+.venv/bin/python pipeline/ensemble.py NC all --engine rust        # same output, ~30-60x faster
+```
+
+Plans come from several independent chains run in parallel (`chains` in the config, or `--chains`).
+`--engine rust` uses [RustReCom](https://github.com/mggg/frcw.rs) (MIT, MGGG Redistricting Lab),
+variant `district-pairs-mst`, one single-threaded process per chain. To install it:
+
+```sh
+# Rust toolchain (user-local): https://rustup.rs
+git clone https://github.com/mggg/frcw.rs ~/.local/src/rustrecom
+cd ~/.local/src/rustrecom && cargo build --release --bin rustrecom
+cp target/release/rustrecom ~/.local/bin/   # or set $RUSTRECOM to the binary path
+```
+
 Outputs go to `web/public/data/<STATE>/`; the validation report and logs go to `data/build/<STATE>/`.
 Sources and licenses are listed in [DATA_SOURCES.md](DATA_SOURCES.md).
 

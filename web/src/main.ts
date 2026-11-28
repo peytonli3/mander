@@ -5,8 +5,12 @@ import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import { Protocol } from "pmtiles";
 import "./style.css";
 import { DEM, LEGEND_MAX, LEGEND_MIN, REP, legendGradientCss, shareColorExpression } from "./colors";
-import { dataUrl, districtStats, loadState, precinctShares, statewideShare } from "./data";
-import type { DistrictStats, StateData } from "./data";
+import { dataUrl, loadState, precinctShares, statewideShare } from "./data";
+import type { StateData } from "./data";
+import { histogramSvg, loadEnsemble, percentileOfPlan, planAssignment, planAtPercentile } from "./ensemble";
+import type { Ensemble } from "./ensemble";
+import { evaluatePlan, percentileOf } from "./metrics";
+import type { PlanResult } from "./metrics";
 
 // MapLibre 6 loads its worker from a separate module; let Vite serve/bundle it.
 setWorkerUrl(workerUrl);
@@ -22,15 +26,27 @@ const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&l
 const pct = (x: number, digits = 1) => `${(x * 100).toFixed(digits)}%`;
 const int = (x: number) => Math.round(x).toLocaleString("en-US");
 const signedPct = (x: number) => `${x >= 0 ? "+" : "−"}${Math.abs(x * 100).toFixed(1)}%`;
+const ordinal = (x: number) => {
+  const n = Math.round(x);
+  const s = n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] ?? "th";
+  return `${n}${s}`;
+};
 
 type View = "precincts" | string; // "precincts" or a chamber key
+type PlanMode = "enacted" | "ensemble";
 
 let data: StateData;
 let map: MLMap;
 let view: View = "precincts";
 let swing = 0; // fraction
 let shares: Float64Array;
-let stats: DistrictStats | null = null;
+let shares0: Float64Array; // zero swing, for comparisons with the (zero-swing) ensemble
+let result: PlanResult | null = null;
+
+const planMode: Record<string, PlanMode> = {};
+const planPct: Record<string, number> = {};
+let ensemble: Ensemble | null = null; // for the current chamber, once loaded
+let ensembleIndex = -1;
 
 // feature-state caches so we only touch what changed
 let shownValue: Float64Array;
@@ -49,10 +65,29 @@ async function main() {
   shownValue = new Float64Array(p.n).fill(NaN);
   nTileEdges = data.graph.filter((e) => e[2] > 0).length; // tiles hold real (non-synthetic) edges
   edgeCut = new Uint8Array(nTileEdges);
+  shares0 = precinctShares(p, 0);
+  shares = shares0;
+  for (const k of Object.keys(data.enacted)) {
+    planMode[k] = "enacted";
+    planPct[k] = 50;
+  }
 
   buildViewButtons();
   buildLegend();
   buildFooter();
+  wireControls();
+
+  const [w, s, e, n] = p.bbox;
+  map = new MLMap({ container: "map", style: BASEMAP, bounds: [w, s, e, n], fitBoundsOptions: { padding: 24 } });
+  map.addControl(new NavigationControl({ showCompass: false }), "top-right");
+  if (import.meta.env.DEV) Object.assign(window, { __map: map, __data: data });
+  map.on("load", () => {
+    addLayers();
+    setView(view);
+  });
+}
+
+function wireControls() {
   const slider = $<HTMLInputElement>("swing");
   slider.addEventListener("input", () => {
     swing = Number(slider.value) / 100;
@@ -63,21 +98,36 @@ async function main() {
     swing = 0;
     recompute();
   });
-
-  const [w, s, e, n] = p.bbox;
-  map = new MLMap({
-    container: "map",
-    style: BASEMAP,
-    bounds: [w, s, e, n],
-    fitBoundsOptions: { padding: 24 },
+  for (const b of document.querySelectorAll<HTMLButtonElement>("#plan-buttons button")) {
+    b.addEventListener("click", () => {
+      planMode[view] = b.dataset.plan as PlanMode;
+      refreshPlan();
+    });
+  }
+  const pctSlider = $<HTMLInputElement>("pct");
+  pctSlider.addEventListener("input", () => {
+    planPct[view] = Number(pctSlider.value);
+    refreshPlan();
   });
-  map.addControl(new NavigationControl({ showCompass: false }), "top-right");
-  if (import.meta.env.DEV) Object.assign(window, { __map: map, __data: data });
-  map.on("load", () => {
-    addLayers();
-    recompute();
-    setView(view);
+  $("random-plan").addEventListener("click", () => {
+    if (!ensemble) return;
+    const k = Math.floor(Math.random() * ensemble.stats.n_plans);
+    planPct[view] = percentileOfPlan(ensemble, k);
+    pctSlider.value = String(planPct[view]);
+    refreshPlan(k);
   });
+  const hist = $("hist");
+  hist.addEventListener("mousemove", (e) => {
+    const t = e.target as Element;
+    if (!(t instanceof SVGRectElement) || !ensemble) return hideTooltip();
+    const s = Number(t.dataset.seats), c = Number(t.dataset.count);
+    showTooltip(
+      `<div class="tt-title">${s} Democratic seat${s === 1 ? "" : "s"}</div>` +
+        `<div>${int(c)} of ${int(ensemble.stats.n_plans)} random plans (${pct(c / ensemble.stats.n_plans)})</div>`,
+      e.clientX, e.clientY,
+    );
+  });
+  hist.addEventListener("mouseleave", hideTooltip);
 }
 
 function addLayers() {
@@ -89,67 +139,40 @@ function addLayers() {
   });
   // Put our layers below the basemap's labels.
   const firstSymbol = map.getStyle().layers.find((l) => l.type === "symbol")?.id;
+  const hl = ["boolean", ["feature-state", "hl"], false];
   const layers: AddLayerObject[] = [
     {
-      id: "precinct-fill",
-      type: "fill",
-      source: SRC,
-      "source-layer": "precincts",
+      id: "precinct-fill", type: "fill", source: SRC, "source-layer": "precincts",
       paint: { "fill-color": shareColorExpression("v") as never, "fill-opacity": 0.82 },
     },
     {
-      id: "precinct-lines",
-      type: "line",
-      source: SRC,
-      "source-layer": "precincts",
-      paint: {
-        "line-color": "#ffffff",
-        "line-width": 0.5,
-        "line-opacity": ["interpolate", ["linear"], ["zoom"], 6, 0, 9, 0.6],
-      },
+      id: "precinct-lines", type: "line", source: SRC, "source-layer": "precincts",
+      paint: { "line-color": "#ffffff", "line-width": 0.5, "line-opacity": ["interpolate", ["linear"], ["zoom"], 6, 0, 9, 0.6] },
     },
     {
-      id: "district-lines",
-      type: "line",
-      source: SRC,
-      "source-layer": "edges",
+      id: "district-lines", type: "line", source: SRC, "source-layer": "edges",
       layout: { "line-join": "round", "line-cap": "round" },
       paint: {
         "line-color": "#1f1f1f",
         "line-opacity": ["case", ["boolean", ["feature-state", "cut"], false], 1, 0],
-        "line-width": [
-          "interpolate", ["linear"], ["zoom"],
-          5, ["case", ["boolean", ["feature-state", "hl"], false], 3, 0.9],
-          10, ["case", ["boolean", ["feature-state", "hl"], false], 4.5, 2],
-        ],
+        "line-width": ["interpolate", ["linear"], ["zoom"], 5, ["case", hl, 3, 0.9], 10, ["case", hl, 4.5, 2]] as never,
       },
     },
     {
-      id: "state-outline",
-      type: "line",
-      source: SRC,
-      "source-layer": "outline",
+      id: "state-outline", type: "line", source: SRC, "source-layer": "outline",
       paint: { "line-color": "#1f1f1f", "line-width": ["interpolate", ["linear"], ["zoom"], 5, 0.9, 10, 2] },
     },
     {
-      id: "precinct-hover",
-      type: "line",
-      source: SRC,
-      "source-layer": "precincts",
-      paint: {
-        "line-color": "#1f1f1f",
-        "line-width": 2.5,
-        "line-opacity": ["case", ["boolean", ["feature-state", "hover"], false], 1, 0],
-      },
+      id: "precinct-hover", type: "line", source: SRC, "source-layer": "precincts",
+      paint: { "line-color": "#1f1f1f", "line-width": 2.5, "line-opacity": ["case", ["boolean", ["feature-state", "hover"], false], 1, 0] },
     },
   ];
   for (const l of layers) map.addLayer(l, firstSymbol);
-
   map.on("mousemove", "precinct-fill", onHover);
   map.on("mouseleave", "precinct-fill", clearHover);
 }
 
-// ------------------------------------------------------------------ state updates
+// ------------------------------------------------------------------ plan selection
 
 function setView(v: View) {
   view = v;
@@ -157,40 +180,65 @@ function setView(v: View) {
     b.setAttribute("aria-checked", String(b.dataset.view === v));
   }
   if (!map?.getSource(SRC)) return; // map not ready; the load handler calls setView again
-  const ch = v === "precincts" ? null : data.enacted[v];
+  $("plan-section").hidden = v === "precincts";
+  ensemble = null;
+  refreshPlan();
+  if (v !== "precincts") {
+    loadEnsemble(STATE, v)
+      .then((e) => {
+        if (view !== v) return;
+        ensemble = e;
+        refreshPlan();
+      })
+      .catch((err) => {
+        console.error(err);
+        $("ensemble-note").textContent = `Could not load random plans: ${err}`;
+      });
+  }
+}
+
+/** The assignment currently on the map (null in precinct view). */
+function currentAssignment(): ArrayLike<number> | null {
+  if (view === "precincts") return null;
+  if (planMode[view] === "ensemble" && ensemble && ensembleIndex >= 0) return planAssignment(ensemble, ensembleIndex);
+  return data.enacted[view].district;
+}
+
+function refreshPlan(forceIndex?: number) {
+  if (view !== "precincts" && ensemble) {
+    ensembleIndex = forceIndex ?? planAtPercentile(ensemble, planPct[view]);
+  } else {
+    ensembleIndex = -1;
+  }
+  const assign = currentAssignment();
   // district lines: an edge is drawn when its two precincts are in different districts
   districtEdges = new Map();
   data.graph.forEach(([a, b], i) => {
     if (i >= nTileEdges) return;
-    const cut = ch ? ch.district[a] !== ch.district[b] : false;
+    const cut = assign ? assign[a] !== assign[b] : false;
     if (cut !== Boolean(edgeCut[i])) {
       edgeCut[i] = cut ? 1 : 0;
       map.setFeatureState({ source: SRC, sourceLayer: "edges", id: i }, { cut });
     }
-    if (cut && ch) {
-      for (const d of [ch.district[a], ch.district[b]]) {
+    if (cut && assign) {
+      for (const d of [assign[a], assign[b]]) {
         if (!districtEdges.has(d)) districtEdges.set(d, []);
         districtEdges.get(d)!.push(i);
       }
     }
   });
-  $("plan-note").innerHTML = ch
-    ? `<strong>${esc(ch.plan)}</strong>, enacted ${esc(ch.enacted)}. ` +
-      `Each precinct is assigned to the district holding most of its residents, so district populations ` +
-      `differ slightly from the official plan.`
-    : `Color shows each precinct's two-party Harris share. Pick a chamber to see its enacted districts.`;
   clearHover();
   recompute();
 }
 
 function recompute() {
   const p = data.precincts;
-  shares = precinctShares(p, swing);
-  const ch = view === "precincts" ? null : data.enacted[view];
-  stats = ch ? districtStats(p, ch.district, ch.seats, shares) : null;
+  shares = swing === 0 ? shares0 : precinctShares(p, swing);
+  const assign = currentAssignment();
+  result = assign ? evaluatePlan(p, assign, data.enacted[view].seats, shares) : null;
   if (map?.getSource(SRC)) {
     for (let i = 0; i < p.n; i++) {
-      let v = stats && ch ? stats.share[ch.district[i]] : shares[i];
+      let v = result && assign ? result.share[assign[i]] : shares[i];
       if (Number.isNaN(v)) v = -1;
       if (v !== shownValue[i]) {
         shownValue[i] = v;
@@ -200,22 +248,106 @@ function recompute() {
   }
   $("swing-label").textContent =
     swing === 0 ? "none" : swing > 0 ? `D +${(swing * 100).toFixed(1)} pts` : `R +${(-swing * 100).toFixed(1)} pts`;
+  renderPlanNote();
+  renderPlanSection();
   renderSummary();
+}
+
+// ------------------------------------------------------------------ panels
+
+function renderPlanNote() {
+  const note = $("plan-note");
+  if (view === "precincts") {
+    note.innerHTML = `Color shows each precinct's two-party Harris share. Pick a chamber to see its districts.`;
+    return;
+  }
+  const ch = data.enacted[view];
+  if (planMode[view] === "ensemble") {
+    note.innerHTML = ensemble
+      ? `Showing <strong>random plan #${ensembleIndex + 1}</strong> of ${int(ensemble.stats.n_plans)}. District numbers are arbitrary labels.`
+      : `Loading random plans…`;
+  } else {
+    note.innerHTML =
+      `<strong>${esc(ch.plan)}</strong>, enacted ${esc(ch.enacted)}. ` +
+      `Each precinct is assigned to the district holding most of its residents, so district populations ` +
+      `differ slightly from the official plan.`;
+  }
+}
+
+function renderPlanSection() {
+  if (view === "precincts") return;
+  const ch = data.enacted[view];
+  const mode = planMode[view];
+  for (const b of document.querySelectorAll<HTMLButtonElement>("#plan-buttons button")) {
+    b.setAttribute("aria-checked", String(b.dataset.plan === mode));
+    b.disabled = b.dataset.plan === "ensemble" && !ensemble;
+  }
+  $("ensemble-controls").hidden = mode !== "ensemble";
+  $<HTMLInputElement>("pct").value = String(planPct[view]);
+  const note = $("ensemble-note");
+  if (!ensemble) {
+    $("ensemble-box").hidden = true;
+    $("placement").innerHTML = "";
+    note.textContent = "Random plans for this chamber are not available (loading, or not generated yet).";
+    return;
+  }
+  const st = ensemble.stats;
+  $("ensemble-box").hidden = false;
+  $("ens-count").textContent = `${int(st.n_plans)} random plans`;
+
+  // Comparisons use zero swing, like the ensemble statistics.
+  const enacted0 = evaluatePlan(data.precincts, ch.district, ch.seats, shares0);
+  const shown0 = mode === "ensemble" && ensembleIndex >= 0 ? {
+    demSeats: st.dem_seats[ensembleIndex], eg: st.eg[ensembleIndex],
+  } : null;
+  if (import.meta.env.DEV && shown0) {
+    // parity check: client metrics must match pipeline/ensemble.py
+    const ev = evaluatePlan(data.precincts, planAssignment(ensemble, ensembleIndex), ch.seats, shares0);
+    const ok = ev.demSeats === st.dem_seats[ensembleIndex] && Math.abs(ev.eg - st.eg[ensembleIndex]) < 1e-4 &&
+      Math.abs(ev.meanMedian - st.mean_median[ensembleIndex]) < 1e-4 && Math.abs(ev.lean - st.lean[ensembleIndex]) < 1e-3;
+    console[ok ? "info" : "error"](`metric parity plan ${ensembleIndex}: ${ok ? "OK" : "MISMATCH"}`, ev, {
+      seats: st.dem_seats[ensembleIndex], eg: st.eg[ensembleIndex], mm: st.mean_median[ensembleIndex], lean: st.lean[ensembleIndex] });
+  }
+  $("hist").innerHTML = histogramSvg(st, { enacted: enacted0.demSeats, shown: shown0?.demSeats });
+  if (mode === "ensemble") {
+    $("pct-label").textContent = `${ordinal(planPct[view])} · D ${st.dem_seats[ensembleIndex]} seats`;
+  }
+
+  const pctile = (x: number) => (x < 1 ? "&lt;1st" : x > 99 ? "&gt;99th" : ordinal(x));
+  const row = (label: string, seats: number, eg: number) => `
+    <tr><th scope="row">${label}</th>
+      <td>${seats}</td><td>${pctile(percentileOf(seats, st.dem_seats))}</td>
+      <td>${signedPct(eg)}</td><td>${pctile(percentileOf(eg, st.eg))}</td></tr>`;
+  $("placement").innerHTML = `
+    <table class="placement">
+      <thead><tr><th></th><th>D seats</th><th>pctile</th><th>Eff. gap</th><th>pctile</th></tr></thead>
+      <tbody>
+        ${row("Enacted", enacted0.demSeats, enacted0.eg)}
+        ${shown0 ? row(`Random #${ensembleIndex + 1}`, shown0.demSeats, shown0.eg) : ""}
+      </tbody>
+    </table>`;
+  note.innerHTML =
+    `Percentile = share of random plans less favorable to Democrats (ties count half), at no swing. ` +
+    `Efficiency gap &gt; 0 favors Democrats. ` +
+    `Random plans: ${esc((st.method ?? "GerryChain ReCom").split(" (")[0])}` +
+    `${st.chains && st.chains > 1 ? `, ${st.chains} independent chains` : ""}; contiguous, population within ±${pct(st.pop_tolerance, 0)}; ` +
+    `they <strong>ignore state-specific rules</strong> such as county-split limits and Voting Rights Act districts.`;
 }
 
 function renderSummary() {
   const p = data.precincts;
   const state = statewideShare(p, shares);
   const rows = Object.entries(data.enacted).map(([key, ch]) => {
-    const s = key === view && stats ? stats : districtStats(p, ch.district, ch.seats, shares);
+    const isCurrent = key === view && result;
+    const s = isCurrent ? result! : evaluatePlan(p, ch.district, ch.seats, shares);
+    const which = isCurrent && planMode[key] === "ensemble" && ensembleIndex >= 0 ? `random #${ensembleIndex + 1}` : "enacted";
     const d = s.demSeats, r = ch.seats - d;
     const dw = (d / ch.seats) * 100;
     return `
       <div class="seat-row${key === view ? " current" : ""}">
-        <div class="seat-head"><span>${esc(ch.label)}</span>
+        <div class="seat-head"><span>${esc(ch.label)} <span class="muted">${which}</span></span>
           <span class="seat-nums"><span class="dot" style="background:${DEM}"></span>D ${d}
-          <span class="dot" style="background:${REP}"></span>R ${r}
-          <span class="muted">of ${ch.seats}</span></span></div>
+          <span class="dot" style="background:${REP}"></span>R ${r}</span></div>
         <div class="seat-bar" role="img" aria-label="${d} Democratic, ${r} Republican seats">
           ${d ? `<span style="width:${dw}%;background:${DEM}"></span>` : ""}
           ${r ? `<span style="width:${100 - dw}%;background:${REP}"></span>` : ""}
@@ -236,22 +368,23 @@ function onHover(e: MapLayerMouseEvent) {
   if (!f || typeof f.id !== "number") return;
   const pid = f.id;
   map.getCanvas().style.cursor = "default";
-  const tip = $("tooltip");
-  const ch = view === "precincts" ? null : data.enacted[view];
-  if (ch && stats) {
-    const d = ch.district[pid];
+  const assign = currentAssignment();
+  let html: string;
+  if (assign && result) {
+    const ch = data.enacted[view];
+    const d = assign[pid];
     setHighlight(districtEdges.get(d) ?? []);
     setHoverPrecinct(null);
-    const share = stats.share[d];
-    const dev = stats.pop[d] / stats.ideal - 1;
+    const share = result.share[d];
+    const dev = result.pop[d] / result.ideal - 1;
     const win = share > 0.5 ? "Harris (D)" : share < 0.5 ? "Trump (R)" : "Tie";
-    tip.innerHTML = `
+    html = `
       <div class="tt-title">${esc(ch.label)} district ${d}</div>
       <div class="tt-grid">
         <span>Winner</span><strong>${win}</strong>
         <span>Harris share</span><span>${pct(share)} <span class="muted">(Trump ${pct(1 - share)})</span></span>
-        <span>Population</span><span>${int(stats.pop[d])}</span>
-        <span>Deviation</span><span>${signedPct(dev)} <span class="muted">from ${int(stats.ideal)}</span></span>
+        <span>Population</span><span>${int(result.pop[d])}</span>
+        <span>Deviation</span><span>${signedPct(dev)} <span class="muted">from ${int(result.ideal)}</span></span>
       </div>`;
   } else {
     setHighlight([]);
@@ -260,7 +393,7 @@ function onHover(e: MapLayerMouseEvent) {
     const share = shares[pid];
     const county = p.county_names[p.county[pid]] ?? p.county[pid];
     const name = p.geoid[pid].split("-").slice(1).join("-");
-    tip.innerHTML = `
+    html = `
       <div class="tt-title">${esc(county)} · precinct ${esc(name)}</div>
       <div class="tt-grid">
         <span>Harris share</span><span>${Number.isNaN(share) ? "no votes" : pct(share)}${swing ? ' <span class="muted">(with swing)</span>' : ""}</span>
@@ -269,16 +402,25 @@ function onHover(e: MapLayerMouseEvent) {
         <span>Population</span><span>${int(p.pop[pid])}</span>
       </div>`;
   }
-  tip.hidden = false;
   const box = $("map").getBoundingClientRect();
-  const x = box.left + e.point.x, y = box.top + e.point.y;
+  showTooltip(html, box.left + e.point.x, box.top + e.point.y);
+}
+
+function showTooltip(html: string, x: number, y: number) {
+  const tip = $("tooltip");
+  tip.innerHTML = html;
+  tip.hidden = false;
   const tw = tip.offsetWidth, th = tip.offsetHeight;
   tip.style.left = `${x + 16 + tw > window.innerWidth ? x - tw - 16 : x + 16}px`;
   tip.style.top = `${Math.min(y + 16, window.innerHeight - th - 8)}px`;
 }
 
-function clearHover() {
+function hideTooltip() {
   $("tooltip").hidden = true;
+}
+
+function clearHover() {
+  hideTooltip();
   setHighlight([]);
   setHoverPrecinct(null);
   if (map) map.getCanvas().style.cursor = "";
@@ -335,6 +477,7 @@ function buildFooter() {
       any reuse of this data must credit The New York Times and follow those terms.</p>
     <p>Population: U.S. Census Bureau, 2020 Census (TIGER/Line blocks).</p>
     <p>District plans: ${sources.map(esc).join("; ")} (${plans}).</p>
+    <p>Random plans: ReCom chains generated with <a href="https://github.com/mggg/GerryChain" target="_blank" rel="noopener">GerryChain</a> or <a href="https://github.com/mggg/frcw.rs" target="_blank" rel="noopener">RustReCom</a> (MGGG Redistricting Lab).</p>
     <p>Basemap: <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> © <a href="https://openmaptiles.org" target="_blank" rel="noopener">OpenMapTiles</a>, data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>.</p>
     <p class="muted">Personal, non-commercial project.</p>`;
 }

@@ -64,38 +64,6 @@ export function precinctShares(p: Precincts, swing: number): Float64Array {
   return out;
 }
 
-export interface DistrictStats {
-  seats: number;
-  pop: Float64Array; // index 1..seats
-  share: Float64Array; // two-party Dem share, index 1..seats
-  ideal: number;
-  demSeats: number;
-}
-
-export function districtStats(p: Precincts, assign: ArrayLike<number>, seats: number, shares: Float64Array): DistrictStats {
-  const pop = new Float64Array(seats + 1);
-  const demW = new Float64Array(seats + 1);
-  const tpW = new Float64Array(seats + 1);
-  let totalPop = 0;
-  for (let i = 0; i < p.n; i++) {
-    const d = assign[i];
-    pop[d] += p.pop[i];
-    totalPop += p.pop[i];
-    const tp = p.dem[i] + p.rep[i];
-    if (tp > 0) {
-      demW[d] += shares[i] * tp;
-      tpW[d] += tp;
-    }
-  }
-  const share = new Float64Array(seats + 1);
-  let demSeats = 0;
-  for (let d = 1; d <= seats; d++) {
-    share[d] = tpW[d] > 0 ? demW[d] / tpW[d] : NaN;
-    if (share[d] > 0.5) demSeats++;
-  }
-  return { seats, pop, share, ideal: totalPop / seats, demSeats };
-}
-
 export function statewideShare(p: Precincts, shares: Float64Array): number {
   let dw = 0, tw = 0;
   for (let i = 0; i < p.n; i++) {

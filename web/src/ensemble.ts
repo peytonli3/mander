@@ -1,0 +1,121 @@
+// Random-plan ensembles: loading, ordering, and the seats histogram.
+import { dataUrl } from "./data";
+
+export interface EnsembleStats {
+  chamber: string;
+  seats: number;
+  n_plans: number;
+  n_precincts: number;
+  dtype: "uint8" | "uint16";
+  pop_tolerance: number;
+  method?: string;
+  chains?: number;
+  burn_in: number;
+  thin: number;
+  dem_seats: number[];
+  eg: number[];
+  mean_median: number[];
+  lean: number[];
+}
+
+export interface Ensemble {
+  stats: EnsembleStats;
+  plans: Uint8Array | Uint16Array; // plan-major, n_plans x n_precincts
+  order: Int32Array; // plan indices sorted by (dem seats, lean)
+  rank: Int32Array; // inverse of order
+}
+
+const cache = new Map<string, Promise<Ensemble | null>>();
+
+export function loadEnsemble(code: string, chamber: string): Promise<Ensemble | null> {
+  const key = `${code}/${chamber}`;
+  if (!cache.has(key)) cache.set(key, fetchEnsemble(code, chamber));
+  return cache.get(key)!;
+}
+
+async function fetchEnsemble(code: string, chamber: string): Promise<Ensemble | null> {
+  const sr = await fetch(dataUrl(code, `ensemble_${chamber}_stats.json`));
+  // Missing file: a 404, or (dev servers / SPA hosts) an HTML fallback page with status 200.
+  if (!sr.ok || !(sr.headers.get("content-type") ?? "").includes("json")) return null;
+  const stats = (await sr.json()) as EnsembleStats;
+  const br = await fetch(dataUrl(code, `ensemble_${chamber}.bin.gz`));
+  if (!br.ok) return null;
+  let buf = new Uint8Array(await br.arrayBuffer());
+  // Some hosts send .gz with Content-Encoding: gzip (browser already decompressed); others don't.
+  if (buf[0] === 0x1f && buf[1] === 0x8b) {
+    const stream = new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"));
+    buf = new Uint8Array(await new Response(stream).arrayBuffer());
+  }
+  const plans = stats.dtype === "uint16" ? new Uint16Array(buf.buffer, buf.byteOffset, buf.byteLength / 2) : buf;
+  if (plans.length !== stats.n_plans * stats.n_precincts) {
+    throw new Error(`ensemble_${chamber}: expected ${stats.n_plans}x${stats.n_precincts} values, got ${plans.length}`);
+  }
+  const order = Int32Array.from({ length: stats.n_plans }, (_, i) => i).sort(
+    (a, b) => stats.dem_seats[a] - stats.dem_seats[b] || stats.lean[a] - stats.lean[b],
+  );
+  const rank = new Int32Array(stats.n_plans);
+  order.forEach((k, r) => (rank[k] = r));
+  return { stats, plans, order, rank };
+}
+
+export function planAssignment(e: Ensemble, k: number): Uint8Array | Uint16Array {
+  const n = e.stats.n_precincts;
+  return e.plans.subarray(k * n, (k + 1) * n);
+}
+
+/** Plan index shown at a percentile (0–100) of the (seats, lean) ordering. */
+export function planAtPercentile(e: Ensemble, pct: number): number {
+  const r = Math.round((pct / 100) * (e.stats.n_plans - 1));
+  return e.order[Math.min(e.stats.n_plans - 1, Math.max(0, r))];
+}
+
+export function percentileOfPlan(e: Ensemble, k: number): number {
+  return (e.rank[k] / (e.stats.n_plans - 1)) * 100;
+}
+
+// ------------------------------------------------------------------ histogram (SVG)
+
+export interface HistogramMarks {
+  enacted?: number; // Dem seats of the enacted plan
+  shown?: number; // Dem seats of the plan on the map
+}
+
+/** Bars of plan counts per Dem seat total; returns an SVG string. */
+export function histogramSvg(stats: EnsembleStats, marks: HistogramMarks, width = 300, height = 120): string {
+  const counts = new Map<number, number>();
+  for (const s of stats.dem_seats) counts.set(s, (counts.get(s) ?? 0) + 1);
+  const xs = [...counts.keys(), ...(marks.enacted !== undefined ? [marks.enacted] : [])];
+  const lo = Math.min(...xs), hi = Math.max(...xs);
+  const nBins = hi - lo + 1;
+  const maxC = Math.max(...counts.values());
+  const top = 18, bottom = 20;
+  const plotH = height - top - bottom;
+  const bw = width / nBins;
+  const gap = Math.min(2, bw * 0.2);
+  const parts: string[] = [];
+  for (let s = lo; s <= hi; s++) {
+    const c = counts.get(s) ?? 0;
+    const x = (s - lo) * bw;
+    const h = (c / maxC) * plotH;
+    const isShown = marks.shown === s;
+    const fill = isShown ? "var(--ink)" : "var(--bar)";
+    if (c > 0) {
+      const r = Math.min(4, (bw - gap) / 2, h);
+      const w = bw - gap;
+      // rounded top corners, square at the baseline
+      parts.push(`<path d="M${x + gap / 2},${top + plotH} v${-(h - r)} q0,${-r} ${r},${-r} h${w - 2 * r} q${r},0 ${r},${r} v${h - r} z" fill="${fill}"/>`);
+    }
+    // full-height hit target for hover
+    parts.push(`<rect class="hit" x="${x}" y="${top}" width="${bw}" height="${plotH}" fill="transparent" data-seats="${s}" data-count="${c}"/>`);
+    const label = nBins <= 16 || (s - lo) % Math.ceil(nBins / 12) === 0;
+    if (label) parts.push(`<text x="${x + bw / 2}" y="${height - 6}" text-anchor="middle">${s}</text>`);
+  }
+  parts.push(`<line x1="0" x2="${width}" y1="${top + plotH + 0.5}" y2="${top + plotH + 0.5}" stroke="var(--axis)"/>`);
+  if (marks.enacted !== undefined) {
+    const x = (marks.enacted - lo + 0.5) * bw;
+    const anchor = x < 40 ? "start" : x > width - 40 ? "end" : "middle";
+    parts.push(`<line x1="${x}" x2="${x}" y1="${top - 4}" y2="${top + plotH}" stroke="var(--accent)" stroke-width="2" stroke-dasharray="3 2"/>`);
+    parts.push(`<text x="${x}" y="${top - 7}" text-anchor="${anchor}" class="mark-label">Enacted</text>`);
+  }
+  return `<svg viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Histogram of Democratic seats across ${stats.n_plans} random plans">${parts.join("")}</svg>`;
+}

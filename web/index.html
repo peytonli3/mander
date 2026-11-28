@@ -19,6 +19,28 @@
           <p class="note" id="plan-note"></p>
         </section>
 
+        <section id="plan-section" hidden>
+          <h2>Plan</h2>
+          <div id="plan-buttons" class="seg" role="radiogroup" aria-label="Plan shown">
+            <button type="button" role="radio" data-plan="enacted">Enacted</button>
+            <button type="button" role="radio" data-plan="ensemble">Random plans</button>
+          </div>
+          <div id="ensemble-box">
+            <div class="hist-head">
+              <span>Democratic seats across <span id="ens-count">random plans</span></span>
+              <span class="muted">no swing</span>
+            </div>
+            <div id="hist"></div>
+            <div id="ensemble-controls">
+              <h2><label for="pct">Plan at percentile</label><span id="pct-label" class="value"></span></h2>
+              <input type="range" id="pct" min="0" max="100" step="0.1" value="50" />
+              <div class="range-ends"><span>fewest D seats</span><button id="random-plan" type="button">Random map</button><span>most D seats</span></div>
+            </div>
+          </div>
+          <div id="placement"></div>
+          <p class="note" id="ensemble-note"></p>
+        </section>
+
         <section>
           <h2>
             <label for="swing">Uniform swing</label>
@@ -30,7 +52,7 @@
         </section>
 
         <section>
-          <h2>Seats under enacted plans</h2>
+          <h2>Seats</h2>
           <div id="summary"></div>
         </section>
 
