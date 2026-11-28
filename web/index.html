@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Redistricting simulator</title>
+  </head>
+  <body>
+    <div id="app">
+      <aside id="panel">
+        <header>
+          <h1 id="title">Loading…</h1>
+          <p class="sub" id="subtitle"></p>
+        </header>
+
+        <section>
+          <h2>Map</h2>
+          <div id="view-buttons" class="seg" role="radiogroup" aria-label="Map layer"></div>
+          <p class="note" id="plan-note"></p>
+        </section>
+
+        <section>
+          <h2>
+            <label for="swing">Uniform swing</label>
+            <span id="swing-label" class="value"></span>
+          </h2>
+          <input type="range" id="swing" min="-10" max="10" step="0.5" value="0" />
+          <div class="range-ends"><span>R +10</span><button id="swing-reset" type="button">reset</button><span>D +10</span></div>
+          <p class="note">Shifts every precinct's two-party Harris share by the same number of points (capped at 0–100%).</p>
+        </section>
+
+        <section>
+          <h2>Seats under enacted plans</h2>
+          <div id="summary"></div>
+        </section>
+
+        <section>
+          <h2>Two-party Harris share</h2>
+          <div id="legend"></div>
+        </section>
+
+        <footer id="footer"></footer>
+      </aside>
+      <main id="map" aria-label="Map"></main>
+      <div id="tooltip" role="status" hidden></div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

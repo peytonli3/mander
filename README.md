@@ -16,3 +16,14 @@ https://github.com/felt/tippecanoe against a locally built zlib and SQLite amalg
 
 Outputs go to `web/public/data/<STATE>/`; the validation report and logs go to `data/build/<STATE>/`.
 Sources and licenses are listed in [DATA_SOURCES.md](DATA_SOURCES.md).
+
+## Web viewer
+
+```sh
+cd web
+npm install
+npm run dev      # http://localhost:5173/?state=NC
+npm run build    # static site in web/dist/ (relative paths; host anywhere)
+```
+
+Needs Node.js (developed with v26 LTS). The host must support HTTP range requests (for `.pmtiles`).

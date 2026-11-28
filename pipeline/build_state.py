@@ -186,12 +186,14 @@ def build_adjacency(prec, log):
     log(f"adjacency: {len(a)} candidate pairs within {SNAP_TOL} m; {int(keep.sum())} rook edges "
         f"(shared >= {MIN_SHARED} m); {int((~keep).sum())} corner/point contacts dropped")
     edges = list(zip(a[keep].tolist(), b[keep].tolist(), shared[keep].tolist()))
+    # Line geometry of each shared boundary (A's side), drawn as district lines in the viewer.
+    edge_geoms = shapely.line_merge(shapely.intersection(bnd[a[keep]], buf[b[keep]]))
     perim = shapely.length(bnd)
     shared_sum = np.zeros(len(prec))
     np.add.at(shared_sum, a[keep], shared[keep])
     np.add.at(shared_sum, b[keep], shared[keep])
     outer = np.clip(perim - shared_sum, 0, None)
-    return edges, outer
+    return edges, edge_geoms, outer
 
 
 def connect_components(prec, edges, log):
@@ -270,20 +272,43 @@ def assign_districts(bl, prec, files, st, outdir, log):
 
 # ---------------------------------------------------------------- outputs
 
-def write_tiles(prec, outdir, pmtiles_path, log):
-    g = prec[["pid", "geometry"]].to_crs(4326)
-    src = outdir / "precincts_4326.geojsonl"
-    with open(src, "w") as f:
-        for pid, geom in zip(g.pid.values, g.geometry.values):
-            f.write(json.dumps({"type": "Feature", "properties": {"pid": int(pid)},
+def _write_geojsonl(path, key, ids, geoms):
+    with open(path, "w") as f:
+        for i, geom in zip(ids, geoms):
+            if geom is None or geom.is_empty:
+                continue
+            f.write(json.dumps({"type": "Feature", "properties": {key: int(i)},
                                 "geometry": shapely.geometry.mapping(geom)}) + "\n")
+
+
+def write_tiles(prec, edge_geoms, outdir, pmtiles_path, log):
+    """Layers: precincts (attribute pid), edges (attribute eid = index into graph.json), outline.
+
+    Ids are attributes, not MVT feature ids: an MVT id of 0 is indistinguishable from "no id",
+    which would make pid 0 unreachable. The viewer uses MapLibre's promoteId instead.
+    """
+    crs = prec.crs
+    to4326 = lambda geoms: gpd.GeoSeries(geoms, crs=crs).to_crs(4326).values
+    layers = {
+        "precincts": ("pid", prec.pid.values, to4326(prec.geometry.values)),
+        "edges": ("eid", np.arange(len(edge_geoms)), to4326(edge_geoms)),
+        # exterior rings only: slivers between precincts leave tiny interior holes in the union
+        "outline": ("part", [0], to4326([shapely.MultiLineString([
+            p.exterior for p in shapely.get_parts(shapely.union_all(prec.geometry.values))])])),
+    }
+    args = []
+    for name, (key, ids, geoms) in layers.items():
+        src = outdir / f"tiles_{name}.geojsonl"
+        _write_geojsonl(src, key, ids, geoms)
+        args += ["-L", f"{name}:{src}"]
     tippecanoe = shutil.which("tippecanoe") or str(Path.home() / ".local/bin/tippecanoe")
-    cmd = [tippecanoe, "-o", str(pmtiles_path), "--force", "-l", "precincts",
+    cmd = [tippecanoe, "-o", str(pmtiles_path), "--force",
            "-Z", "4", "-z", "12", "--detect-shared-borders", "--no-feature-limit",
-           "--no-tile-size-limit", "--no-tiny-polygon-reduction", "--use-attribute-for-id=pid",
-           "-P", "--quiet", str(src)]
+           "--no-tile-size-limit", "--no-tiny-polygon-reduction",
+           "-P", "--quiet", *args]
     subprocess.run(cmd, check=True)
-    log(f"tiles: {pmtiles_path.name} {pmtiles_path.stat().st_size / 1e6:.1f} MB")
+    log(f"tiles: {pmtiles_path.name} {pmtiles_path.stat().st_size / 1e6:.1f} MB "
+        f"(layers: precincts, edges [{len(edge_geoms)}], outline)")
 
 
 def r1(x):
@@ -312,7 +337,7 @@ def main(code):
     prec["pop"] = pop
     prec["area"] = shapely.area(prec.geometry.values)
 
-    edges, outer = build_adjacency(prec, log)
+    edges, edge_geoms, outer = build_adjacency(prec, log)
     edges, synthetic, G = connect_components(prec, edges, log)
 
     enacted = assign_districts(bl, prec, files, st, build, log)
@@ -389,10 +414,12 @@ def main(code):
 
     # ------------------------------------------------------------ write served files
     web.mkdir(parents=True, exist_ok=True)
-    write_tiles(prec, build, web / "precincts.pmtiles", log)
+    write_tiles(prec, edge_geoms, build, web / "precincts.pmtiles", log)
     precincts_json = {
         "state": code,
+        "name": st["name"],
         "election": st["election"],
+        "bbox": [round(float(v), 4) for v in prec.to_crs(4326).total_bounds],
         "n": n,
         "geoid": prec.geoid.tolist(),
         "county": prec.county.tolist(),

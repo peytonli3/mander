@@ -22,6 +22,11 @@ All retrieved 2026-11-27 unless noted. Raw files are cached in `data/raw/<STATE>
 - County names: `https://www2.census.gov/geo/docs/reference/codes2020/cou/st<FIPS>_<st>_cou2020.txt`
 - License: U.S. federal government work, public domain.
 
+### Basemap: OpenFreeMap (Positron style)
+- Style: https://tiles.openfreemap.org/styles/positron (no key required)
+- Attribution required: OpenFreeMap, © OpenMapTiles, data © OpenStreetMap contributors (ODbL).
+  Shown by the map's attribution control and in the site footer.
+
 ## North Carolina (NC)
 
 | what | URL | notes |
