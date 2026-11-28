@@ -78,7 +78,7 @@
           </div>
           <select id="draw-alt" aria-label="Start from a near-optimal map" hidden></select>
           <h2 class="sub-h"><span>Brush <span class="info" tabindex="0" role="button" aria-label="About the brush"
-            data-tip="Drag on the map to paint precincts into the selected district (pick it in the table below, or Unassigned to erase). Brush size is in screen pixels: 0 paints one precinct at a time; zoom out to paint large areas. Hold Space, or choose Pan, to move the map. Undo: Ctrl+Z; redo: Ctrl+Shift+Z or Ctrl+Y."></span></span>
+            data-tip="Drag on the map to paint precincts into the selected district. Select a district by right-clicking (or Shift+clicking) it on the map, with the [ and ] keys, or in the table below; Unassigned erases. Brush size is in screen pixels: 0 paints one precinct at a time; zoom out to paint large areas. Hold Space, or choose Pan, to move the map. Undo: Ctrl+Z; redo: Ctrl+Shift+Z or Ctrl+Y."></span></span>
             <span id="brush-label" class="value"></span></h2>
           <div class="seg small" id="draw-tool">
             <button type="button" role="radio" data-tool="paint">Paint</button>
@@ -162,6 +162,7 @@
       <main id="map" aria-label="Map"></main>
       <div id="tooltip" role="status" hidden></div>
       <div id="brush-cursor" hidden></div>
+      <div id="draw-chip" hidden></div>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

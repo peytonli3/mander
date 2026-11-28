@@ -52,26 +52,35 @@ STATES = {
             "pack_first_steps": 40_000,  # with --pack-first: packing phase at the start of each sweep
             # gerrymander tie-breakers below one seat: progress toward the next seat, safety of won
             # seats (sqrt of margin), packing of conceded districts (opponent share above 50%)
-            # water: bonus water x (1 - crossings / districts) for fewer water crossings (sum over districts of
-            # land pieces - 1); applies to every optimized map (also in tidy_weights). All fractional terms
-            # together stay below 1, so a seat is never traded away.
-            "seat_weights": {"progress": 0.4, "safety": 0.3, "packing": 0.24, "water": 0.05},
+            # water: bonus water x (1 - min(crossings, cap) / cap), cap = water_cap x districts, for fewer water
+            # crossings (sum over districts of land pieces - 1); applies to every optimized map (also in
+            # tidy_weights). The cap must exceed typical random plans' crossings (NY U.S. House: ~38 for 26
+            # districts), or the term gives no pull. All fractional terms together stay below 1, so a seat is
+            # never traded away.
+            "seat_weights": {"progress": 0.35, "safety": 0.25, "packing": 0.14, "water": 0.25, "water_cap": 2.0},
             # final tidy-up of every selected gerrymander (and the tie-breaker when selecting): seats
             # first, then safety of won seats traded against compactness -- mean PP and the PP of the
             # least compact district -- so a map well above its floor isn't left needlessly ragged.
             # The weights keep the fractional part below 1, so a seat is never traded away.
-            "tidy_weights": {"safety": 0.5, "pp_min": 0.3, "pp_mean": 0.15, "water": 0.05},
+            "tidy_weights": {"safety": 0.4, "pp_min": 0.3, "pp_mean": 0.25, "water": 0.25, "water_cap": 2.0},
             # near-optimal alternatives kept per gerrymander setting (the viewer's "1 of N" arrows): same seats,
             # tidy value within value_slack of the best, and at least min_difference of residents in a
             # different district from every map already kept; at most `max` maps including the best
             # base_slack: how close other map kinds must be to their best -- compact: mean PP within 2%
             # (county-following: same number of splits too); competitive: score within 0.5 (about half a
             # fully competitive district); proportional: within 0.1 seats of mean gap
-            "alternatives": {"max": 5, "value_slack": 0.05, "min_difference": 0.15,
+            # min_pp_ratio: an alternative's mean PP must be at least this fraction of the best map's
+            "alternatives": {"max": 5, "value_slack": 0.05, "min_difference": 0.15, "min_pp_ratio": 0.85,
                              "base_slack": {"compact": 0.02, "competitive": 0.5, "proportional": 0.1}},
             "min_improvement": 1e-4,
             "patience": 2,  # consecutive non-improving chunks before stopping
             "restarts": 4,  # independent runs per base map (best kept)
+            # budget scaling by map complexity: steps x min(1, max(min_factor, seats / reference_seats)); restarts
+            # capped at one per 4 districts (a 2-district state: 1 restart at 15% of the steps)
+            "scale": {"reference_seats": 14, "min_factor": 0.15},
+            # county-mode gerrymander sweeps all start from the same county-following map, so U.S. House maps use
+            # fewer restarts (2 found the most seats in 87% of NC U.S. House settings; legislatures keep 4)
+            "county_restarts": {"congress": 2},
             "gerry_restarts": 4,  # sweeps per gerrymander setting (partisan random starts; see optimize.py)
             # durability margins for gerrymanders, in two-party share above 50% (0 = maximize seats;
             # 0.025 / 0.05 / 0.075 / 0.10 = seats won by a margin of 5 / 10 / 15 / 20+ points)
@@ -197,3 +206,76 @@ STATES["NY"] = {
         },
     },
 }
+
+
+# ---------------------------------------------------------------- shared helpers for new states
+_CD118 = "https://www2.census.gov/programs-surveys/decennial/rdo/mapping-files/2023/118-congressional-district-bef/cd118.zip"
+_SLDU22 = "https://www2.census.gov/programs-surveys/decennial/rdo/mapping-files/2023/2022-state-legislative-bef/sldu_2022.zip"
+_SLDL22 = "https://www2.census.gov/programs-surveys/decennial/rdo/mapping-files/2023/2022-state-legislative-bef/sldl_2022.zip"
+_FEC = "https://www.fec.gov/resources/cms-content/documents/2024presgeresults.xlsx"
+
+
+def _state(name, fips, abbr, crs, pop, chambers, ensemble, **extra):
+    """A state built the New York way: NYT precincts reshaped from Census land blocks, water contiguity
+    (2 km) plus enacted-plan links, Census block equivalency files, FEC statewide totals."""
+    low = abbr.lower()
+    return {
+        "name": name, "fips": fips, "crs": crs, "census_total_pop": pop, "election": "pres2024",
+        "sources": {
+            "precincts": f"https://int.nyt.com/newsgraphics/elections/map-data/2024/national/{abbr}-precincts-with-results.geojson.gz",
+            "blocks": f"https://www2.census.gov/geo/tiger/TIGER2020/TABBLOCK20/tl_2020_{fips}_tabblock20.zip",
+            "counties": f"https://www2.census.gov/geo/docs/reference/codes2020/cou/st{fips}_{low}_cou2020.txt",
+            "official_results": _FEC,
+        },
+        "official_parser": "fec",
+        "official_results_source": "FEC, Official 2024 Presidential General Election Results",
+        "precinct_shapes": "blocks", "water_contiguity_m": 2_000, "enacted_contiguity": True,
+        "ensemble": {"n_plans": 1000, "engine": "rust", "chains": 16, **ensemble},
+        "optimize": {**STATES["NC"]["optimize"], "steps": {ch: 200_000 for ch in chambers}},
+        "chambers": chambers, **extra,
+    }
+
+
+def _chamber(label, seats, plan, enacted, source, baf, member, tol, strict=False):
+    return {"label": label, "seats": seats, "plan": plan, "enacted": enacted, "source": source, "baf": baf,
+            "baf_member": member, "pop_tolerance": tol, "fail_on_deviation": strict}
+
+
+_BEF118 = "Census Bureau block equivalency file, 118th Congress (plans as submitted by the state)"
+_BEF22 = "Census Bureau block equivalency file, 2022 state legislative districts (as submitted by the state)"
+
+# Maine (U.S. House only, see below): NYT results are by town (AP township results). Contiguity: congressional districts "compact and
+# contiguous" (21-A MRSA sec. 1206); legislative districts "functionally contiguous" (sec. 1206-A);
+# contiguity by water is accepted (island towns).
+STATES["ME"] = _state("Maine", "23", "ME", "EPSG:26919", 1_362_359, {
+    "congress": _chamber("U.S. House", 2, "2021 congressional plan (first used 2022)", "2021-09-29", _BEF118, _CD118,
+                         r"23_ME_CD118\.txt$", 0.01, strict=True),
+    # Legislature left out: NYT's Maine data is by town (493 units), and legislative districts split cities
+    # such as Portland and Lewiston, so whole-town districts can't represent them (34 of 35 Senate districts
+    # survive). Needs precinct-level data for the split cities.
+}, {"congress": {"burn_in": 2_000, "thin": 200, "seed": 21}})
+
+# Massachusetts: plans join Martha's Vineyard and Nantucket to Cape Cod (water contiguity in practice).
+STATES["MA"] = _state("Massachusetts", "25", "MA", "EPSG:26986", 7_029_917, {
+    "congress": _chamber("U.S. House", 9, "2021 congressional plan (Ch. 83, Acts of 2021)", "2021-11-22", _BEF118, _CD118,
+                         r"25_MA_CD118\.txt$", 0.01, strict=True),
+    "senate": _chamber("MA Senate", 40, "2021 Senate plan (Ch. 82, Acts of 2021)", "2021-11-04", _BEF22, _SLDU22,
+                       r"25_MA_SLDU22\.txt$", 0.05),
+    "house": _chamber("MA House", 160, "2021 House plan (Ch. 82, Acts of 2021)", "2021-11-04", _BEF22, _SLDL22,
+                      r"25_MA_SLDL22\.txt$", 0.05),
+}, {"congress": {"burn_in": 3_000, "thin": 300, "seed": 31}, "senate": {"burn_in": 9_600, "thin": 1_600, "seed": 32},
+    "house": {"burn_in": 25_000, "thin": 5_000, "seed": 33}})
+
+# Pennsylvania: districts "composed of compact and contiguous territory" (League of Women Voters v.
+# Commonwealth, 2018; Pa. Const. art. II sec. 16 for the legislature). Congressional plan chosen by the
+# Pennsylvania Supreme Court (Carter v. Chapman, 2022); legislative plans by the Legislative Reapportionment
+# Commission (2022).
+STATES["PA"] = _state("Pennsylvania", "42", "PA", "EPSG:32129", 13_002_700, {
+    "congress": _chamber("U.S. House", 17, "2022 congressional plan (Carter v. Chapman)", "2022-02-23", _BEF118, _CD118,
+                         r"42_PA_CD118\.txt$", 0.01, strict=True),
+    "senate": _chamber("PA Senate", 50, "2022 Senate plan (Legislative Reapportionment Commission)", "2022-02-04",
+                       _BEF22, _SLDU22, r"42_PA_SLDU22\.txt$", 0.05),
+    "house": _chamber("PA House", 203, "2022 House plan (Legislative Reapportionment Commission)", "2022-02-04",
+                      _BEF22, _SLDL22, r"42_PA_SLDL22\.txt$", 0.05),
+}, {"congress": {"burn_in": 5_000, "thin": 500, "seed": 41}, "senate": {"burn_in": 12_000, "thin": 2_000, "seed": 42},
+    "house": {"burn_in": 25_000, "thin": 5_000, "seed": 43}})

@@ -38,7 +38,7 @@ CHECKPOINTS = (15, 30, 60, 120, 240, 480)
 
 def refine_one(job):
     """Anneal one plan. Returns (index, best plan, [(seconds, wins, safety)], moves tried, moves accepted)."""
-    (idx, plan, target, margin, floor, cap, seats, tol, seconds, weights, tidy, seed, data) = job
+    (idx, plan, target, margin, floor, cap, seats, tol, seconds, weights, tidy, seed, data, tidy_only) = job
     tidy = {**tidy, "water": 0.0}  # crossings can only fall here (moves never add one); not scored per move
     nbrs, elen_of, area, outer, pop, dem, tp, county, n_counties = data
     # land neighbors (shared boundary > 0); zero-length edges are water/synthetic links
@@ -126,7 +126,9 @@ def refine_one(job):
     cp = list(c for c in CHECKPOINTS if c <= seconds) + [seconds]
     T0, T1 = 0.02, 0.0002
     phase_switch = 0.7 * seconds
-    w = full_w
+    w = tidy_w if tidy_only else full_w  # tidy_only: the tidy key the whole time (seats never drop)
+    if tidy_only:
+        cur = score(D, V, A, per, w)[0]
     while True:
         el = time.time() - t0
         if el >= seconds:
@@ -203,6 +205,9 @@ def main():
     ap.add_argument("--seconds", type=float, default=120)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--src", type=Path, default=None, help="optimized output to refine (default: served)")
+    ap.add_argument("--all-ranks", action="store_true", help="also refine the near-optimal alternatives")
+    ap.add_argument("--tidy-only", action="store_true",
+                    help="score with the tidy key throughout (compactness and safety at the same seat count)")
     a = ap.parse_args()
     st = STATES[a.state]
     ch = st["chambers"][a.chamber]
@@ -226,11 +231,11 @@ def main():
         plans = np.frombuffer(f.read(), dtype=np.uint8).reshape(len(meta["plans"]), n).copy()
     jobs = []
     for i, e in enumerate(meta["plans"]):
-        if e["kind"] != "gerrymander" or e.get("rank"):  # best maps only, not alternatives
+        if e["kind"] != "gerrymander" or (e.get("rank") and not a.all_ranks):  # alternatives only with --all-ranks
             continue
         cap = meta["county_split_cap"] if e["county"] else -1
         jobs.append((i, plans[i], e["target"], e["margin"], e["pp_floor"], cap, seats, tol, a.seconds,
-                     weights, st["optimize"]["tidy_weights"], 1000 + i, data))
+                     weights, st["optimize"]["tidy_weights"], 1000 + i, data, a.tidy_only))
     print(f"refining {len(jobs)} gerrymanders for {a.seconds:.0f} s each on {os.cpu_count()} threads", flush=True)
     t0 = time.time()
     report = []

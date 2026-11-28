@@ -200,6 +200,7 @@ def run_job(job):
     for li, floor in enumerate(levels):
         objective = dict(job["objective"])
         objective.setdefault("water_weight", job.get("water_weight", 0.0))  # fewer water crossings
+        objective.setdefault("water_cap", job.get("water_cap", 1.0))
         if floor is not None:
             objective["pp_floor"] = floor
         budget = job["max_steps"] if li == 0 else job["level_max_steps"]
@@ -208,17 +209,17 @@ def run_job(job):
         if li == 0 and job.get("pack_first_steps"):
             # pack first: before cracking, fill the conceded districts with opposing voters (seats can't
             # drop: they are the integer part of the score)
-            phases.insert(0, ({**objective, "progress_weight": 0.0, "safety_weight": 0.0, "packing_weight": 0.94},
+            phases.insert(0, ({**objective, "progress_weight": 0.0, "safety_weight": 0.0, "packing_weight": 0.74},
                               job["pack_first_steps"]))
         if job.get("polish_steps"):
             # polish: same seat count is guaranteed (seats are the integer part of the score), but the
             # tie-breaker is only the safety of won seats -- no pull toward the next seat, which
             # otherwise leaves a pointless near-50-50 losing district
-            phases.append(({**objective, "progress_weight": 0.0, "safety_weight": 0.94, "packing_weight": 0.0},
+            phases.append(({**objective, "progress_weight": 0.0, "safety_weight": 0.74, "packing_weight": 0.0},
                            job["polish_steps"]))
         for phase_no, (obj, cap) in enumerate(phases):
-            phase = ("pack" if obj.get("packing_weight") == 0.94 else
-                     "polish" if obj.get("safety_weight") == 0.94 else "main")
+            phase = ("pack" if obj.get("packing_weight") == 0.74 else
+                     "polish" if obj.get("safety_weight") == 0.74 else "main")
             spent, stale = 0, 0
             while spent < cap:
                 n = min(job["chunk_steps"], cap - spent)
@@ -323,7 +324,7 @@ def assemble(code, chamber, cands, prop, out_dir, meta_extra):
     base_slack = alt.get("base_slack", {"compact": 0.0, "competitive": 0.0, "proportional": 0.0})
     pop_arr = np.asarray(p["pop"], dtype=float)
 
-    def choose(pool, keys, near):
+    def choose(pool, keys, near, pp=None):
         """Best plan plus near-optimal alternatives clearly different from every plan kept:
         [(plan, rank, share of residents in a different district than the best)]."""
         order = sorted(range(len(pool)), key=lambda k: keys[k], reverse=True)
@@ -332,6 +333,8 @@ def assemble(code, chamber, cands, prop, out_dir, meta_extra):
         for k in order[1:]:
             if len(kept) >= alt["max"]:
                 break
+            if pp is not None and pp[k] < alt.get("min_pp_ratio", 0) * pp[b]:
+                continue  # alternatives must be nearly as compact as the best
             if near(keys[k], keys[b]) and all(plan_difference(pool[j], pool[k], pop_arr, seats) >= alt["min_difference"]
                                               for j in kept):
                 kept.append(k)
@@ -351,7 +354,7 @@ def assemble(code, chamber, cands, prop, out_dir, meta_extra):
     m = plan_metrics(cands["competitive"], seats, ctx)
     chosen["competitive"] = choose(cands["competitive"],
                                    [competitive_value(shares(pl), m["pp_mean"][k]) for k, pl in enumerate(cands["competitive"])],
-                                   lambda k, b: k >= b - base_slack["competitive"])
+                                   lambda k, b: k >= b - base_slack["competitive"], list(m["pp_mean"]))
     pc = cfg["proportional"]
     statewide = ctx.dem.sum() / ctx.tp.sum()
     m = plan_metrics(cands["proportional"], seats, ctx)
@@ -359,7 +362,8 @@ def assemble(code, chamber, cands, prop, out_dir, meta_extra):
                                     m["pp_mean"][k], pc["pp_weight"])
                  - (1000 if m["pp_mean"][k] + 1e-9 < prop_info.get("pp_floor", 0) else 0)
                  for k, pl in enumerate(cands["proportional"])]
-    chosen["proportional"] = choose(cands["proportional"], prop_keys, lambda k, b: k >= b - base_slack["proportional"] and k > -500)
+    chosen["proportional"] = choose(cands["proportional"], prop_keys, lambda k, b: k >= b - base_slack["proportional"] and k > -500,
+                                    list(m["pp_mean"]))
     best = {kind: chosen[kind][0][0] for kind in chosen}
 
     m_best = plan_metrics([best["compact"], best["compact_county"]], seats, ctx)
@@ -413,7 +417,9 @@ def assemble(code, chamber, cands, prop, out_dir, meta_extra):
                     # near-optimal alternatives: same seats, tidy value within the slack, clearly different
                     # from every map already kept
                     near = sorted((k for k, key in keys.items() if k != best_k and key[0] == best_key[0]
-                                   and key[1] >= best_key[1] - alt["value_slack"]), key=lambda k: keys[k], reverse=True)
+                                   and key[1] >= best_key[1] - alt["value_slack"]
+                                   and pm["pp_mean"][k] >= alt.get("min_pp_ratio", 0) * pm["pp_mean"][best_k]),
+                                  key=lambda k: keys[k], reverse=True)
                     kept = [best_k]
                     for k in near:
                         if len(kept) >= alt["max"]:
@@ -522,7 +528,7 @@ def tidy_up(code, chamber, folder, out_dir, steps, tmp=None):
         obj = {"objective": "mander", "goal": "seats", "target": e["target"], "margin": e["margin"],
                "pp_floor": e["pp_floor"], "progress_weight": 0.0, "packing_weight": 0.0,
                "safety_weight": tw["safety"], "pp_min_weight": tw["pp_min"], "pp_weight": tw["pp_mean"],
-               "water_weight": tw.get("water", 0.0)}
+               "water_weight": tw.get("water", 0.0), "water_cap": tw.get("water_cap", 1.0)}
         if e["county"]:
             obj.update({"county_col": "county"}, max_splits=meta["county_split_cap"])
         jid = f"final|{e['target']}|{e['margin']}|{int(e['county'])}|{e['pp_floor']}|{e.get('rank', 0)}"
@@ -556,20 +562,32 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
     ctx = PlanContext(p, edges)
     with gzip.open(web / f"ensemble_{chamber}.bin.gz") as f:
         ens = np.frombuffer(f.read(), dtype=np.uint8).reshape(-1, p["n"])
-    steps = 4_000 if quick else cfg["steps"][chamber]
-    restarts = 2 if quick else cfg["restarts"]
-    gerry_restarts = 1 if quick else cfg["gerry_restarts"]
-    search = dict(max_steps=steps, chunk_steps=2_000 if quick else cfg["chunk_steps"],
-                  level_max_steps=2_000 if quick else cfg["level_max_steps"],
+    if seats < 2:
+        print(f"[{chamber}] a single at-large district: nothing to optimize", flush=True)
+        return
+    # budgets scale with the map's complexity: fewer districts -> fewer steps and restarts (a 2-district
+    # state has little to search); the reference is cfg["scale_reference_seats"] (NC's 14 U.S. House seats)
+    sc = cfg.get("scale", {"reference_seats": seats, "min_factor": 1.0})
+    factor = min(1.0, max(sc["min_factor"], seats / sc["reference_seats"]))
+    scaled = lambda x: max(1_000, int(round(x * factor / 1_000)) * 1_000)  # noqa: E731
+    by_seats = lambda r: max(1, min(r, math.ceil(seats / 4)))  # noqa: E731  (1 restart per 4 districts, capped)
+    steps = 4_000 if quick else scaled(cfg["steps"][chamber])
+    restarts = 2 if quick else by_seats(cfg["restarts"])
+    gerry_restarts = 1 if quick else by_seats(cfg["gerry_restarts"])
+    county_restarts = 1 if quick else min(gerry_restarts, cfg.get("county_restarts", {}).get(chamber, gerry_restarts))
+    search = dict(max_steps=steps, chunk_steps=2_000 if quick else scaled(cfg["chunk_steps"]),
+                  level_max_steps=2_000 if quick else scaled(cfg["level_max_steps"]),
                   min_improvement=cfg["min_improvement"], patience=1 if quick else cfg["patience"])
-    polish_steps = 2_000 if quick else cfg["polish_steps"]
-    final_polish_steps = 2_000 if quick else cfg["final_polish_steps"]
+    polish_steps = 2_000 if quick else scaled(cfg["polish_steps"])
+    final_polish_steps = 2_000 if quick else scaled(cfg["final_polish_steps"])
     # pack_first: True (both parties), False (neither), or an iterable of parties ("dem", "rep")
     pack_parties = {"dem", "rep"} if pack_first is True else set(pack_first or ())
-    pack_first_steps = (2_000 if quick else cfg["pack_first_steps"]) if pack_parties else 0
+    pack_first_steps = (2_000 if quick else scaled(cfg["pack_first_steps"])) if pack_parties else 0
+    print(f"[{chamber}] {seats} districts: budget factor {factor:.2f}, {steps:,} steps per search, restarts "
+          f"{restarts} (base) / {gerry_restarts} (gerrymanders) / {county_restarts} (county mode)", flush=True)
     sw = cfg["seat_weights"]
     seat_weights = {"progress_weight": sw["progress"], "safety_weight": sw["safety"], "packing_weight": sw["packing"]}
-    water_weight = sw.get("water", 0.0)
+    water_weight, water_cap = sw.get("water", 0.0), sw.get("water_cap", 1.0)
     # partisan starting points: each party's most favorable random plans (by seats, then seats averaged
     # over +-5-pt swings)
     est = json.loads((web / f"ensemble_{chamber}_stats.json").read_text())
@@ -616,7 +634,7 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
     if only_submissions and not submissions:
         raise SystemExit(f"no submissions in {sub_dir} for {chamber}")
     base = dict(p=p, edges=edges, tol=tol, burst_length=cfg["burst_length"], binary=binary, tmp=tmp,
-                water_weight=water_weight,
+                water_weight=water_weight, water_cap=water_cap,
                 seed_offset=1_000_003 * pass_no, **search)
     county_obj = {"county_col": "county"}
     rw = cfg["county_region_weight"]
@@ -686,7 +704,7 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
                                  "pack_first_steps": pack_first_steps if target in pack_parties else 0,
                                  "levels": levels[False], "region_weight": 0,
                                  "start": plan, "seed": 7000 + 1000 * len(jobs)})
-                for r in range(0 if only_submissions else gerry_restarts):
+                for r in range(0 if only_submissions else (county_restarts if county else gerry_restarts)):
                     ai_start = (not county) and target in ai_used and r % len(starts) == 3
                     jobs.append({**base, "id": f"gerry|{target}|{margin}|{int(county)}#{r}" + ("ai" if ai_start else ""),
                                  "objective": obj,

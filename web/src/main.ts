@@ -353,6 +353,7 @@ function removeStateLayers() {
     $("panel").classList.remove("drawing");
     $("draw-section").hidden = true;
     $("brush-cursor").hidden = true;
+    $("draw-chip").hidden = true;
     map.dragPan.enable();
   }
   $("mode-tabs").hidden = true;
@@ -633,6 +634,7 @@ function setView(v: View) {
   if (drawing && v === "precincts") { setView(Object.keys(data.enacted)[0]); return; }
   if (drawing) ensureDrawing(v);
   $("plan-section").hidden = v === "precincts" || drawing;
+  applyPrecinctLines();
   $("metrics-section").hidden = v === "precincts";
   ensemble = null;
   optimized = null;
@@ -1063,7 +1065,11 @@ function onHover(e: MapLayerMouseEvent) {
     html = `<div class="tt-title">${esc(county)} · precinct ${esc(p.geoid[pid].split("-").slice(1).join("-"))}</div>
       ${voteRows(p.dem[pid], p.rep[pid], p.total[pid], false)}
       <div class="tt-grid"><span>Population</span><span>${int(p.pop[pid])}</span>
-        <span>District</span><span>${d ? d : "unassigned"}</span></div>`;
+        <span>District</span><span>${d ? d : "unassigned"}</span></div>` + (d ? (() => {
+        const s = drawStats(d);
+        return `<div class="muted tt-note">District ${d}: ${int(s.pop)} people (${signedPct(s.dev)})` +
+          `${Number.isNaN(s.share) ? "" : `, Harris ${pct(s.share)}`}. Right-click to paint with it.</div>`;
+      })() : "");
   } else if (assign && result) {
     const ch = data.enacted[view];
     const d = assign[pid];
@@ -1173,6 +1179,7 @@ function setDrawMode(on: boolean) {
     b.setAttribute("aria-selected", String((b.dataset.mode === "draw") === on));
   }
   $("draw-section").hidden = !on;
+  if (!on) $("draw-chip").hidden = true;
   if (on) {
     const v = view === "precincts" ? Object.keys(data.enacted)[0] : view;
     ensureDrawing(v, startFrom);
@@ -1187,7 +1194,19 @@ function setDrawMode(on: boolean) {
 }
 
 /** Fill colors, panning and the brush cursor for the current mode / tool / color choice. */
+/** Precinct lines: everywhere on the precinct map and while drawing; on a district map only inside the
+ *  hovered district (feature-state "lit"), so it stands out. */
+function applyPrecinctLines() {
+  if (!map?.getLayer("precinct-lines")) return;
+  const all = view === "precincts" || drawing;
+  const lit = ["boolean", ["feature-state", "lit"], false];
+  map.setPaintProperty("precinct-lines", "line-opacity", (all
+    ? ["interpolate", ["linear"], ["zoom"], 6, 0, 9, 0.6]
+    : ["interpolate", ["linear"], ["zoom"], 5, ["case", lit, 0.35, 0], 9, ["case", lit, 0.7, 0]]) as never);
+}
+
 function applyDrawStyle() {
+  applyPrecinctLines();
   if (!map?.getLayer("precinct-fill")) return;
   const districtColors = drawing && colorBy === "district";
   map.setPaintProperty("precinct-fill", "fill-color", districtColors ? drawFill() : shareColorExpression("v") as never);
@@ -1256,6 +1275,7 @@ function renderDrawPanel() {
       `Your drawing is saved in this browser automatically (one per chamber) and restored next time.`,
       "About the district table");
   renderDrawAlternatives();
+  renderDrawChip();
   ($("undo") as HTMLButtonElement).disabled = !dr.canUndo;
   ($("redo") as HTMLButtonElement).disabled = !dr.canRedo;
   $("brush-label").textContent = brushPx ? `${brushPx} px${wholeCounty ? " · counties" : ""}` : wholeCounty ? "counties" : "1 precinct";
@@ -1276,15 +1296,59 @@ function renderDrawAlternatives() {
   sel.innerHTML = `<option value="">${esc(head)} (set on View tab)…</option>` + alts.map((k, i) => {
     const e = optimized!.meta.plans[k];
     const seats = e.kind === "gerrymander" ? `${e.wins} ${c.target === "rep" ? "R" : "D"} seats` : `${e.dem_seats} D seats`;
-    const extra = i === 0 ? "best found" : `${Math.round((e.differs ?? 0) * 100)}% of residents moved`;
-    return `<option value="${k}">${i + 1} of ${alts.length}: ${seats} · compactness ${e.pp_mean.toFixed(2)} · ${e.county_splits} county splits · ${extra}</option>`;
+    return `<option value="${k}">${i + 1} of ${alts.length}: ${seats} · compactness ${e.pp_mean.toFixed(2)} · ` +
+      `${e.county_splits} county splits${i === 0 ? " · best found" : ""}</option>`;
   }).join("");
+}
+
+/** Population, deviation, Harris share (with swing) and pieces of district k in the drawing. */
+function drawStats(k: number) {
+  const dr = drawings.get(view)!;
+  const total = dr.pop.reduce((a, b) => a + b, 0);
+  const ideal = total / dr.seats;
+  const tp = dr.dem[k] + dr.rep[k];
+  return {
+    pop: dr.pop[k], dev: (dr.pop[k] - ideal) / ideal,
+    share: tp > 0 ? Math.min(1, Math.max(0, dr.dem[k] / tp + swing)) : NaN,
+    pieces: pieces[k] ?? 0, count: dr.count[k],
+  };
+}
+
+/** The on-map chip showing the district being painted. */
+function renderDrawChip() {
+  const chip = $("draw-chip");
+  const dr = drawings.get(view);
+  if (!drawing || !dr) { chip.hidden = true; return; }
+  const box = $("map").getBoundingClientRect();
+  chip.style.left = `${box.left + 12}px`;
+  chip.style.top = `${box.top + 12}px`;
+  chip.hidden = false;
+  if (selDistrict === 0) {
+    chip.innerHTML = `<span><span class="sw" style="background:${UNASSIGNED_COLOR}"></span><b>Eraser</b></span>` +
+      `<span class="muted">${int(dr.count[0])} precincts unassigned</span>`;
+    return;
+  }
+  const s = drawStats(selDistrict);
+  const tol = ensemble?.stats.pop_tolerance ?? (view === "congress" ? 0.01 : 0.05);
+  chip.innerHTML = `<span><span class="sw" style="background:${DISTRICT_PALETTE[distColors[selDistrict] ?? 0]}"></span><b>District ${selDistrict}</b></span>` +
+    `<span>${int(s.pop)} <span class="${Math.abs(s.dev) > tol ? "warn" : "muted"}">${s.count ? signedPct(s.dev) : "empty"}</span></span>` +
+    (Number.isNaN(s.share) ? "" : `<span style="color:${s.share > 0.5 ? DEM : REP}"><b>Harris ${pct(s.share)}</b></span>`) +
+    (s.pieces > 1 ? `<span class="warn">⚠ ${s.pieces} pieces</span>` : "") +
+    `<span class="muted">right-click: pick · [ ]: cycle</span>`;
 }
 
 function selectDistrict(k: number) {
   selDistrict = k;
   setHighlight(k ? districtEdges.get(k) ?? [] : []);
   renderDrawPanel();
+}
+
+/** Select the district under a map point (eyedropper). */
+function pickDistrictAt(x: number, y: number) {
+  const dr = drawings.get(view);
+  const f = map.queryRenderedFeatures([x, y], { layers: ["precinct-fill"] })[0];
+  if (!dr || !f || typeof f.id !== "number") return;
+  selectDistrict(dr.assign[f.id]);
 }
 
 // ---- autosave: each chamber's drawing is kept in this browser (localStorage), restored on the next visit
@@ -1516,12 +1580,17 @@ function wireDraw() {
     const k = e.key.toLowerCase();
     if ((e.ctrlKey || e.metaKey) && k === "z") { e.preventDefault(); undoRedo(e.shiftKey); }
     else if ((e.ctrlKey || e.metaKey) && k === "y") { e.preventDefault(); undoRedo(true); }
+    else if ((e.key === "[" || e.key === "]") && drawings.has(view)) {
+      const n = drawings.get(view)!.seats + 1; // 0 = unassigned (eraser)
+      selectDistrict((selDistrict + (e.key === "]" ? 1 : n - 1)) % n);
+    }
     else if (e.key === " " && !spaceDown) { e.preventDefault(); spaceDown = true; applyDrawStyle(); $("brush-cursor").hidden = true; }
   });
   window.addEventListener("keyup", (e) => {
     if (e.key === " " && spaceDown) { spaceDown = false; applyDrawStyle(); }
   });
   window.addEventListener("mouseup", endStroke);
+  window.addEventListener("resize", () => { if (drawing) renderDrawChip(); });
   const pick = (sel: string, attr: string, apply: (v: string) => void) => {
     for (const b of document.querySelectorAll<HTMLButtonElement>(`${sel} button[data-${attr}]`)) {
       b.addEventListener("click", () => { apply(b.dataset[attr]!); renderOptControls(); });
@@ -1634,7 +1703,18 @@ function toggleOptimize() {
 
 /** Map handlers for painting (registered once). */
 function wireDrawMap() {
+  map.on("contextmenu", (e) => {
+    if (!drawing) return;
+    e.preventDefault();
+    pickDistrictAt(e.point.x, e.point.y);
+  });
+  map.getCanvas().addEventListener("contextmenu", (ev) => { if (drawing) ev.preventDefault(); });
   map.on("mousedown", (e) => {
+    if (drawing && e.originalEvent.button === 0 && e.originalEvent.shiftKey) {
+      e.preventDefault();
+      pickDistrictAt(e.point.x, e.point.y);
+      return;
+    }
     if (!drawing || optWorker || tool !== "paint" || spaceDown || e.originalEvent.button !== 0 || !drawings.has(view)) return;
     e.preventDefault();
     painting = true;

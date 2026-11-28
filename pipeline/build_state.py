@@ -349,7 +349,8 @@ def read_baf(path, member=None):
     df = df.iloc[:, :2]
     df.columns = ["block", "district"]
     df = df[~df.district.str.fullmatch(r"Z+")]
-    df["district"] = df.district.astype(int)
+    # numeric district codes, possibly with a letter prefix (Massachusetts Senate: "D01".."D40")
+    df["district"] = df.district.str.extract(r"(\d+)$", expand=False).astype(int)
     return df
 
 

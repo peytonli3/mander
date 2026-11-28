@@ -163,6 +163,6 @@ def gerry_key(share, target, margin, pp, tidy, crossings=0):
     won = t > thr
     safety = float(np.sqrt(np.minimum((t[won] - thr) / 0.10, 1)).mean()) if won.any() else 0.0
     value = tidy["safety"] * safety + tidy["pp_min"] * float(pp.min()) + tidy["pp_mean"] * float(pp.mean())
-    k = len(share)  # fewer water crossings, as in the Rust objective's water_weight term
-    value += tidy.get("water", 0.0) * (1 - min(crossings, k) / k)
+    cap = max(1, round(tidy.get("water_cap", 1.0) * len(share)))  # fewer water crossings, as in the Rust objective
+    value += tidy.get("water", 0.0) * (1 - min(crossings, cap) / cap)
     return int(won.sum()), value, safety

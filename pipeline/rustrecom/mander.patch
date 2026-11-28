@@ -69,10 +69,10 @@ index a634c0f..a0ddacd 100644
  }
 diff --git a/src/objectives/mander.rs b/src/objectives/mander.rs
 new file mode 100644
-index 0000000..6ee0834
+index 0000000..da77373
 --- /dev/null
 +++ b/src/objectives/mander.rs
-@@ -0,0 +1,558 @@
+@@ -0,0 +1,562 @@
 +//! `mander` objective: goal-seeking redistricting scores for the `mander` simulator
 +//! (seats with a durability margin, competitiveness, proportionality, compactness),
 +//! with an optional Polsby-Popper floor and county-split penalty / cap.
@@ -101,7 +101,8 @@ index 0000000..6ee0834
 +//!   "pp_floor": 0.0,                    // mean Polsby-Popper must be >= this (0 = off)
 +//!   "pp_weight": 0.0,                   // adds pp_weight * mean PP to the score
 +//!   "pp_min_weight": 0.0,               // adds pp_min_weight * PP of the least compact district
-+//!   "water_weight": 0.0,                // adds water_weight * (1 - min(crossings, k) / k), where
++//!   "water_weight": 0.0,                // adds water_weight * (1 - min(crossings, cap) / cap), where
++//!   "water_cap": 1.0,                   //   cap = water_cap * k (k = districts), at least 1, and
 +//!                                       // crossings = sum over districts of (land pieces - 1); pieces are
 +//!                                       // connected through edges with shared_perim > 0 only (edges of
 +//!                                       // length 0 are water/synthetic links). 0 = off (no extra work)
@@ -162,6 +163,7 @@ index 0000000..6ee0834
 +    pub pp_weight: f64,
 +    pub pp_min_weight: f64,
 +    pub water_weight: f64,
++    pub water_cap: f64,
 +    pub county_col: Option<&'static str>,
 +    pub split_penalty: f64,
 +    pub max_splits: i64,
@@ -226,6 +228,7 @@ index 0000000..6ee0834
 +        pp_weight: f("pp_weight", 0.0),
 +        pp_min_weight: f("pp_min_weight", 0.0),
 +        water_weight: f("water_weight", 0.0),
++        water_cap: f("water_cap", 1.0),
 +        county_col: data.get("county_col").and_then(|v| v.as_str()).map(leak),
 +        split_penalty: f("split_penalty", 0.0),
 +        max_splits: data.get("max_splits").and_then(|v| v.as_i64()).unwrap_or(-1),
@@ -628,7 +631,8 @@ index 0000000..6ee0834
 +        }
 +        ManderGoal::Compact => pp_mean,
 +    };
-+    let water = p.water_weight * (1.0 - crossings.min(k as i64) as f64 / k as f64);
++    let cap = (p.water_cap * k as f64).round().max(1.0);
++    let water = p.water_weight * (1.0 - (crossings as f64).min(cap) / cap);
 +    primary + p.pp_weight * pp_mean + p.pp_min_weight * pp_min + water - p.split_penalty * splits as f64
 +}
 diff --git a/src/objectives/mod.rs b/src/objectives/mod.rs
