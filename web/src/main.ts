@@ -9,12 +9,13 @@ import { dataUrl, getJSON, loadState, precinctShares, statewideShare } from "./d
 import type { StateData } from "./data";
 import { histogramSvg, loadEnsemble, percentileOfPlan, planAssignment, planAtPercentile } from "./ensemble";
 import type { Ensemble, EnsembleStats } from "./ensemble";
-import { OPT_KINDS, choiceLabel, findPlan, floorLevels, loadOptimized, optAssignment } from "./optimized";
+import { OPT_KINDS, choiceLabel, findPlan, findPlans, floorLevels, loadOptimized, optAssignment } from "./optimized";
 import type { OptChoice, OptEntry, Optimized } from "./optimized";
 import { COMPETITIVE_HI, COMPETITIVE_LO, evaluatePlan, makeContext, median, percentileOf } from "./metrics";
 import type { PlanContext, PlanResult } from "./metrics";
 import { DISTRICT_PALETTE, Drawing, UNASSIGNED_COLOR, adjacency, colorDistricts, decodePlan, encodePlan } from "./draw";
 import type { Adjacency, PlanFile } from "./draw";
+import type { OptInput, OptMessage } from "./optimize.worker";
 
 // MapLibre 6 loads its worker from a separate module; let Vite serve/bundle it.
 setWorkerUrl(workerUrl);
@@ -92,6 +93,10 @@ let distColors: Int32Array = new Int32Array(0);
 let shownColor = new Int32Array(0); // feature-state "c" cache
 let pieces: Int32Array = new Int32Array(0);
 let pendingPlan: { state: string; chamber: string; code: string } | null = null; // from a #plan= link
+// optimizing a drawn plan (Web Worker)
+const optSettings = { target: "dem" as "dem" | "rep", margin: 0, floor: "start" as "start" | 0, seconds: 30 };
+let optWorker: Worker | null = null;
+let optOriginal: Uint16Array | null = null;
 let viewGen = 0; // bumps on every setView, so retries for a previous view stop
 const RETRY_MS = 60_000;
 
@@ -341,6 +346,7 @@ const STATE_LAYERS = ["precinct-fill", "hover-fill", "precinct-lines", "district
 
 function removeStateLayers() {
   ++viewGen; // stop pending retries for the state being left
+  if (optWorker) finishOptimizing(null);
   if (drawing) {
     drawing = false;
     painting = false;
@@ -425,7 +431,7 @@ function setupState(d: StateData) {
   for (const k of Object.keys(data.enacted)) {
     planMode[k] = "enacted";
     planPct[k] = 50;
-    optChoice[k] = { kind: "gerrymander", target: "rep", margin: 0, county: false, floorIndex: 0 };
+    optChoice[k] = { kind: "gerrymander", target: "rep", margin: 0, county: false, floorIndex: 0, alt: 0 };
   }
   if (import.meta.env.DEV) Object.assign(window, { __data: data });
   drawings.clear();
@@ -443,7 +449,7 @@ function setupState(d: StateData) {
   for (const b of document.querySelectorAll<HTMLButtonElement>("#mode-tabs button")) {
     b.setAttribute("aria-selected", String(b.dataset.mode === "view"));
   }
-  void applyPendingPlan();
+  void restoreDrawings().then(() => applyPendingPlan());
 }
 
 function renderSwingLabel() {
@@ -502,21 +508,32 @@ function wireControls() {
         c.kind = "gerrymander";
         c.target = key === "gerry_rep" ? "rep" : "dem";
       } else c.kind = key;
+      c.alt = 0;
       refreshPlan();
     });
     kinds.appendChild(b);
   }
   $<HTMLInputElement>("pp-floor").addEventListener("input", (e) => {
     optChoice[view].floorIndex = Number((e.target as HTMLInputElement).value);
+    optChoice[view].alt = 0;
     refreshPlan();
   });
   for (const b of document.querySelectorAll<HTMLButtonElement>("#margin-buttons button")) {
-    b.addEventListener("click", () => { optChoice[view].margin = Number(b.dataset.margin); refreshPlan(); });
+    b.addEventListener("click", () => { optChoice[view].margin = Number(b.dataset.margin); optChoice[view].alt = 0; refreshPlan(); });
   }
+  $("opt-note").addEventListener("click", (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLButtonElement>("button[data-step]");
+    if (!b || !optimized) return;
+    const c = optChoice[view];
+    const n = findPlans(optimized, c).length;
+    c.alt = Math.max(0, Math.min(n - 1, c.alt + Number(b.dataset.step)));
+    refreshPlan();
+  });
   for (const b of document.querySelectorAll<HTMLButtonElement>("#county-buttons button")) {
     b.addEventListener("click", () => {
       const c = optChoice[view];
       c.county = b.dataset.county === "1";
+      c.alt = 0;
       if (optimized) c.floorIndex = Math.min(c.floorIndex, floorLevels(optimized, c.county).length - 1);
       refreshPlan();
     });
@@ -607,6 +624,7 @@ function addLayers() {
 // ------------------------------------------------------------------ plan selection
 
 function setView(v: View) {
+  if (optWorker && v !== view) finishOptimizing(null); // switching chamber stops the optimizer
   view = v;
   for (const b of document.querySelectorAll<HTMLButtonElement>("#view-buttons button")) {
     b.setAttribute("aria-checked", String(b.dataset.view === v));
@@ -960,7 +978,17 @@ function renderOptimizedControls(show: boolean) {
   }
   tip += "Optimized plans are the best a search found (RustReCom short bursts), not proven optima, with the " +
     "same population tolerance and contiguity as the random plans.";
-  $("opt-note").innerHTML = `${line} ${info(tip, "About optimized plans")}`;
+  const alts = findPlans(optimized, c);
+  let step = "";
+  if (alts.length > 1) {
+    const k = Math.min(c.alt, alts.length - 1);
+    const differs = meta.plans[alts[k]].differs;
+    step = `<span class="alt-step"><button type="button" data-step="-1" aria-label="Previous near-optimal map"${k === 0 ? " disabled" : ""}>‹</button>` +
+      `${k + 1} of ${alts.length}<button type="button" data-step="1" aria-label="Next near-optimal map"${k === alts.length - 1 ? " disabled" : ""}>›</button></span>`;
+    tip = `${alts.length} clearly different maps with ${gerry ? "the same number of seats and " : ""}nearly the best score (the first is ` +
+      `the best found)${differs ? `; this one puts ${Math.round(differs * 100)}% of residents in a different district than the best` : ""}. ` + tip;
+  }
+  $("opt-note").innerHTML = `${line} ${step} ${info(tip, "About optimized plans")}`;
 }
 
 function voteRowsStatewide(state: number): string {
@@ -1224,12 +1252,33 @@ function renderDrawPanel() {
       `±${pct(tol, 0)} of the ideal population (${int(ideal)}).`) + " " +
     info(`Deviation is measured against the ideal population ${int(ideal)} (state population ÷ ${n}). Warnings: ` +
       `beyond ±${pct(tol, 0)} (the tolerance used for this chamber's random plans), split into pieces (contiguity follows ` +
-      `the precinct graph, which includes this state's water crossings), or empty. Harris share uses the current swing.`,
+      `the precinct graph, which includes this state's water crossings), or empty. Harris share uses the current swing. ` +
+      `Your drawing is saved in this browser automatically (one per chamber) and restored next time.`,
       "About the district table");
+  renderDrawAlternatives();
   ($("undo") as HTMLButtonElement).disabled = !dr.canUndo;
   ($("redo") as HTMLButtonElement).disabled = !dr.canRedo;
   $("brush-label").textContent = brushPx ? `${brushPx} px${wholeCounty ? " · counties" : ""}` : wholeCounty ? "counties" : "1 precinct";
   void ch;
+}
+
+/** "Start from" list: the near-optimal maps for the optimized setting chosen on the View tab. */
+function renderDrawAlternatives() {
+  const sel = $<HTMLSelectElement>("draw-alt");
+  const c = optChoice[view];
+  const alts = optimized && c ? findPlans(optimized, c) : [];
+  sel.hidden = !alts.length;
+  if (!alts.length) return;
+  const key = `${view}|${alts.join(",")}`;
+  if (sel.dataset.key === key) return;
+  sel.dataset.key = key;
+  const head = `Optimized: ${choiceLabel({ ...c, alt: 0 })}${c.kind === "gerrymander" ? (c.margin ? `, won by ${Math.round(c.margin * 200)}+` : "") : ""}`;
+  sel.innerHTML = `<option value="">${esc(head)} (set on View tab)…</option>` + alts.map((k, i) => {
+    const e = optimized!.meta.plans[k];
+    const seats = e.kind === "gerrymander" ? `${e.wins} ${c.target === "rep" ? "R" : "D"} seats` : `${e.dem_seats} D seats`;
+    const extra = i === 0 ? "best found" : `${Math.round((e.differs ?? 0) * 100)}% of residents moved`;
+    return `<option value="${k}">${i + 1} of ${alts.length}: ${seats} · compactness ${e.pp_mean.toFixed(2)} · ${e.county_splits} county splits · ${extra}</option>`;
+  }).join("");
 }
 
 function selectDistrict(k: number) {
@@ -1238,8 +1287,45 @@ function selectDistrict(k: number) {
   renderDrawPanel();
 }
 
+// ---- autosave: each chamber's drawing is kept in this browser (localStorage), restored on the next visit
+const saveKey = (code: string, chamber: string) => `mander:draw:${code}:${chamber}`;
+let saveTimer = 0;
+
+function scheduleSave() {
+  const code = STATE, chamber = view, dr = drawings.get(chamber);
+  if (!dr || !code) return;
+  clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(async () => {
+    try {
+      const plan = await encodePlan(dr.assign, dr.seats);
+      localStorage.setItem(saveKey(code, chamber), JSON.stringify({ n: dr.assign.length, seats: dr.seats, plan, saved: Date.now() }));
+    } catch (err) {
+      console.warn("could not save the drawing in this browser", err);
+    }
+  }, 400);
+}
+
+/** Load saved drawings for the open state (chambers without one start from the enacted plan as before). */
+async function restoreDrawings() {
+  const code = STATE;
+  for (const [chamber, ch] of Object.entries(data.enacted)) {
+    const raw = localStorage.getItem(saveKey(code, chamber));
+    if (!raw || drawings.has(chamber)) continue;
+    try {
+      const j = JSON.parse(raw) as { n: number; seats: number; plan: string };
+      if (j.n !== data.precincts.n || j.seats !== ch.seats) continue; // data changed since it was saved
+      const plan = await decodePlan(j.plan, j.n, j.seats);
+      if (STATE !== code || drawings.has(chamber)) return;
+      drawings.set(chamber, new Drawing(data, ch.seats, plan));
+    } catch (err) {
+      console.warn("could not restore a saved drawing", err);
+    }
+  }
+}
+
 /** After any change to the drawing: district lines, colors, metrics, table. */
 function afterDrawChange() {
+  scheduleSave();
   refreshPlan();
   applyDrawColors();
   setHighlight(selDistrict ? districtEdges.get(selDistrict) ?? [] : []);
@@ -1299,7 +1385,7 @@ function endStroke() {
 
 function undoRedo(redo: boolean) {
   const dr = drawings.get(view);
-  if (!dr || painting) return;
+  if (!dr || painting || optWorker) return;
   const changed = redo ? dr.redo() : dr.undo();
   if (changed.length) afterDrawChange();
 }
@@ -1378,6 +1464,7 @@ async function applyPendingPlan() {
     drawings.set(pp.chamber, new Drawing(data, data.enacted[pp.chamber].seats, plan));
     view = pp.chamber;
     setDrawMode(true);
+    scheduleSave();
   } catch (err) {
     console.error(err);
     $("plan-note").textContent = `Could not open the plan in this link: ${err}`;
@@ -1388,6 +1475,13 @@ function wireDraw() {
   for (const b of document.querySelectorAll<HTMLButtonElement>("#mode-tabs button")) {
     b.addEventListener("click", () => setDrawMode(b.dataset.mode === "draw"));
   }
+  $<HTMLSelectElement>("draw-alt").addEventListener("change", (e) => {
+    const sel = e.target as HTMLSelectElement;
+    const dr = drawings.get(view);
+    if (sel.value === "" || !optimized || !dr) return;
+    if (dr.load(optAssignment(optimized, Number(sel.value))).length) afterDrawChange();
+    sel.value = "";
+  });
   for (const b of document.querySelectorAll<HTMLButtonElement>("#draw-start button")) {
     b.addEventListener("click", () => startDrawing(b.dataset.start!));
   }
@@ -1428,12 +1522,120 @@ function wireDraw() {
     if (e.key === " " && spaceDown) { spaceDown = false; applyDrawStyle(); }
   });
   window.addEventListener("mouseup", endStroke);
+  const pick = (sel: string, attr: string, apply: (v: string) => void) => {
+    for (const b of document.querySelectorAll<HTMLButtonElement>(`${sel} button[data-${attr}]`)) {
+      b.addEventListener("click", () => { apply(b.dataset[attr]!); renderOptControls(); });
+    }
+  };
+  pick("#opt-target", "target", (v) => { optSettings.target = v as "dem" | "rep"; });
+  pick("#opt-margin", "margin", (v) => { optSettings.margin = Number(v); });
+  pick("#opt-floor", "floor", (v) => { optSettings.floor = v === "start" ? "start" : 0; });
+  pick("#opt-time", "seconds", (v) => { optSettings.seconds = Number(v); });
+  $("opt-run").addEventListener("click", toggleOptimize);
+  renderOptControls();
+}
+
+function renderOptControls() {
+  const on = (sel: string, attr: string, val: unknown) => {
+    for (const b of document.querySelectorAll<HTMLButtonElement>(`${sel} button[data-${attr}]`)) {
+      b.setAttribute("aria-checked", String(b.dataset[attr] === String(val)));
+    }
+  };
+  on("#opt-target", "target", optSettings.target);
+  on("#opt-margin", "margin", optSettings.margin);
+  on("#opt-floor", "floor", optSettings.floor);
+  on("#opt-time", "seconds", optSettings.seconds);
+  const run = $("opt-run");
+  run.textContent = optWorker ? "Stop" : "Optimize";
+  run.classList.toggle("running", Boolean(optWorker));
+}
+
+/** Show a plan from the optimizer on the map without adding it to the undo history. */
+function previewPlan(assign: ArrayLike<number>) {
+  const dr = drawings.get(view);
+  if (!dr) return;
+  dr.load(assign, false);
+  afterDrawChange();
+}
+
+function finishOptimizing(final: ArrayLike<number> | null) {
+  const dr = drawings.get(view);
+  optWorker?.terminate();
+  optWorker = null;
+  if (dr && optOriginal) {
+    dr.load(optOriginal, false); // back to the drawing, then the result as one undoable step
+    if (final) dr.load(final);
+    afterDrawChange();
+  }
+  optOriginal = null;
+  renderOptControls();
+}
+
+/** How a drawn plan compares with the site's best map for the same goal, at least as compact. */
+function compareWithSite(wins: number): string {
+  const dr = drawings.get(view);
+  if (!optimized || !dr) return "";
+  const pp = evaluatePlan(ctx, dr.assign, dr.seats, shares0).ppMean;
+  let site = -1;
+  for (const e of optimized.meta.plans) {
+    if (e.kind === "gerrymander" && !e.rank && e.target === optSettings.target && e.margin === optSettings.margin &&
+      !e.county && (e.pp_floor ?? 0) <= pp + 1e-9) site = Math.max(site, e.wins ?? -1);
+  }
+  if (site < 0) return "";
+  if (wins > site) {
+    return `This beats the site's best map with at least this compactness (${site} seats): use Save file, then ` +
+      `"optimize.py ${STATE} ${view} --merge web/public/data/${STATE} --add-plans <file>" to make it the site's map.`;
+  }
+  return `The site's best map with at least this compactness has ${site} seats.`;
+}
+
+function toggleOptimize() {
+  if (optWorker) { optWorker.postMessage("stop"); return; }
+  const dr = drawings.get(view);
+  if (!dr) return;
+  const p = data.precincts;
+  const n = p.n;
+  const elen = new Float64Array(adj.nbr.length);
+  const lenOf = new Map<number, number>();
+  for (const [a, b, l] of data.graph) lenOf.set(a * n + b, l), lenOf.set(b * n + a, l);
+  for (let u = 0; u < n; u++) for (let k = adj.start[u]; k < adj.start[u + 1]; k++) elen[k] = lenOf.get(u * n + adj.nbr[k]) ?? 0;
+  const input: OptInput = {
+    n, seats: dr.seats, start: adj.start, nbr: adj.nbr, elen,
+    pop: Float64Array.from(p.pop), dem: Float64Array.from(p.dem), rep: Float64Array.from(p.rep),
+    area: Float64Array.from(p.area), outer: Float64Array.from(p.outer_len),
+    assign: Int32Array.from(dr.assign),
+    tol: ensemble?.stats.pop_tolerance ?? (view === "congress" ? 0.01 : 0.05),
+    target: optSettings.target, margin: optSettings.margin, ppFloor: optSettings.floor,
+    seconds: optSettings.seconds, seed: Math.floor(Math.random() * 2 ** 31),
+  };
+  optOriginal = Uint16Array.from(dr.assign);
+  optWorker = new Worker(new URL("./optimize.worker.ts", import.meta.url), { type: "module" });
+  const party = optSettings.target === "dem" ? "D" : "R";
+  optWorker.onmessage = (e: MessageEvent<OptMessage>) => {
+    const m = e.data;
+    if (m.type === "progress") {
+      if (m.assign) previewPlan(m.assign);
+      $("opt-status").textContent = m.phase === "prepared" ? "Prepared the drawing (filled gaps, balanced population); optimizing…"
+        : `Optimizing… ${int(m.steps)} steps; best so far: ${m.wins} ${party} seats${optSettings.margin ? ` won by ${Math.round(optSettings.margin * 200)}+` : ""}.`;
+    } else if (m.type === "done") {
+      finishOptimizing(m.assign);
+      $("opt-status").textContent = `Done: ${m.wins} ${party} seats${optSettings.margin ? ` won by ${Math.round(optSettings.margin * 200)}+` : ""} ` +
+        `(prepared drawing: ${m.startWins}) after ${int(m.steps)} steps.${m.note ? ` Preparation: ${m.note}.` : ""} Undo to go back. ` +
+        compareWithSite(m.wins);
+    } else {
+      finishOptimizing(null);
+      $("opt-status").textContent = `Could not optimize: ${m.message}`;
+    }
+  };
+  optWorker.postMessage(input);
+  $("opt-status").textContent = "Preparing the drawing…";
+  renderOptControls();
 }
 
 /** Map handlers for painting (registered once). */
 function wireDrawMap() {
   map.on("mousedown", (e) => {
-    if (!drawing || tool !== "paint" || spaceDown || e.originalEvent.button !== 0 || !drawings.has(view)) return;
+    if (!drawing || optWorker || tool !== "paint" || spaceDown || e.originalEvent.button !== 0 || !drawings.has(view)) return;
     e.preventDefault();
     painting = true;
     drawings.get(view)!.beginStroke();

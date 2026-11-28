@@ -130,6 +130,17 @@ def relabel_like(plans, reference, pop, seats):
     return out
 
 
+def plan_difference(a, b, pop, seats):
+    """Share of residents in a different district in plan b than in plan a, after matching district
+    numbers one-to-one to maximize the population that keeps its number (0 = same plan)."""
+    a = np.asarray(a, dtype=np.int64)
+    b = np.asarray(b, dtype=np.int64)
+    overlap = np.zeros((seats + 1, seats + 1))
+    np.add.at(overlap, (a, b), pop)
+    rows, cols = linear_sum_assignment(-overlap[1:, 1:])
+    return float(1 - overlap[1:, 1:][rows, cols].sum() / overlap.sum())
+
+
 def water_crossings(assign, seats, ctx):
     """Minimum number of water crossings of a plan: sum over districts of (land pieces - 1), where pieces
     are joined only through edges with a shared boundary (zero-length graph edges are water/synthetic)."""

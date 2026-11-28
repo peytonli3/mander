@@ -226,7 +226,7 @@ def main():
         plans = np.frombuffer(f.read(), dtype=np.uint8).reshape(len(meta["plans"]), n).copy()
     jobs = []
     for i, e in enumerate(meta["plans"]):
-        if e["kind"] != "gerrymander":
+        if e["kind"] != "gerrymander" or e.get("rank"):  # best maps only, not alternatives
             continue
         cap = meta["county_split_cap"] if e["county"] else -1
         jobs.append((i, plans[i], e["target"], e["margin"], e["pp_floor"], cap, seats, tol, a.seconds,

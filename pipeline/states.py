@@ -61,6 +61,14 @@ STATES = {
             # least compact district -- so a map well above its floor isn't left needlessly ragged.
             # The weights keep the fractional part below 1, so a seat is never traded away.
             "tidy_weights": {"safety": 0.5, "pp_min": 0.3, "pp_mean": 0.15, "water": 0.05},
+            # near-optimal alternatives kept per gerrymander setting (the viewer's "1 of N" arrows): same seats,
+            # tidy value within value_slack of the best, and at least min_difference of residents in a
+            # different district from every map already kept; at most `max` maps including the best
+            # base_slack: how close other map kinds must be to their best -- compact: mean PP within 2%
+            # (county-following: same number of splits too); competitive: score within 0.5 (about half a
+            # fully competitive district); proportional: within 0.1 seats of mean gap
+            "alternatives": {"max": 5, "value_slack": 0.05, "min_difference": 0.15,
+                             "base_slack": {"compact": 0.02, "competitive": 0.5, "proportional": 0.1}},
             "min_improvement": 1e-4,
             "patience": 2,  # consecutive non-improving chunks before stopping
             "restarts": 4,  # independent runs per base map (best kept)

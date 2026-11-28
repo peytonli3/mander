@@ -10,6 +10,8 @@ export interface OptEntry {
   county?: boolean;
   pp_floor?: number;
   wins?: number;
+  rank?: number; // 0/absent = best map for the setting; 1.. = near-optimal alternatives
+  differs?: number; // share of residents in a different district than in the best map
   target_seats?: number;
   swing_range?: number;
   dem_seats: number;
@@ -48,6 +50,7 @@ export interface OptChoice {
   margin: number;
   county: boolean;
   floorIndex: number;
+  alt: number; // which of the setting's near-optimal maps (0 = best)
 }
 
 export const OPT_KINDS: [OptKind | "gerry_rep" | "gerry_dem", string][] = [
@@ -87,14 +90,26 @@ export function floorLevels(o: Optimized, county: boolean): number[] {
   return county ? o.meta.pp_floor_levels.county : o.meta.pp_floor_levels.off;
 }
 
+/** Indices of the plans for a choice's setting: the best first, then its near-optimal alternatives. */
+export function findPlans(o: Optimized, c: OptChoice): number[] {
+  if (c.kind !== "gerrymander") {
+    const out: number[] = [];
+    o.meta.plans.forEach((e, k) => { if (e.kind === c.kind) out.push(k); });
+    return out.sort((x, y) => (o.meta.plans[x].rank ?? 0) - (o.meta.plans[y].rank ?? 0));
+  }
+  const floor = floorLevels(o, c.county)[Math.min(c.floorIndex, floorLevels(o, c.county).length - 1)];
+  const out: number[] = [];
+  o.meta.plans.forEach((e, k) => {
+    if (e.kind === "gerrymander" && e.target === c.target && e.margin === c.margin &&
+      e.county === c.county && Math.abs((e.pp_floor ?? 0) - floor) < 1e-9) out.push(k);
+  });
+  return out.sort((x, y) => (o.meta.plans[x].rank ?? 0) - (o.meta.plans[y].rank ?? 0));
+}
+
 /** Index of the plan matching a choice (or -1). */
 export function findPlan(o: Optimized, c: OptChoice): number {
-  if (c.kind !== "gerrymander") return o.meta.plans.findIndex((e) => e.kind === c.kind);
-  const floor = floorLevels(o, c.county)[Math.min(c.floorIndex, floorLevels(o, c.county).length - 1)];
-  return o.meta.plans.findIndex(
-    (e) => e.kind === "gerrymander" && e.target === c.target && e.margin === c.margin &&
-      e.county === c.county && Math.abs((e.pp_floor ?? 0) - floor) < 1e-9,
-  );
+  const all = findPlans(o, c);
+  return all.length ? all[Math.min(c.alt, all.length - 1)] : -1;
 }
 
 export function optAssignment(o: Optimized, k: number): Uint8Array | Uint16Array {
@@ -105,14 +120,13 @@ export function optAssignment(o: Optimized, k: number): Uint8Array | Uint16Array
 export function choiceLabel(c: OptChoice): string {
   switch (c.kind) {
     case "gerrymander":
-      return `${c.target === "rep" ? "R" : "D"} gerrymander`;
+      return `${c.target === "rep" ? "R" : "D"} gerrymander${c.alt ? ` (alternative ${c.alt + 1})` : ""}`;
     case "proportional":
-      return "proportional";
     case "competitive":
-      return "competitive";
     case "compact":
-      return "compact";
-    case "compact_county":
-      return "compact, counties";
+    case "compact_county": {
+      const name = { proportional: "proportional", competitive: "competitive", compact: "compact", compact_county: "compact, counties" }[c.kind];
+      return `${name}${c.alt ? ` (alternative ${c.alt + 1})` : ""}`;
+    }
   }
 }

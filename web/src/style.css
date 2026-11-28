@@ -190,3 +190,10 @@ footer a { color: inherit; }
 #draw-section h2.sub-h { margin-top: 16px; }
 #draw-table td:last-child { white-space: nowrap; font-size: 12px; }
 #draw-table td.empty { color: var(--ink-3); font-weight: 400; }
+#opt-time button.primary { background: var(--ink); color: #fff; border-color: var(--ink); font-weight: 600; }
+#opt-time button.primary.running { background: #b3261e; border-color: #b3261e; }
+.alt-step { display: inline-flex; align-items: center; gap: 4px; margin: 0 4px; white-space: nowrap; color: var(--ink-2); }
+.alt-step button { border: 1px solid var(--line, #ccc); background: var(--surface); border-radius: 4px; padding: 0 7px;
+  font: inherit; line-height: 1.4; cursor: pointer; }
+.alt-step button:disabled { color: var(--ink-3); cursor: default; }
+#draw-alt { width: 100%; margin-top: 6px; font: inherit; padding: 4px; border-radius: 6px; border: 1px solid #ccc; background: var(--surface); }

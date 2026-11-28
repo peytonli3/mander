@@ -76,6 +76,7 @@
             <button type="button" data-start="random">Random plan</button>
             <button type="button" data-start="blank">Blank</button>
           </div>
+          <select id="draw-alt" aria-label="Start from a near-optimal map" hidden></select>
           <h2 class="sub-h"><span>Brush <span class="info" tabindex="0" role="button" aria-label="About the brush"
             data-tip="Drag on the map to paint precincts into the selected district (pick it in the table below, or Unassigned to erase). Brush size is in screen pixels: 0 paints one precinct at a time; zoom out to paint large areas. Hold Space, or choose Pan, to move the map. Undo: Ctrl+Z; redo: Ctrl+Shift+Z or Ctrl+Y."></span></span>
             <span id="brush-label" class="value"></span></h2>
@@ -101,6 +102,30 @@
           </div>
           <p class="planline" id="draw-status"></p>
           <div id="draw-table"></div>
+          <h2 class="sub-h"><span>Optimize this map <span class="info" tabindex="0" role="button" aria-label="About optimizing"
+            data-tip="Runs a search in your browser, starting from your drawing. It first fills in unassigned precincts, reattaches stray pieces and moves border precincts until every district is within the population tolerance, then repeatedly merges two neighboring districts and re-splits them (ReCom short bursts), keeping the best map for the goal: most seats won by the chosen margin; ties go to progress toward the next seat, safer won seats and packed lost seats. The result is one undoable step."></span></span></h2>
+          <div class="seg small" id="opt-target">
+            <button type="button" role="radio" data-target="dem">Most D seats</button>
+            <button type="button" role="radio" data-target="rep">Most R seats</button>
+          </div>
+          <div class="seg small" id="opt-margin">
+            <button type="button" role="radio" data-margin="0">Any</button>
+            <button type="button" role="radio" data-margin="0.025">+5</button>
+            <button type="button" role="radio" data-margin="0.05">+10</button>
+            <button type="button" role="radio" data-margin="0.075">+15</button>
+            <button type="button" role="radio" data-margin="0.1">+20</button>
+          </div>
+          <div class="seg small" id="opt-floor">
+            <button type="button" role="radio" data-floor="start">At least as compact as drawn</button>
+            <button type="button" role="radio" data-floor="0">Any shape</button>
+          </div>
+          <div class="seg small" id="opt-time">
+            <button type="button" role="radio" data-seconds="30">30 s</button>
+            <button type="button" role="radio" data-seconds="120">2 min</button>
+            <button type="button" role="radio" data-seconds="600">10 min</button>
+            <button type="button" id="opt-run" class="primary">Optimize</button>
+          </div>
+          <p class="planline" id="opt-status"></p>
         </section>
 
         <section id="metrics-section" hidden>
