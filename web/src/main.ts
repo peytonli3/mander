@@ -374,7 +374,7 @@ function describeOpt(e: OptEntry): string {
   switch (e.kind) {
     case "gerrymander":
       return `most ${e.target === "rep" ? "Republican" : "Democratic"} seats found` +
-        `${e.margin ? `, counting only seats won by ${Math.round(e.margin * 100)}+ points` : ""}` +
+        `${e.margin ? `, maximizing seats won by more than ${Math.round(e.margin * 200)} points` : ""}` +
         `${e.pp_floor ? `, mean Polsby–Popper ≥ ${e.pp_floor.toFixed(3)}` : ", no compactness limit"}` +
         `${e.county ? ", keeping counties mostly whole" : ""}`;
     case "proportional":
@@ -531,9 +531,13 @@ function renderOptimizedControls(show: boolean) {
   slider.max = String(levels.length - 1);
   slider.value = String(Math.min(c.floorIndex, levels.length - 1));
   const f = levels[Number(slider.value)];
-  $("pp-floor-label").textContent = f > 0 ? `PP ≥ ${f.toFixed(3)}` : "no limit";
-  $("pp-floor-max").textContent = `PP ≥ ${levels[levels.length - 1].toFixed(3)}`;
+  const best = c.county ? meta.max_pp_county : Math.max(meta.max_pp, meta.max_pp_county);
+  $("pp-floor-label").textContent = f > 0 ? `PP ≥ ${f.toFixed(3)} (${Math.round((f / best) * 100)}%)` : "no limit";
+  $("pp-floor-max").textContent = `${Math.round((levels[levels.length - 1] / best) * 100)}% of most compact`;
+  const margins = new Set(meta.plans.filter((e) => e.kind === "gerrymander").map((e) => e.margin));
+  if (!margins.has(c.margin)) c.margin = 0;
   for (const b of document.querySelectorAll<HTMLButtonElement>("#margin-buttons button")) {
+    b.disabled = !margins.has(Number(b.dataset.margin));
     b.setAttribute("aria-checked", String(Number(b.dataset.margin) === c.margin));
   }
   for (const b of document.querySelectorAll<HTMLButtonElement>("#county-buttons button")) {
@@ -543,8 +547,10 @@ function renderOptimizedControls(show: boolean) {
   let line = "", tip = "";
   if (gerry && e) {
     const bound = Object.entries(meta.vote_bound[c.target]).find(([k]) => Math.abs(Number(k) - c.margin) < 1e-9)?.[1] ?? "?";
-    line = `${e.wins} ${c.target === "rep" ? "R" : "D"} seats${c.margin ? ` won by ${Math.round(c.margin * 100)}+` : ""} · at most ${bound} possible`;
-    tip = `"At most ${bound}": the most seats the statewide vote totals alone would allow, ignoring geography. `;
+    line = `${e.wins} ${c.target === "rep" ? "R" : "D"} seats${c.margin ? ` won by ${Math.round(c.margin * 200)}+` : ""}`;
+    tip = `For scale: the statewide vote totals alone would allow at most ${bound} seats if voters could be ` +
+      `spread perfectly evenly; real geography (Democratic voters concentrated in cities) makes that unreachable, ` +
+      `so it is a loose ceiling, not a target. `;
     if (c.county) tip += `County mode allows at most ${meta.county_split_cap} county splits (fewest found: ${meta.min_county_splits}). `;
   }
   tip += "Optimized plans are the best a search found (RustReCom short bursts), not proven optima, with the " +
@@ -686,9 +692,12 @@ function setHoverPrecinct(pid: number | null) {
 
 function buildViewButtons() {
   const box = $("view-buttons");
-  const views: [View, string][] = [["precincts", "Precincts"], ...Object.entries(data.enacted).map(([k, c]) => [k, c.label] as [View, string])];
+  // the first chamber (U.S. House) gets the full-width button on top; the rest share the row below
+  const chambers = Object.entries(data.enacted).map(([k, c]) => [k, c.label] as [View, string]);
+  const views: [View, string][] = [chambers[0], ["precincts", "Precincts"], ...chambers.slice(1)];
   for (const [key, label] of views) {
     const b = document.createElement("button");
+    if (key === chambers[0][0]) b.classList.add("wide");
     b.type = "button";
     b.setAttribute("role", "radio");
     b.dataset.view = key;

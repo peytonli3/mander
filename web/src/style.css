@@ -58,6 +58,8 @@ header { padding-bottom: 12px; }
   cursor: pointer;
 }
 .seg button:hover { background: var(--surface-2); }
+.seg button.wide { flex-basis: 100%; font-weight: 600; }
+#view-buttons button:not(.wide) { flex: 1 1 0; }
 .seg button:disabled { color: var(--ink-3); cursor: default; background: var(--surface); }
 .seg button[aria-checked="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
 
@@ -89,6 +91,8 @@ input[type="range"] { width: 100%; accent-color: var(--ink); }
 .seg.small { margin-top: 8px; }
 .seg.small button { font-size: 12.5px; padding: 5px 6px; }
 #gerry-controls { margin-top: 12px; }
+#gerry-controls .sub-h { margin: 12px 0 4px; }
+#margin-buttons button { flex: 1 1 0; }
 .metrics-h { margin-top: 16px; }
 #seat-hero { margin: 2px 0 12px; }
 .hero-row { display: flex; align-items: flex-end; justify-content: space-between; }

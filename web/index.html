@@ -32,9 +32,15 @@
               <h2><label for="pp-floor">Compactness floor</label><span id="pp-floor-label" class="value"></span></h2>
               <input type="range" id="pp-floor" min="0" max="0" step="1" value="0" />
               <div class="range-ends"><span>no limit</span><span id="pp-floor-max"></span></div>
+              <h2 class="sub-h"><span>Maximize seats won by
+                <span class="info" tabindex="0" role="button" aria-label="About seat safety"
+                  data-tip="Any: maximize seats won by any margin. +5 to +20: maximize the number of seats won by more than that margin (Harris minus Trump, or the reverse). Other seats may still be won by less; they just don&#39;t count toward the goal. Ties are broken toward safer seats."></span></span></h2>
               <div class="seg small" id="margin-buttons" role="radiogroup" aria-label="Seat safety">
-                <button type="button" role="radio" data-margin="0">Most seats</button>
-                <button type="button" role="radio" data-margin="0.05">Safe seats (win by 5+ pts)</button>
+                <button type="button" role="radio" data-margin="0">Any</button>
+                <button type="button" role="radio" data-margin="0.025">+5</button>
+                <button type="button" role="radio" data-margin="0.05">+10</button>
+                <button type="button" role="radio" data-margin="0.075">+15</button>
+                <button type="button" role="radio" data-margin="0.1">+20</button>
               </div>
               <div class="seg small" id="county-buttons" role="radiogroup" aria-label="County borders">
                 <button type="button" role="radio" data-county="0">Ignore counties</button>

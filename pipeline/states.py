@@ -57,9 +57,11 @@ STATES = {
             "patience": 2,  # consecutive non-improving chunks before stopping
             "restarts": 4,  # independent runs per base map (best kept)
             "gerry_restarts": 4,  # sweeps per gerrymander setting (partisan random starts; see optimize.py)
-            "margins": [0.0, 0.05],  # durability margins for gerrymanders (0 = maximize seats)
-            "pp_floor_min": 0.15,  # compactness floors: pp_floor_min, +step, ... up to 0.95 x best
-            "pp_floor_step": 0.025,
+            # durability margins for gerrymanders, in two-party share above 50% (0 = maximize seats;
+            # 0.025 / 0.05 / 0.075 / 0.10 = seats won by a margin of 5 / 10 / 15 / 20+ points)
+            "margins": [0.0, 0.025, 0.05, 0.075, 0.10],
+            # compactness floors: none, plus these fractions of the most compact map found
+            "pp_floor_fractions": [0.5, 0.7, 0.9],
             "county_region_weight": 1.0,  # region-aware ReCom surcharge for county lines
             "county_split_slack": 0.25,  # county-mode gerrymanders: splits <= (1 + slack) x fewest found
             # "match seats to the vote": minimize the mean gap between Dem seats and the proportional
