@@ -1,0 +1,6 @@
+data/raw/
+data/build/
+.venv/
+__pycache__/
+node_modules/
+web/dist/
