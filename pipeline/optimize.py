@@ -1,0 +1,802 @@
+"""Goal-seeking ("optimized") plans: compact, county-respecting, competitive, proportional, and
+gerrymanders for each party with a durability margin, a compactness floor and a county option.
+
+    .venv/bin/python pipeline/optimize.py NC congress          # or senate / house / all
+    .venv/bin/python pipeline/optimize.py NC all --quick       # short runs, for testing
+
+Search: RustReCom short bursts with the `mander` objective (a local patch to RustReCom; see
+pipeline/rustrecom/README.md). Each run is single-threaded; runs execute in parallel.
+These are the best plans the search found, not proven optima.
+
+Writes web/public/data/<STATE>/optimized_<chamber>.bin.gz (plans x precincts, uint8, labels
+1..seats) and optimized_<chamber>.json (one entry per plan: kind, parameters, metrics).
+"""
+
+import argparse
+import gzip
+import json
+import math
+import multiprocessing as mp
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import networkx as nx
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).parent))
+from ensemble import rustrecom_binary  # noqa: E402
+from metrics import (PlanContext, gerry_key, metrics_json, plan_difference, plan_metrics,  # noqa: E402
+                     polsby_popper, relabel_like, water_crossings)
+from states import STATES  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def graph_dict(p, edges):
+    counties = sorted(set(p["county"]))
+    cid = {c: i for i, c in enumerate(counties)}
+    g = nx.Graph()
+    for i in range(p["n"]):
+        g.add_node(i, pop=p["pop"][i], dem=p["dem"][i], rep=p["rep"][i], area=p["area"][i],
+                   outer=p["outer_len"][i], county=cid[p["county"][i]], start=0)
+    for a, b, length in edges:
+        g.add_edge(a, b, shared_perim=length)
+    return nx.readwrite.json_graph.adjacency_data(g)
+
+
+def repair_plan(assign, g, seats, tol, seed, label):
+    """Bring a plan within population tolerance while changing as little as possible.
+
+    Repeatedly moves single boundary precincts between adjacent districts (keeping both contiguous),
+    each move reducing the larger of the two districts' population deviations. Falls back to a
+    ReCom move (merge with a neighbor, re-split with a balanced spanning-tree cut) if stuck.
+    """
+    import random
+    from gerrychain import Graph
+    from gerrychain.tree import bipartition_tree
+
+    rng = random.Random(seed)
+    a = np.array(assign, dtype=np.int64)
+    pop = np.array([g.nodes[i]["pop"] for i in range(len(a))], dtype=float)
+    ideal = pop.sum() / seats
+    # 1. contiguity: each detached fragment of a district joins the neighboring district it touches most
+    fragments = 0
+    for d in range(1, seats + 1):
+        comps = sorted(nx.connected_components(g.subgraph(np.flatnonzero(a == d).tolist())), key=len, reverse=True)
+        for comp in comps[1:]:
+            touch = [int(a[v]) for u in comp for v in g.neighbors(u) if v not in comp]
+            dst = max(set(touch), key=touch.count)
+            for u in comp:
+                a[u] = dst
+            fragments += 1
+    P = np.bincount(a, weights=pop, minlength=seats + 1)
+    flips = recoms = 0
+    tabu = []
+
+    def contiguous_without(d, u):
+        rest = [int(v) for v in np.flatnonzero(a == d) if v != u]
+        return len(rest) > 0 and nx.is_connected(g.subgraph(rest))
+
+    for _ in range(20_000):
+        dev = P[1:] / ideal - 1
+        d = int(np.argmax(np.abs(dev))) + 1
+        if abs(dev[d - 1]) <= tol:
+            break
+        best = None  # (resulting max |dev| of the pair, node, from, to)
+        members = np.flatnonzero(a == d)
+        if dev[d - 1] > 0:  # too big: give away a boundary precinct
+            moves = {(int(u), int(a[v])) for u in members for v in g.neighbors(int(u)) if a[v] != d}
+            moves = [(u, d, e) for u, e in moves]
+        else:  # too small: take a precinct from a neighbor
+            moves = {(int(v), int(a[v])) for u in members for v in g.neighbors(int(u)) if a[v] != d}
+            moves = [(v, e, d) for v, e in moves]
+        # accept the move that most reduces the total squared excess over the tolerance; excess may
+        # pass to a neighbor (which then passes it on), so population can diffuse along a chain
+        def excess(x):
+            return max(0.0, abs(x) - tol) ** 2
+
+        for u, src, dst in moves:
+            osrc, odst = P[src] / ideal - 1, P[dst] / ideal - 1
+            nsrc, ndst = (P[src] - pop[u]) / ideal - 1, (P[dst] + pop[u]) / ideal - 1
+            delta = excess(nsrc) + excess(ndst) - excess(osrc) - excess(odst)
+            if u in tabu:
+                continue
+            if (best is None or delta < best[0]) and contiguous_without(src, u):
+                best = (delta, u, src, dst)
+        # take the best move even if it is not an improvement (excess then walks outward to a
+        # district with room); the tabu list stops recently moved precincts from bouncing back
+        if best is not None:
+            _, u, src, dst = best
+            a[u] = dst
+            P[src] -= pop[u]
+            P[dst] += pop[u]
+            flips += 1
+            tabu.append(u)
+            if len(tabu) > 60:
+                tabu.pop(0)
+            continue
+        # stuck: ReCom move on the worst district and a neighbor
+        nbrs = {int(a[v]) for u in members for v in g.neighbors(int(u))} - {d}
+        for other in sorted(nbrs, key=lambda e: dev[d - 1] * dev[e - 1]):
+            nodes = [int(u) for u in np.flatnonzero((a == d) | (a == other))]
+            try:
+                part = bipartition_tree(Graph.from_networkx(g.subgraph(nodes)), "pop", ideal, tol * 0.9,
+                                        max_attempts=2000, rng=rng)
+            except Exception:
+                continue
+            for u in nodes:
+                a[u] = d if u in part else other
+            P = np.bincount(a, weights=pop, minlength=seats + 1)
+            recoms += 1
+            break
+        else:
+            raise SystemExit(f"[{label}] could not repair district {d} ({dev[d - 1]:+.2%})")
+    dev = P[1:] / ideal - 1
+    if np.abs(dev).max() > tol:
+        raise SystemExit(f"[{label}] repair did not converge (max deviation {np.abs(dev).max():.2%})")
+    changed = int((a != np.asarray(assign)).sum())
+    print(f"[{label}] repaired enacted plan: {fragments} detached fragments reattached, {flips} precinct moves, {recoms} ReCom moves, {changed} precincts "
+          f"changed (max deviation now {np.abs(dev).max():.2%})", flush=True)
+    return a
+
+
+def validate(plans, g, seats, tol, label):
+    """Every plan: all districts present, contiguous, and within population tolerance."""
+    pop = np.array([g.nodes[i]["pop"] for i in range(g.number_of_nodes())], dtype=float)
+    ideal = pop.sum() / seats
+    for k, a in enumerate(plans):
+        dev = np.bincount(a, weights=pop, minlength=seats + 1)[1:] / ideal - 1
+        if np.abs(dev).max() > tol + 1e-9:
+            raise SystemExit(f"[{label}] plan {k}: population deviation {np.abs(dev).max():.2%} > {tol:.0%}")
+        for d in range(1, seats + 1):
+            nodes = np.flatnonzero(a == d)
+            if len(nodes) == 0 or not nx.is_connected(g.subgraph(nodes.tolist())):
+                raise SystemExit(f"[{label}] plan {k}: district {d} empty or not contiguous")
+
+
+def run_chunk(job, gpath, plan, objective, steps, seed, tag):
+    """One short-bursts run from `plan` on the job's graph file. Returns (best plan, initial score,
+    best score). The graph file is written once per job; each chunk passes only its starting plan."""
+    tmp = Path(job["tmp"])
+    spath0, bpath, spath = (tmp / f"{job['id']}.{tag}.{ext}" for ext in ("start.json", "best.json", "scores.csv"))
+    spath0.write_text(json.dumps([int(x) for x in plan]))
+    cmd = [job["binary"], "short-bursts", "--graph-json", str(gpath), "--assignment-col", "start",
+           "--start-file", str(spath0),
+           "--pop-col", "pop", "--tol", str(job["tol"]), "--n-steps", str(steps),
+           "--burst-length", str(job["burst_length"]), "--rng-seed", str(seed),
+           "--n-threads", "1", "--objective", json.dumps(objective),
+           "--best-output-file", str(bpath), "--scores-output-file", str(spath),
+           "--write-improved-scores-only", "--overwrite-output"]
+    if job["region_weight"]:
+        cmd += ["--region-weights", json.dumps({"county": job["region_weight"]})]
+    subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    best = np.array(json.loads(bpath.read_text()), dtype=np.uint8) + 1
+    rows = spath.read_text().strip().splitlines()
+    first, last = float(rows[1].split(",")[1]), float(rows[-1].split(",")[1])
+    for f in tmp.glob(f"{job['id']}.{tag}.*"):
+        f.unlink()
+    return best, first, last
+
+
+def run_job(job):
+    """A search job: for each compactness floor in job["levels"] (or once, if None), run chunks of
+    short bursts from the current best plan until a chunk improves the score by less than
+    `min_improvement` or the step budget is used, then move on to the next (higher) floor starting
+    from that plan. Returns (job id, [(floor, plan, score)], steps used)."""
+    gdata = graph_dict(job["p"], job["edges"])
+    plan = np.asarray(job["start"], dtype=np.uint8)
+    for node, label in zip(gdata["nodes"], plan):  # the graph needs a valid "start" column to load
+        node["start"] = int(label)
+    gpath = Path(job["tmp"]) / f"{job['id']}.graph.json"
+    gpath.write_text(json.dumps(gdata))
+    results, used_total, chunk_no = [], 0, 0
+    trace = []  # one record per chunk, for measuring what each phase and step budget contributes
+    levels = job.get("levels") or [None]
+    for li, floor in enumerate(levels):
+        objective = dict(job["objective"])
+        objective.setdefault("water_weight", job.get("water_weight", 0.0))  # fewer water crossings
+        objective.setdefault("water_cap", job.get("water_cap", 1.0))
+        if floor is not None:
+            objective["pp_floor"] = floor
+        budget = job["max_steps"] if li == 0 else job["level_max_steps"]
+        used, score = 0, None
+        phases = [(objective, budget)]
+        if li == 0 and job.get("pack_first_steps"):
+            # pack first: before cracking, fill the conceded districts with opposing voters (seats can't
+            # drop: they are the integer part of the score)
+            phases.insert(0, ({**objective, "progress_weight": 0.0, "safety_weight": 0.0, "packing_weight": 0.74},
+                              job["pack_first_steps"]))
+        if job.get("polish_steps"):
+            # polish: same seat count is guaranteed (seats are the integer part of the score), but the
+            # tie-breaker is only the safety of won seats -- no pull toward the next seat, which
+            # otherwise leaves a pointless near-50-50 losing district
+            phases.append(({**objective, "progress_weight": 0.0, "safety_weight": 0.74, "packing_weight": 0.0},
+                           job["polish_steps"]))
+        for phase_no, (obj, cap) in enumerate(phases):
+            phase = ("pack" if obj.get("packing_weight") == 0.74 else
+                     "polish" if obj.get("safety_weight") == 0.74 else "main")
+            spent, stale = 0, 0
+            while spent < cap:
+                n = min(job["chunk_steps"], cap - spent)
+                seed = job["seed"] + job.get("seed_offset", 0) + chunk_no
+                t0 = time.time()
+                plan, start_score, score = run_chunk(job, gpath, plan, obj, n, seed, chunk_no)
+                trace.append({"job": job["id"], "floor": floor, "phase": phase, "chunk": chunk_no, "steps": n,
+                              "seconds": round(time.time() - t0, 2), "start": start_score, "score": score})
+                spent += n
+                chunk_no += 1
+                # stop after `patience` consecutive chunks that improve less than min_improvement
+                stale = stale + 1 if score - start_score < job["min_improvement"] else 0
+                if stale >= job["patience"]:
+                    break
+            used += spent
+        results.append((floor, plan.copy(), score))
+        used_total += used
+    gpath.unlink()
+    with open(Path(job["tmp"]) / f"trace_{os.getpid()}.jsonl", "a") as f:  # per-run folder
+        for rec in trace:
+            f.write(json.dumps(rec) + "\n")
+    return job["id"], results, used_total
+
+
+def run_all(jobs, label):
+    t0 = time.time()
+    out = {}
+    steps = [0]
+    with mp.get_context("fork").Pool(os.cpu_count() or 1) as pool:
+        for i, (jid, results, used) in enumerate(pool.imap_unordered(run_job, jobs), 1):
+            out[jid] = results
+            steps[0] += used
+            if i % 4 == 0 or i == len(jobs):
+                print(f"[{label}] {i}/{len(jobs)} jobs done ({(time.time() - t0) / 60:.1f} min)", flush=True)
+    print(f"[{label}] {steps[0]:,} steps in {(time.time() - t0) / 60:.1f} min", flush=True)
+    return out
+
+
+def add_existing(cands, folder, chamber, n):
+    """Add the plans in an existing optimized_<chamber> output to the candidate pools."""
+    meta = json.loads((folder / f"optimized_{chamber}.json").read_text())
+    with gzip.open(folder / f"optimized_{chamber}.bin.gz") as f:
+        plans = np.frombuffer(f.read(), dtype=np.uint8).reshape(len(meta["plans"]), n)
+    for e, plan in zip(meta["plans"], plans):
+        if e["kind"] in ("compact", "compact_county", "competitive", "proportional"):
+            cands.setdefault(e["kind"], []).append(plan.copy())
+        if e["kind"] != "proportional":
+            cands["gerry"].append(plan.copy())  # any valid plan can be a gerrymander candidate
+    return meta
+
+
+def competitive_value(s, pp_mean):
+    """The Rust `competitive` score (band 45-55%, edge weight 0.5) plus its 0.3 x mean PP bonus."""
+    inside = np.abs(s - 0.5) <= 0.05
+    value = (1 - 0.5 * np.minimum(np.abs(s[inside] - 0.5) / 0.05, 1)).sum()
+    out = np.where(s < 0.45, 0.45 - s, s - 0.55)[~inside]
+    frac = 1 - min(out.min() / 0.5, 1) if out.size else 1.0
+    return value + 0.25 * frac + 0.3 * pp_mean
+
+
+def proportional_value(s, statewide, swing_range, swing_step, pp_mean, pp_weight):
+    """The Rust `proportional` score across uniform swings (minus the mean gap between Dem seats and the
+    proportional number) plus its pp_weight x mean PP bonus."""
+    n_steps = round(swing_range / swing_step)
+    k = len(s)
+    gap = sum(abs(int((s + i * swing_step > 0.5).sum()) - k * (statewide + i * swing_step)) for i in range(-n_steps, n_steps + 1))
+    return -gap / (2 * n_steps + 1) + pp_weight * pp_mean
+
+
+def assemble(code, chamber, cands, prop, out_dir, meta_extra):
+    """Select the final plans from candidate pools, validate them, and write the output files.
+
+    cands: {"compact": [...], "compact_county": [...], "competitive": [...], "proportional": [...], "gerry": [...]}
+    (1-based plans). prop: (plan or None, info) for "match seats to the vote": info = target_seats, swing_range
+    and pp_floor of the run; the plan, if given, joins the proportional pool.
+    Each kind keeps its best map plus near-optimal, clearly different alternatives (see states.py "alternatives").
+    """
+    st = STATES[code]
+    cfg = st["optimize"]
+    ch = st["chambers"][chamber]
+    seats, tol = ch["seats"], ch["pop_tolerance"]
+    web = ROOT / "web/public/data" / code
+    p = json.loads((web / "precincts.json").read_text())
+    edges = json.loads((web / "graph.json").read_text())
+    ctx = PlanContext(p, edges)
+    g = nx.Graph()
+    g.add_nodes_from((i, {"pop": p["pop"][i]}) for i in range(p["n"]))
+    g.add_edges_from((a, b) for a, b, _ in edges)
+    cands.setdefault("proportional", [])
+    if prop[0] is not None:
+        cands["proportional"].insert(0, prop[0])
+    prop_info = prop[1]
+    for name, pool in cands.items():  # only valid plans compete; identical plans count once
+        seen, keep = set(), []
+        for pl in pool:
+            h = np.asarray(pl, dtype=np.uint16).tobytes()
+            if h not in seen and _valid(pl, g, seats, tol):
+                seen.add(h)
+                keep.append(pl)
+        pool[:] = keep
+    alt = cfg.get("alternatives", {"max": 1, "value_slack": 0.0, "min_difference": 1.0})
+    base_slack = alt.get("base_slack", {"compact": 0.0, "competitive": 0.0, "proportional": 0.0})
+    pop_arr = np.asarray(p["pop"], dtype=float)
+
+    def choose(pool, keys, near, pp=None):
+        """Best plan plus near-optimal alternatives clearly different from every plan kept:
+        [(plan, rank, share of residents in a different district than the best)]."""
+        order = sorted(range(len(pool)), key=lambda k: keys[k], reverse=True)
+        b = order[0]
+        kept = [b]
+        for k in order[1:]:
+            if len(kept) >= alt["max"]:
+                break
+            if pp is not None and pp[k] < alt.get("min_pp_ratio", 0) * pp[b]:
+                continue  # alternatives must be nearly as compact as the best
+            if near(keys[k], keys[b]) and all(plan_difference(pool[j], pool[k], pop_arr, seats) >= alt["min_difference"]
+                                              for j in kept):
+                kept.append(k)
+        return [(pool[k], r, 0.0 if r == 0 else round(plan_difference(pool[b], pool[k], pop_arr, seats), 3))
+                for r, k in enumerate(kept)]
+
+    def shares(pl):
+        return np.bincount(pl, weights=ctx.dem, minlength=seats + 1)[1:] / np.bincount(pl, weights=ctx.tp, minlength=seats + 1)[1:]
+
+    chosen = {}
+    m = plan_metrics(cands["compact"], seats, ctx)
+    chosen["compact"] = choose(cands["compact"], list(m["pp_mean"]),
+                               lambda k, b: k >= b * (1 - base_slack["compact"]))
+    m = plan_metrics(cands["compact_county"], seats, ctx)
+    chosen["compact_county"] = choose(cands["compact_county"], list(zip(-m["county_splits"], m["pp_mean"])),
+                                      lambda k, b: k[0] == b[0] and k[1] >= b[1] * (1 - base_slack["compact"]))
+    m = plan_metrics(cands["competitive"], seats, ctx)
+    chosen["competitive"] = choose(cands["competitive"],
+                                   [competitive_value(shares(pl), m["pp_mean"][k]) for k, pl in enumerate(cands["competitive"])],
+                                   lambda k, b: k >= b - base_slack["competitive"], list(m["pp_mean"]))
+    pc = cfg["proportional"]
+    statewide = ctx.dem.sum() / ctx.tp.sum()
+    m = plan_metrics(cands["proportional"], seats, ctx)
+    prop_keys = [proportional_value(shares(pl), statewide, prop_info.get("swing_range", pc["swing_range"]), pc["swing_step"],
+                                    m["pp_mean"][k], pc["pp_weight"])
+                 - (1000 if m["pp_mean"][k] + 1e-9 < prop_info.get("pp_floor", 0) else 0)
+                 for k, pl in enumerate(cands["proportional"])]
+    chosen["proportional"] = choose(cands["proportional"], prop_keys, lambda k, b: k >= b - base_slack["proportional"] and k > -500,
+                                    list(m["pp_mean"]))
+    best = {kind: chosen[kind][0][0] for kind in chosen}
+
+    m_best = plan_metrics([best["compact"], best["compact_county"]], seats, ctx)
+    max_pp_plain, max_pp_county = (float(x) for x in m_best["pp_mean"])
+    max_pp = max(max_pp_plain, max_pp_county)
+    min_splits = int(m_best["county_splits"][1])
+    split_cap = math.ceil(min_splits * (1 + cfg["county_split_slack"]))
+
+    def floors(top):  # no floor, plus fractions of the most compact map found
+        return [0.0] + [round(fr * top, 4) for fr in cfg["pp_floor_fractions"]]
+
+    levels = {False: floors(max_pp), True: floors(max_pp_county)}
+    pool = cands["gerry"] + [best["compact"], best["compact_county"], best["competitive"]]
+    pm = plan_metrics(pool, seats, ctx)
+    share_all = [np.bincount(pl, weights=ctx.dem, minlength=seats + 1)[1:] /
+                 np.bincount(pl, weights=ctx.tp, minlength=seats + 1)[1:] for pl in pool]
+    pp_all = [polsby_popper(np.asarray(pl, dtype=np.int64), seats, ctx) for pl in pool]
+    cross_all = [water_crossings(pl, seats, ctx) for pl in pool]
+    seen, uniq = set(), []  # identical candidates (common across pooled runs) count once
+    for k, pl in enumerate(pool):
+        h = np.asarray(pl, dtype=np.uint16).tobytes()
+        if h not in seen:
+            seen.add(h)
+            uniq.append(k)
+
+    entries, plans = [], []
+
+    def add(kind, plan, **params):
+        entries.append({"kind": kind, **params})
+        plans.append(plan)
+
+    for kind in ("compact", "compact_county", "competitive", "proportional"):
+        for plan, rank, differs in chosen[kind]:
+            extra = {} if rank == 0 else {"rank": rank, "differs": differs}
+            add(kind, plan, **(prop_info if kind == "proportional" else {}), **extra)
+    for target in ("rep", "dem"):
+        for margin in cfg["margins"]:
+            for county in (False, True):
+                for floor in levels[county]:
+                    keys = {}
+                    for k in uniq:
+                        if pm["pp_mean"][k] + 1e-9 < floor:
+                            continue
+                        if county and pm["county_splits"][k] > split_cap:
+                            continue
+                        # most seats; then the tidy value (safety of won seats traded against mean and
+                        # least-district compactness, as in the final tidy-up); then safety alone
+                        keys[k] = gerry_key(share_all[k], target, margin, pp_all[k], cfg["tidy_weights"], cross_all[k])
+                    best_k = max(keys, key=keys.get)
+                    best_key = keys[best_k]
+                    # near-optimal alternatives: same seats, tidy value within the slack, clearly different
+                    # from every map already kept
+                    near = sorted((k for k, key in keys.items() if k != best_k and key[0] == best_key[0]
+                                   and key[1] >= best_key[1] - alt["value_slack"]
+                                   and pm["pp_mean"][k] >= alt.get("min_pp_ratio", 0) * pm["pp_mean"][best_k]),
+                                  key=lambda k: keys[k], reverse=True)
+                    kept = [best_k]
+                    for k in near:
+                        if len(kept) >= alt["max"]:
+                            break
+                        if all(plan_difference(pool[j], pool[k], pop_arr, seats) >= alt["min_difference"] for j in kept):
+                            kept.append(k)
+                    for rank, k in enumerate(kept):
+                        extra = {} if rank == 0 else {"rank": rank, "differs": round(plan_difference(pool[best_k], pool[k], pop_arr, seats), 3)}
+                        add("gerrymander", pool[k], target=target, margin=margin, county=county,
+                            pp_floor=floor, wins=int(keys[k][0]), **extra)
+    plans = np.stack(plans).astype(np.uint8)
+    # number districts like the most similar enacted district (labels only)
+    enacted = json.loads((web / "enacted.json").read_text())[chamber]["district"]
+    plans = relabel_like(plans, enacted, p["pop"], seats).astype(np.uint8)
+    validate(plans, g, seats, tol, chamber)
+    m = metrics_json(plan_metrics(plans, seats, ctx))
+    for i, e in enumerate(entries):
+        e.update({k: v[i] for k, v in m.items()})
+    dem_share = ctx.dem.sum() / ctx.tp.sum()
+    meta = {
+        "state": code, "chamber": chamber, "seats": seats, "n_precincts": p["n"], "dtype": "uint8",
+        **meta_extra,
+        "pp_floor_levels": {"off": levels[False], "county": levels[True]},
+        "max_pp": max_pp_plain, "max_pp_county": max_pp_county, "min_county_splits": min_splits,
+        "county_split_cap": split_cap, "proportional_target_seats": prop[1].get("target_seats"),
+        "vote_bound": {  # most seats each party could win at each margin ignoring geography
+            t: {str(mg): min(seats, math.floor((share * seats) / (0.5 + mg) + 1e-9)) for mg in cfg["margins"]}
+            for t, share in (("dem", dem_share), ("rep", 1 - dem_share))
+        },
+        "plans": entries,
+    }
+    out_dir.mkdir(parents=True, exist_ok=True)
+    with gzip.open(out_dir / f"optimized_{chamber}.bin.gz", "wb", compresslevel=9) as f:
+        f.write(plans.tobytes())
+    (out_dir / f"optimized_{chamber}.json").write_text(json.dumps(meta, separators=(",", ":")))
+    print(f"[{chamber}] wrote {len(entries)} plans to {out_dir}")
+    for e in entries[:4]:
+        print(f"   {e['kind']:15s} D {e['dem_seats']:3d}  competitive {e['competitive']:3d}  "
+              f"PP {e['pp_mean']:.3f}  county splits {e['county_splits']}")
+    for t in ("rep", "dem"):
+        for mg in cfg["margins"]:
+            for county in (False, True):
+                row = [e for e in entries if e["kind"] == "gerrymander" and e["target"] == t
+                       and e["margin"] == mg and e["county"] == county]
+                print(f"   {t} gerrymander, margin {mg}, county {county}: wins by floor " +
+                      " ".join(f"{e['pp_floor']:.3f}:{e['wins']}" for e in row))
+
+
+def _valid(plan, g, seats, tol):
+    try:
+        validate([plan], g, seats, tol, "candidate")
+        return True
+    except SystemExit:
+        return False
+
+
+def merge(code, chamber, folders, out_dir, plan_files=()):
+    """Combine existing optimized outputs (no search). The proportional map comes from the first folder.
+    plan_files: plans saved from the viewer's Draw tab (JSON); each competes in every gerrymander setting
+    it is valid for, so a better drawn map becomes the best (and the old best may stay as an alternative)."""
+    n = json.loads((ROOT / "web/public/data" / code / "precincts.json").read_text())["n"]
+    cands = {"compact": [], "compact_county": [], "competitive": [], "gerry": []}
+    for pf in plan_files:
+        j = json.loads(Path(pf).read_text())
+        if j.get("format") != "mander-plan" or j.get("state") != code or j.get("chamber") != chamber:
+            raise SystemExit(f"{pf}: not a {code} {chamber} plan saved from the viewer")
+        if j["n_precincts"] != n or len(j["assignment"]) != n or min(j["assignment"]) < 1:
+            raise SystemExit(f"{pf}: needs every one of the {n} precincts assigned")
+        cands["gerry"].append(np.asarray(j["assignment"], dtype=np.uint8))
+        print(f"[{chamber}] added drawn plan {pf}")
+    first = None
+    for f in folders:
+        meta = add_existing(cands, f, chamber, n)
+        if first is None:
+            first = (f, meta)
+    f, meta = first
+    e = next(e for e in meta["plans"] if e["kind"] == "proportional")
+    prop = (None, {key: e[key] for key in ("target_seats", "swing_range", "pp_floor") if key in e})
+    extra = {key: v for key, v in meta.items() if key not in ("plans", "merged_from")}
+    assemble(code, chamber, cands, prop, out_dir, extra)
+
+
+def tidy_up(code, chamber, folder, out_dir, steps, tmp=None):
+    """Re-polish every gerrymander in an optimized output under its own constraints with the tidy
+    tie-breaker (safety of won seats, mean PP, PP of the least compact district; seats can't drop),
+    pool the results with the folder's plans, select again and write to out_dir."""
+    st = STATES[code]
+    cfg = st["optimize"]
+    tol = st["chambers"][chamber]["pop_tolerance"]
+    web = ROOT / "web/public/data" / code
+    p = json.loads((web / "precincts.json").read_text())
+    edges = json.loads((web / "graph.json").read_text())
+    meta = json.loads((folder / f"optimized_{chamber}.json").read_text())
+    with gzip.open(folder / f"optimized_{chamber}.bin.gz") as f:
+        sel = np.frombuffer(f.read(), dtype=np.uint8).reshape(len(meta["plans"]), p["n"]).copy()
+    own_tmp = tmp is None
+    tmp = tmp or tempfile.mkdtemp(prefix="mander-tidy-")
+    tw = cfg["tidy_weights"]
+    base = dict(p=p, edges=edges, tol=tol, burst_length=cfg["burst_length"], binary=rustrecom_binary(), tmp=tmp,
+                chunk_steps=min(cfg["chunk_steps"], steps), level_max_steps=steps,
+                min_improvement=cfg["min_improvement"], patience=cfg["patience"])
+    jobs, rows = [], []
+    for i, e in enumerate(meta["plans"]):
+        if e["kind"] != "gerrymander":
+            continue
+        obj = {"objective": "mander", "goal": "seats", "target": e["target"], "margin": e["margin"],
+               "pp_floor": e["pp_floor"], "progress_weight": 0.0, "packing_weight": 0.0,
+               "safety_weight": tw["safety"], "pp_min_weight": tw["pp_min"], "pp_weight": tw["pp_mean"],
+               "water_weight": tw.get("water", 0.0), "water_cap": tw.get("water_cap", 1.0)}
+        if e["county"]:
+            obj.update({"county_col": "county"}, max_splits=meta["county_split_cap"])
+        jid = f"final|{e['target']}|{e['margin']}|{int(e['county'])}|{e['pp_floor']}|{e.get('rank', 0)}"
+        jobs.append({**base, "id": jid, "objective": obj,
+                     "region_weight": cfg["county_region_weight"] if e["county"] else 0,
+                     "start": sel[i].copy(), "max_steps": steps, "seed": 70000 + 100 * len(jobs)})
+        rows.append((jid, i))
+    res = run_all(jobs, f"{chamber}/final tidy-up")
+    tidied = sel.copy()
+    for jid, i in rows:
+        tidied[i] = res[jid][0][1]
+    tdir = Path(tempfile.mkdtemp(prefix="mander-tidied-"))
+    with gzip.open(tdir / f"optimized_{chamber}.bin.gz", "wb") as f:
+        f.write(tidied.tobytes())
+    (tdir / f"optimized_{chamber}.json").write_text(json.dumps(meta))
+    merge(code, chamber, [folder, tdir], out_dir)
+    shutil.rmtree(tdir)
+    if own_tmp:
+        shutil.rmtree(tmp)
+
+
+def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse_base=False, pack_first=False,
+             pass_no=0, only_submissions=False, only_base=False):
+    st = STATES[code]
+    cfg = st["optimize"]
+    ch = st["chambers"][chamber]
+    seats, tol = ch["seats"], ch["pop_tolerance"]
+    web = ROOT / "web/public/data" / code
+    p = json.loads((web / "precincts.json").read_text())
+    edges = json.loads((web / "graph.json").read_text())
+    ctx = PlanContext(p, edges)
+    with gzip.open(web / f"ensemble_{chamber}.bin.gz") as f:
+        ens = np.frombuffer(f.read(), dtype=np.uint8).reshape(-1, p["n"])
+    if seats < 2:
+        print(f"[{chamber}] a single at-large district: nothing to optimize", flush=True)
+        return
+    # budgets scale with the map's complexity: fewer districts -> fewer steps and restarts (a 2-district
+    # state has little to search); the reference is cfg["scale_reference_seats"] (NC's 14 U.S. House seats)
+    sc = cfg.get("scale", {"reference_seats": seats, "min_factor": 1.0})
+    factor = min(1.0, max(sc["min_factor"], seats / sc["reference_seats"]))
+    scaled = lambda x: max(1_000, int(round(x * factor / 1_000)) * 1_000)  # noqa: E731
+    by_seats = lambda r: max(1, min(r, math.ceil(seats / 4)))  # noqa: E731  (1 restart per 4 districts, capped)
+    steps = 4_000 if quick else scaled(cfg["steps"][chamber])
+    restarts = 2 if quick else by_seats(cfg["restarts"])
+    gerry_restarts = 1 if quick else by_seats(cfg["gerry_restarts"])
+    county_restarts = 1 if quick else min(gerry_restarts, cfg.get("county_restarts", {}).get(chamber, gerry_restarts))
+    search = dict(max_steps=steps, chunk_steps=2_000 if quick else scaled(cfg["chunk_steps"]),
+                  level_max_steps=2_000 if quick else scaled(cfg["level_max_steps"]),
+                  min_improvement=cfg["min_improvement"], patience=1 if quick else cfg["patience"])
+    polish_steps = 2_000 if quick else scaled(cfg["polish_steps"])
+    final_polish_steps = 2_000 if quick else scaled(cfg["final_polish_steps"])
+    # pack_first: True (both parties), False (neither), or an iterable of parties ("dem", "rep")
+    pack_parties = {"dem", "rep"} if pack_first is True else set(pack_first or ())
+    pack_first_steps = (2_000 if quick else scaled(cfg["pack_first_steps"])) if pack_parties else 0
+    print(f"[{chamber}] {seats} districts: budget factor {factor:.2f}, {steps:,} steps per search, restarts "
+          f"{restarts} (base) / {gerry_restarts} (gerrymanders) / {county_restarts} (county mode)", flush=True)
+    sw = cfg["seat_weights"]
+    seat_weights = {"progress_weight": sw["progress"], "safety_weight": sw["safety"], "packing_weight": sw["packing"]}
+    water_weight, water_cap = sw.get("water", 0.0), sw.get("water_cap", 1.0)
+    # partisan starting points: each party's most favorable random plans (by seats, then seats averaged
+    # over +-5-pt swings)
+    est = json.loads((web / f"ensemble_{chamber}_stats.json").read_text())
+    order = np.lexsort((np.array(est.get("swing_seats", est["lean"])), np.array(est["dem_seats"])))
+    # extra passes (pass_no > 0) take the next most favorable plans and different seeds, so pooled
+    # reruns explore differently
+    lo, hi = 4 * pass_no, 4 * pass_no + 4
+    partisan_starts = {"dem": [ens[k] for k in order[::-1][lo:hi]], "rep": [ens[k] for k in order[lo:hi]]}
+    # AI first guesses (pipeline/ai_seed.py), if present, replace each party's 4th start
+    ai_path = ROOT / "data/build" / code / f"ai_starts_{chamber}.npz"
+    ai_used = []
+    if ai_path.exists() and not quick:
+        ai = np.load(ai_path)
+        for t in ("dem", "rep"):
+            if t in ai.files and len(partisan_starts[t]) >= 4:
+                partisan_starts[t][3] = ai[t].astype(np.uint8)
+                ai_used.append(t)
+        print(f"[{chamber}] AI starting maps used for: {', '.join(ai_used) or 'none'}", flush=True)
+    binary = rustrecom_binary()
+    dem_share = ctx.dem.sum() / ctx.tp.sum()
+    prop_seats = round(dem_share * seats)
+    tmp = tempfile.mkdtemp(prefix="mander-opt-")
+    g = nx.Graph()
+    g.add_nodes_from((i, {"pop": p["pop"][i]}) for i in range(p["n"]))
+    g.add_edges_from((a, b) for a, b, _ in edges)
+    enacted = json.loads((web / "enacted.json").read_text())[chamber]["district"]
+    enacted_start = repair_plan(enacted, g, seats, tol, seed=7, label=chamber)
+    # plans submitted from the viewer's Draw tab (data/submissions/<STATE>/<chamber>*.json): extra starting
+    # points for gerrymander sweeps of the party they favor (more Democratic seats than the median random
+    # plan -> Democratic sweeps), so a good drawn map seeds the searches at every compactness floor
+    submissions = []
+    sub_dir = ROOT / "data/submissions" / code
+    for path in sorted(sub_dir.glob(f"{chamber}*.json")) if sub_dir.exists() else []:
+        j = json.loads(path.read_text())
+        if j.get("format") != "mander-plan" or j.get("chamber") != chamber or len(j["assignment"]) != p["n"] \
+                or min(j["assignment"]) < 1:
+            print(f"[{chamber}] skipping submission {path.name} (not a complete {chamber} plan)", flush=True)
+            continue
+        plan = repair_plan(np.asarray(j["assignment"]), g, seats, tol, seed=11, label=f"{chamber} {path.stem}")
+        dem_seats = plan_metrics([plan], seats, ctx)["dem_seats"][0]
+        favored = "dem" if dem_seats >= np.median(est["dem_seats"]) else "rep"
+        submissions.append((path.stem, plan, favored))
+        print(f"[{chamber}] submission {path.name}: {int(dem_seats)} D seats; seeds {favored} gerrymander sweeps", flush=True)
+    if only_submissions and not submissions:
+        raise SystemExit(f"no submissions in {sub_dir} for {chamber}")
+    base = dict(p=p, edges=edges, tol=tol, burst_length=cfg["burst_length"], binary=binary, tmp=tmp,
+                water_weight=water_weight, water_cap=water_cap,
+                seed_offset=1_000_003 * pass_no, **search)
+    county_obj = {"county_col": "county"}
+    rw = cfg["county_region_weight"]
+
+    # ---------------- stage 1: base maps (or reuse them from the existing output)
+    out_dir = out_dir or web
+    kinds = {
+        "compact": ({"goal": "compact"}, 0),
+        "compact_county": ({"goal": "compact", **county_obj, "split_penalty": 1.0}, rw),
+        "competitive": ({"goal": "competitive", "band": [0.45, 0.55], "pp_weight": 0.3}, 0),
+    }
+    best = {}
+    if reuse_base:
+        meta0 = json.loads((web / f"optimized_{chamber}.json").read_text())
+        with gzip.open(web / f"optimized_{chamber}.bin.gz") as f:
+            plans0 = np.frombuffer(f.read(), dtype=np.uint8).reshape(len(meta0["plans"]), p["n"])
+        for e, plan in zip(meta0["plans"], plans0):
+            if e["kind"] in ("compact", "compact_county", "competitive", "proportional") and e["kind"] not in best:
+                best[e["kind"]] = plan.copy()
+                if e["kind"] == "proportional":
+                    reused_prop = (plan.copy(), {k: e[k] for k in ("target_seats", "swing_range", "pp_floor") if k in e})
+        print(f"[{chamber}] reusing base maps from {web}", flush=True)
+    else:
+        jobs = []
+        for kind, (obj, region) in kinds.items():
+            for r in range(restarts):
+                jobs.append({**base, "id": f"{kind}#{r}", "objective": {"objective": "mander", **obj},
+                             "region_weight": region, "start": ens[r * 97 % len(ens)], "seed": 1000 * r + 17})
+        res = run_all(jobs, f"{chamber}/base")
+        base_results = {kind: [res[j][0][1] for j in res if j.startswith(kind + "#")] for kind in kinds}
+        for kind in kinds:
+            jid = max((j for j in res if j.startswith(kind + "#")), key=lambda j: res[j][0][2])
+            best[kind] = res[jid][0][1]
+
+    m_compact = plan_metrics([best["compact"], best["compact_county"]], seats, ctx)
+    max_pp_plain, max_pp_county = m_compact["pp_mean"]
+    # a county-respecting plan is also a valid unconstrained plan, so the unconstrained
+    # floor range and starting plan use whichever compact map is more compact
+    max_pp = max(max_pp_plain, max_pp_county)
+    compact_start = best["compact"] if max_pp_plain >= max_pp_county else best["compact_county"]
+    min_splits = int(m_compact["county_splits"][1])
+    split_cap = math.ceil(min_splits * (1 + cfg["county_split_slack"]))
+    print(f"[{chamber}] most compact PP {max_pp:.3f}; county-following PP {max_pp_county:.3f} "
+          f"with {min_splits} splits (county-mode cap {split_cap})", flush=True)
+
+    # ---------------- stage 2: gerrymanders
+    def floors(top):  # no floor, plus fractions of the most compact map found
+        return [0.0] + [round(fr * top, 4) for fr in cfg["pp_floor_fractions"]]
+
+    levels = {False: floors(max_pp), True: floors(max_pp_county)}
+    jobs = []
+    for target in (() if only_base else ("rep", "dem")):
+        for margin in cfg["margins"]:
+            for county in (False, True):
+                obj = {"objective": "mander", "goal": "seats", "target": target, "margin": margin, **seat_weights}
+                if county:
+                    obj.update(county_obj, max_splits=split_cap)
+                # one job per starting point, each sweeping the compactness floor upward. Ignoring
+                # counties: the party's most favorable random plans. County mode: the county-following
+                # compact map (party-neutral; random plans split far more counties than the cap allows).
+                starts = [best["compact_county"]] if county else partisan_starts[target]
+                for si, (name, plan, favored) in enumerate(submissions):
+                    if county or favored != target:
+                        continue  # county mode starts from the county-following map (submissions split many counties)
+                    jobs.append({**base, "id": f"gerry|{target}|{margin}|0#sub{si}", "objective": obj,
+                                 "polish_steps": polish_steps,
+                                 "pack_first_steps": pack_first_steps if target in pack_parties else 0,
+                                 "levels": levels[False], "region_weight": 0,
+                                 "start": plan, "seed": 7000 + 1000 * len(jobs)})
+                for r in range(0 if only_submissions else (county_restarts if county else gerry_restarts)):
+                    ai_start = (not county) and target in ai_used and r % len(starts) == 3
+                    jobs.append({**base, "id": f"gerry|{target}|{margin}|{int(county)}#{r}" + ("ai" if ai_start else ""),
+                                 "objective": obj,
+                                 "polish_steps": polish_steps,
+                                 "pack_first_steps": pack_first_steps if target in pack_parties else 0,
+                                 "levels": levels[county], "region_weight": rw if county else 0,
+                                 "start": starts[r % len(starts)], "seed": 5000 + 1000 * len(jobs)})
+    # "match seats to the vote": proportional across uniform swings, with a compactness floor at a
+    # fraction of the most compact map found (a recommended map should be compact by design)
+    pc = cfg["proportional"]
+    prop_floor = round(pc["pp_fraction"] * max_pp, 4)
+    prop_obj = {"objective": "mander", "goal": "proportional", "swing_range": pc["swing_range"],
+                "swing_step": pc["swing_step"], "pp_floor": prop_floor, "pp_weight": pc["pp_weight"]}
+    if not reuse_base:
+        for r in range(restarts):
+            jobs.append({**base, "id": f"proportional#{r}", "objective": prop_obj, "region_weight": 0,
+                         "start": [compact_start, enacted_start][r % 2], "seed": 9000 + 1000 * r})
+    gres = run_all(jobs, f"{chamber}/gerrymanders" + ("" if reuse_base else "+proportional"))
+    prop_results = []
+    if not reuse_base:
+        prop_results = [gres.pop(j)[0][1] for j in [j for j in gres if j.startswith("proportional#")]]
+
+    # ---------------- collect: pool this run's candidates with the plans already in the output file
+    # (so reruns never lose a better plan), then select and write
+    cands = {kind: (base_results[kind] if not reuse_base else [best[kind]]) for kind in kinds}
+    cands["proportional"] = prop_results
+    cands["gerry"] = [plan for results in gres.values() for _, plan, _ in results]
+    if keep_existing and (out_dir / f"optimized_{chamber}.json").exists():
+        add_existing(cands, out_dir, chamber, p["n"])
+        print(f"[{chamber}] pooled with existing plans in {out_dir}", flush=True)
+    prop = reused_prop if reuse_base else \
+        (None, {"target_seats": prop_seats, "swing_range": pc["swing_range"], "pp_floor": prop_floor})
+    meta_extra = {
+        "method": "RustReCom short bursts with the mander objective (best plan found, not a proven optimum)",
+        "search": "chunked short bursts with early stopping; gerrymanders sweep the compactness floor upward",
+        **search, "burst_length": cfg["burst_length"], "restarts": restarts, "gerry_restarts": gerry_restarts,
+    }
+    meta_extra.update(seat_weights=sw, pack_first_steps=pack_first_steps, pack_first_parties=sorted(pack_parties),
+                      starts="partisan random plans" + (f"; AI first guesses for {', '.join(ai_used)}" if ai_used else ""))
+    assemble(code, chamber, cands, prop, out_dir, meta_extra)
+
+    # ---------------- final tidy-up of every selected gerrymander (see tidy_up)
+    if not only_base:
+        tidy_up(code, chamber, out_dir, out_dir, final_polish_steps, tmp=tmp)
+    # chunk traces -> data/build/<STATE>/optimize_trace_<chamber>.jsonl (appended; one line per chunk)
+    if True:
+        dest = ROOT / "data/build" / code / f"optimize_trace_{chamber}.jsonl"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime("%Y-%m-%d %H:%M")
+        with open(dest, "a") as out:
+            for f in sorted(Path(tmp).glob("trace_*.jsonl")):
+                for line in f.read_text().splitlines():
+                    rec = json.loads(line)
+                    party = rec["job"].split("|")[1] if rec["job"].count("|") >= 1 else ""
+                    rec.update(run=stamp, pass_no=pass_no, pack_first=party in pack_parties)
+                    out.write(json.dumps(rec) + "\n")
+    shutil.rmtree(tmp)
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("state", choices=list(STATES))
+    ap.add_argument("chamber", help="chamber key or 'all'")
+    ap.add_argument("--quick", action="store_true", help="short runs for testing")
+    ap.add_argument("--out", type=Path, default=None, help="output dir (default web/public/data/<STATE>)")
+    ap.add_argument("--fresh", action="store_true", help="do not pool with plans already in the output file")
+    ap.add_argument("--reuse-base", action="store_true",
+                    help="take compact/competitive/proportional maps from the served output; search gerrymanders only")
+    ap.add_argument("--pack-first", action="store_true", help="open each gerrymander sweep with a packing phase")
+    ap.add_argument("--pack-first-parties", default=None,
+                    help="comma-separated parties to use pack-first for (e.g. 'dem'); overrides --pack-first")
+    ap.add_argument("--pass", dest="pass_no", type=int, default=0,
+                    help="extra pass number: different seeds and the next most favorable random starts")
+    ap.add_argument("--merge", type=Path, nargs="+", default=None,
+                    help="no search: combine existing outputs in these folders (proportional map from the first)")
+    ap.add_argument("--only-base", action="store_true",
+                    help="run only the compact / competitive / proportional searches (pooled with the output; no gerrymanders)")
+    ap.add_argument("--only-submissions", action="store_true",
+                    help="with --reuse-base: run only the gerrymander sweeps that start from data/submissions plans")
+    ap.add_argument("--add-plans", type=Path, nargs="+", default=(), metavar="PLAN_JSON",
+                    help="with --merge: also pool plans saved from the viewer's Draw tab")
+    ap.add_argument("--tidy", type=int, default=None, metavar="STEPS",
+                    help="no search: only the final tidy-up (this many steps per plan) of the output's gerrymanders")
+    a = ap.parse_args()
+    chambers = list(STATES[a.state]["chambers"]) if a.chamber == "all" else [a.chamber]
+    for c in chambers:
+        if a.tidy:
+            out = a.out or ROOT / "web/public/data" / a.state
+            tidy_up(a.state, c, ROOT / "web/public/data" / a.state, out, a.tidy)
+        elif a.merge:
+            merge(a.state, c, a.merge, a.out or ROOT / "web/public/data" / a.state, a.add_plans)
+        else:
+            optimize(a.state, c, a.quick, a.out, keep_existing=not a.fresh, reuse_base=a.reuse_base,
+                     pack_first=(a.pack_first_parties.split(",") if a.pack_first_parties else a.pack_first),
+                     pass_no=a.pass_no, only_submissions=a.only_submissions, only_base=a.only_base)

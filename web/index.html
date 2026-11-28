@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Redistricting simulator</title>
+  </head>
+  <body>
+    <div id="app">
+      <aside id="panel">
+        <header>
+          <button id="back" type="button" class="back" hidden>← United States</button>
+          <h1 id="title">Loading…</h1>
+          <p class="sub" id="subtitle"></p>
+          <div id="mode-tabs" class="seg tabs" role="tablist" aria-label="Mode" hidden>
+            <button type="button" role="tab" data-mode="view">View</button>
+            <button type="button" role="tab" data-mode="draw">Draw</button>
+          </div>
+        </header>
+
+        <section>
+          <h2>Map</h2>
+          <div id="view-buttons" class="seg" role="radiogroup" aria-label="Map layer"></div>
+          <p class="planline" id="plan-note"></p>
+        </section>
+
+        <section id="plan-section" hidden>
+          <h2>Plan</h2>
+          <div id="plan-buttons" class="seg" role="radiogroup" aria-label="Plan shown">
+            <button type="button" role="radio" data-plan="enacted">Enacted</button>
+            <button type="button" role="radio" data-plan="ensemble">Random plans</button>
+            <button type="button" role="radio" data-plan="optimized">Optimized</button>
+          </div>
+          <div id="optimized-box" hidden>
+            <div id="opt-kinds" class="seg opt-kinds" role="radiogroup" aria-label="Optimized map type"></div>
+            <div id="gerry-controls">
+              <h2><label for="pp-floor">Compactness floor</label><span id="pp-floor-label" class="value"></span></h2>
+              <input type="range" id="pp-floor" min="0" max="0" step="1" value="0" />
+              <div class="range-ends"><span>no limit</span><span id="pp-floor-max"></span></div>
+              <h2 class="sub-h"><span>Maximize seats won by
+                <span class="info" tabindex="0" role="button" aria-label="About seat safety"
+                  data-tip="Any: maximize seats won by any margin. +5 to +20: maximize the number of seats won by more than that margin (Harris minus Trump, or the reverse). Other seats may still be won by less; they just don&#39;t count toward the goal. Ties are broken toward safer seats."></span></span></h2>
+              <div class="seg small" id="margin-buttons" role="radiogroup" aria-label="Seat safety">
+                <button type="button" role="radio" data-margin="0">Any</button>
+                <button type="button" role="radio" data-margin="0.025">+5</button>
+                <button type="button" role="radio" data-margin="0.05">+10</button>
+                <button type="button" role="radio" data-margin="0.075">+15</button>
+                <button type="button" role="radio" data-margin="0.1">+20</button>
+              </div>
+              <div class="seg small" id="county-buttons" role="radiogroup" aria-label="County borders">
+                <button type="button" role="radio" data-county="0">Ignore counties</button>
+                <button type="button" role="radio" data-county="1">Keep counties mostly whole</button>
+              </div>
+            </div>
+            <p class="planline" id="opt-note"></p>
+          </div>
+          <div id="ensemble-box">
+            <div class="hist-head">
+              <span>Democratic seats across <span id="ens-count">random plans</span></span>
+              <span id="hist-info"></span>
+            </div>
+            <div id="hist"></div>
+            <div id="ensemble-controls">
+              <h2><span><label for="pct">Plan at percentile</label> <span id="pct-info"></span></span><span id="pct-label" class="value"></span></h2>
+              <input type="range" id="pct" min="0" max="100" step="0.1" value="50" />
+              <div class="range-ends"><span>fewest D seats</span><button id="random-plan" type="button">Random map</button><span>most D seats</span></div>
+            </div>
+          </div>
+        </section>
+
+        <section id="draw-section" hidden>
+          <h2>Start from</h2>
+          <div class="seg small" id="draw-start">
+            <button type="button" data-start="current">Plan on View tab</button>
+            <button type="button" data-start="enacted">Enacted</button>
+            <button type="button" data-start="random">Random plan</button>
+            <button type="button" data-start="blank">Blank</button>
+          </div>
+          <select id="draw-alt" aria-label="Start from a near-optimal map" hidden></select>
+          <h2 class="sub-h"><span>Brush <span class="info" tabindex="0" role="button" aria-label="About the brush"
+            data-tip="Drag on the map to paint precincts into the selected district. Select a district by right-clicking (or Shift+clicking) it on the map, with the [ and ] keys, or in the table below; Unassigned erases. Brush size is in screen pixels: 0 paints one precinct at a time; zoom out to paint large areas. Hold Space, or choose Pan, to move the map. Undo: Ctrl+Z; redo: Ctrl+Shift+Z or Ctrl+Y."></span></span>
+            <span id="brush-label" class="value"></span></h2>
+          <div class="seg small" id="draw-tool">
+            <button type="button" role="radio" data-tool="paint">Paint</button>
+            <button type="button" role="radio" data-tool="pan">Pan</button>
+          </div>
+          <input type="range" id="brush" min="0" max="60" step="2" value="0" aria-label="Brush size (pixels)" />
+          <label class="check"><input type="checkbox" id="whole-county" /> Paint whole counties</label>
+          <h2 class="sub-h">Color by</h2>
+          <div class="seg small" id="draw-color">
+            <button type="button" role="radio" data-color="district">District</button>
+            <button type="button" role="radio" data-color="partisan">Harris share by district</button>
+            <button type="button" role="radio" data-color="precinct">By precinct</button>
+          </div>
+          <div class="seg small draw-actions">
+            <button type="button" id="undo">Undo</button>
+            <button type="button" id="redo">Redo</button>
+            <button type="button" id="share-link">Copy link</button>
+            <button type="button" id="save-json">Save file</button>
+            <button type="button" id="load-json">Load file</button>
+            <input type="file" id="load-file" accept=".json,application/json" hidden />
+          </div>
+          <p class="planline" id="draw-status"></p>
+          <div id="draw-table"></div>
+          <h2 class="sub-h"><span>Optimize this map <span class="info" tabindex="0" role="button" aria-label="About optimizing"
+            data-tip="Runs a search in your browser, starting from your drawing. It first fills in unassigned precincts, reattaches stray pieces and moves border precincts until every district is within the population tolerance, then repeatedly merges two neighboring districts and re-splits them (ReCom short bursts), keeping the best map for the goal: most seats won by the chosen margin; ties go to progress toward the next seat, safer won seats and packed lost seats. The result is one undoable step."></span></span></h2>
+          <div class="seg small" id="opt-target">
+            <button type="button" role="radio" data-target="dem">Most D seats</button>
+            <button type="button" role="radio" data-target="rep">Most R seats</button>
+          </div>
+          <div class="seg small" id="opt-margin">
+            <button type="button" role="radio" data-margin="0">Any</button>
+            <button type="button" role="radio" data-margin="0.025">+5</button>
+            <button type="button" role="radio" data-margin="0.05">+10</button>
+            <button type="button" role="radio" data-margin="0.075">+15</button>
+            <button type="button" role="radio" data-margin="0.1">+20</button>
+          </div>
+          <div class="seg small" id="opt-floor">
+            <button type="button" role="radio" data-floor="start">At least as compact as drawn</button>
+            <button type="button" role="radio" data-floor="0">Any shape</button>
+          </div>
+          <div class="seg small" id="opt-time">
+            <button type="button" role="radio" data-seconds="30">30 s</button>
+            <button type="button" role="radio" data-seconds="120">2 min</button>
+            <button type="button" role="radio" data-seconds="600">10 min</button>
+            <button type="button" id="opt-run" class="primary">Optimize</button>
+          </div>
+          <p class="planline" id="opt-status"></p>
+        </section>
+
+        <section id="metrics-section" hidden>
+          <h2 class="metrics-h"><span>Metrics <span id="metrics-info"></span></span></h2>
+          <div id="seat-hero"></div>
+          <div id="placement"></div>
+        </section>
+
+        <section>
+          <h2>
+            <span><label for="swing">Uniform margin swing</label>
+              <span class="info" tabindex="0" role="button" aria-label="About uniform swing"
+                data-tip="Shifts every precinct's margin (Harris minus Trump, two-party) by the same number of points: a 4-point margin swing moves each precinct's two-party Harris share by 2 points, capped at 0–100%. Applies to the map, the district hover and the seat counts; the metrics table stays at the 2024 result."></span></span>
+            <span id="swing-label" class="value"></span>
+          </h2>
+          <input type="range" id="swing" min="-30" max="30" step="1" value="0" />
+          <div class="range-ends"><span>R +30</span><button id="swing-reset" type="button">reset</button><span>D +30</span></div>
+        </section>
+
+        <section>
+          <h2><span>Seats <span class="info" tabindex="0" role="button" aria-label="About seats"
+            data-tip="A district is won by whichever candidate has more of the two-party vote. The tick on each bar marks a majority of the chamber."></span></span></h2>
+          <div id="summary"></div>
+        </section>
+
+        <section>
+          <h2><span>Two-party Harris share <span class="info" tabindex="0" role="button" aria-label="About the colors"
+            data-tip="Harris ÷ (Harris + Trump). Shares beyond 20% or 80% use the end colors. Gray: no votes."></span></span></h2>
+          <div id="legend"></div>
+        </section>
+
+        <footer id="footer"></footer>
+      </aside>
+      <main id="map" aria-label="Map"></main>
+      <div id="tooltip" role="status" hidden></div>
+      <div id="brush-cursor" hidden></div>
+      <div id="draw-chip" hidden></div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

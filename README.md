@@ -1,1 +1,131 @@
 # mander
+
+Personal, non-commercial redistricting simulator. Fully static site: all data is built offline per
+state, and the browser does the rest (metrics, swing, drawing, optimizing drawn maps).
+
+**States built:** North Carolina and New York (all chambers); Massachusetts and Pennsylvania (all
+chambers; U.S. House optimized maps in progress); Maine (U.S. House only: the precinct source is
+town-level there, which can't represent legislative districts that split cities). Every other state
+shows its statewide 2024 result on the national map.
+
+## What the site does
+
+- **National map:** 2024 presidential results by state (FEC), the Electoral College, and enacted
+  U.S. House districts for built states. Click a state to open it; neighboring states keep showing
+  their statewide totals.
+- **State view (View tab):** precinct results, and for each chamber the enacted plan, 1,000 random
+  plans (ReCom ensembles, with percentile placement) and optimized plans: gerrymanders for either party
+  (by seat margin, compactness floor, and with or without keeping counties mostly whole), match seats
+  to the vote, highly competitive, and compact maps. Each setting can have up to 5 clearly different
+  near-optimal maps (the "1 of N" arrows). Metrics: seats, efficiency gap, mean-median, partisan bias,
+  competitive districts, seats across swings, Polsby-Popper compactness, county splits; a uniform
+  margin swing slider applies to everything shown.
+- **Draw tab:** paint precincts into districts (brush size, whole counties, right-click to pick a
+  district, `[` `]` to cycle, undo/redo), with live population, deviation, Harris share and contiguity
+  warnings. Start from the enacted plan, a random plan, any optimized map, or blank. "Optimize this
+  map" runs a search in the browser (Web Worker) from your drawing. Drawings are saved in the browser
+  automatically; share them as a link or a JSON file.
+
+## Data pipeline
+
+```sh
+uv venv -p 3.12 .venv
+uv pip install -p .venv -r pipeline/requirements.txt
+.venv/bin/python pipeline/build_state.py NC     # one state (downloads sources into data/raw/NC)
+.venv/bin/python pipeline/build_us.py           # national layer (state outlines, results, U.S. House)
+```
+
+Needs `tippecanoe` on PATH (or at `~/.local/bin/tippecanoe`). Without root, build it from
+https://github.com/felt/tippecanoe against a locally built zlib and SQLite amalgamation by passing
+`CFLAGS/CXXFLAGS=-I<prefix>/include LDFLAGS=-L<prefix>/lib` to `make`.
+
+Random-plan ensembles (settings in `pipeline/states.py` → `ensemble`):
+
+```sh
+.venv/bin/python pipeline/ensemble.py NC all                      # 1,000 plans per chamber
+.venv/bin/python pipeline/ensemble.py NC all --restats --relabel  # metrics + enacted-like numbering
+```
+
+`--engine rust` (the default in the config) uses [RustReCom](https://github.com/mggg/frcw.rs) (MIT, MGGG
+Redistricting Lab), variant `district-pairs-mst`, one single-threaded process per chain; `gerrychain`
+is the reference engine (the two were checked against each other). To install RustReCom:
+
+```sh
+# Rust toolchain (user-local): https://rustup.rs
+git clone https://github.com/mggg/frcw.rs ~/.local/src/rustrecom
+cd ~/.local/src/rustrecom && git apply /path/to/mander/pipeline/rustrecom/mander.patch
+cargo build --release --bin rustrecom
+cp target/release/rustrecom ~/.local/bin/   # or set $RUSTRECOM to the binary path
+```
+
+The patch adds the `mander` objective used by the optimizer (seats with margin / safety / packing
+tie-breakers, competitive, proportional and compact goals, compactness floors, county-split caps, a
+least-compact-district term and a water-crossing term); see
+[pipeline/rustrecom/README.md](pipeline/rustrecom/README.md).
+
+### Optimized plans
+
+```sh
+.venv/bin/python pipeline/optimize.py NC congress --pack-first-parties dem              # first pass
+.venv/bin/python pipeline/optimize.py NC congress --reuse-base --pack-first-parties dem --pass 1
+.venv/bin/python pipeline/refine.py NC congress --seconds 120 --out /tmp/refined       # precinct moves
+.venv/bin/python pipeline/optimize.py NC congress --merge web/public/data/NC /tmp/refined
+.venv/bin/python pipeline/optimize.py NC congress --quick --fresh --out /tmp/test     # quick test
+```
+
+Every run pools with the plans already served, so a rerun never loses a better plan. Other options:
+
+| option | does |
+|---|---|
+| `--tidy STEPS` | compactness tidy-up of the served gerrymanders (seats never drop) |
+| `--merge DIR... --add-plans PLAN.json` | pool outputs and plans saved from the Draw tab |
+| `--only-submissions` | gerrymander sweeps starting from `data/submissions/<STATE>/<chamber>*.json` |
+| `--only-base` | rerun only the compact / competitive / proportional searches |
+| `refine.py --all-ranks --tidy-only` | polish every map, alternatives included, for compactness |
+
+Search budgets scale with the number of districts (`optimize.scale` in `pipeline/states.py`);
+single-district states are skipped. Metric definitions: [pipeline/metrics.py](pipeline/metrics.py),
+mirrored in `web/src/metrics.ts` (dev builds check that the two agree).
+
+Outputs go to `web/public/data/<STATE>/`; validation reports and logs go to `data/build/<STATE>/`.
+
+## Adding a state
+
+1. **Research and configure** an entry in `pipeline/states.py` (`_state(...)` / `_chamber(...)` for
+   the common case) and a section in [DATA_SOURCES.md](DATA_SOURCES.md): the NYT precinct file, Census
+   blocks and county names, official statewide totals (FEC), and the block-assignment file for the plan
+   actually in force for each chamber (check for mid-decade redraws and court orders). Look up the
+   state's contiguity law: water crossings (`water_contiguity_m`), links the enacted plans rely on
+   (`enacted_contiguity`), and whether precinct shapes have gaps (`precinct_shapes: "blocks"`). Corner
+   contacts never count. Record known data errors (`vote_swaps`).
+2. **Build:** `build_state.py XX`. All checks must pass (population exact, votes within 0.5% of the
+   official totals, connected graph, every district present and contiguous); read every WARN line and
+   look at random districts for land splits. Then `build_us.py`.
+3. **Random plans:** `ensemble.py XX all`, then `--restats --relabel`; check that the chains agree.
+4. **Optimize** each chamber (U.S. House first): a first pass, then extra passes with `--reuse-base`
+   (one for the U.S. House, two or more for legislatures), then `refine.py` and `--merge`. Compare
+   seats per setting with the previous output: no setting may get worse.
+5. **Check the viewer:** national view, the state, each chamber's enacted / random / optimized maps and
+   alternatives, and Draw mode.
+
+## Web viewer
+
+```sh
+cd web
+npm install
+npm run dev      # http://localhost:5173/  (or ?state=NC)
+npm run build    # static site in web/dist/ (relative paths; host anywhere)
+```
+
+Needs Node.js (developed with v26 LTS). The host must support HTTP range requests (for `.pmtiles`).
+
+## Data and licenses
+
+Sources, retrieval dates and processing notes are in [DATA_SOURCES.md](DATA_SOURCES.md).
+
+**Precinct data (in `web/public/data/` and anything derived from it in this repository) comes from
+The New York Times' [2024 Precinct-Level Election Results](https://www.nytimes.com/interactive/2025/us/elections/2024-election-map-precinct-results.html)
+and is provided under the [NYT Computational Use of Data Agreement (Non-Commercial)](https://github.com/nytimes/presidential-precinct-map-2024/blob/main/LICENSE).**
+Any use of it must be non-commercial, must credit The New York Times, and is subject to those terms;
+by using these files you agree to them. Census Bureau and FEC data are U.S. government works. Basemap:
+OpenFreeMap, © OpenMapTiles, data © OpenStreetMap contributors (ODbL).
