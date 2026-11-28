@@ -7,9 +7,10 @@
 //   bias         partisan bias at 50%: uniform swing to a 50/50 state, then Dem seat share - 0.5
 //                (independent of the swing slider)
 //   competitive  #districts with 0.45 <= share_d <= 0.55
-//   pp           Polsby-Popper per district, 4*pi*area/perimeter^2 without dissolving geometry:
+//   pp           Polsby-Popper per district (ppMean = mean over districts), 4*pi*area/perimeter^2 without dissolving geometry:
 //                area = sum of precinct areas; perimeter = shared lengths of edges crossing
 //                district lines + outer-boundary lengths
+//   countySplits sum over counties of (number of districts containing part of the county - 1)
 //   lean         sum of share_d (tie-breaker when sorting plans)
 import type { StateData } from "./data";
 
@@ -29,6 +30,8 @@ export interface PlanContext {
   ea: Int32Array;
   eb: Int32Array;
   elen: Float64Array;
+  county: Int32Array; // county index per precinct
+  nCounties: number;
 }
 
 export function makeContext(d: StateData): PlanContext {
@@ -49,7 +52,11 @@ export function makeContext(d: StateData): PlanContext {
   const m = d.graph.length;
   const ea = new Int32Array(m), eb = new Int32Array(m), elen = new Float64Array(m);
   d.graph.forEach(([a, b, l], k) => { ea[k] = a; eb[k] = b; elen[k] = l; });
-  return { n: p.n, pop: p.pop, dem: p.dem, rep: p.rep, tp, dem50, area: p.area, outer: p.outer_len, ea, eb, elen };
+  const counties = [...new Set(p.county)].sort();
+  const index = new Map(counties.map((c, i) => [c, i]));
+  const county = Int32Array.from(p.county, (c) => index.get(c)!);
+  return { n: p.n, pop: p.pop, dem: p.dem, rep: p.rep, tp, dem50, area: p.area, outer: p.outer_len, ea, eb, elen,
+    county, nCounties: counties.length };
 }
 
 export interface PlanResult {
@@ -64,7 +71,7 @@ export interface PlanResult {
   bias: number;
   competitive: number;
   ppMean: number;
-  ppMin: number;
+  countySplits: number;
   lean: number;
 }
 
@@ -99,12 +106,11 @@ export function evaluatePlan(ctx: PlanContext, assign: ArrayLike<number>, seats:
   const share = new Float64Array(seats + 1);
   const pp = new Float64Array(seats + 1);
   let demSeats = 0, seats50 = 0, competitive = 0, wastedD = 0, wastedR = 0, allVotes = 0, lean = 0;
-  let ppSum = 0, ppMin = Infinity;
+  let ppSum = 0;
   const list: number[] = [];
   for (let d = 1; d <= seats; d++) {
     pp[d] = per[d] > 0 ? (4 * Math.PI * area[d]) / (per[d] * per[d]) : 0;
     ppSum += pp[d];
-    ppMin = Math.min(ppMin, pp[d]);
     const V = votes[d], D = dem[d], R = V - D;
     share[d] = V > 0 ? D / V : NaN;
     if (!(V > 0)) continue;
@@ -123,6 +129,14 @@ export function evaluatePlan(ctx: PlanContext, assign: ArrayLike<number>, seats:
       wastedR += R - V / 2;
     }
   }
+  const present = new Uint8Array(ctx.nCounties * (seats + 1));
+  for (let i = 0; i < ctx.n; i++) present[ctx.county[i] * (seats + 1) + assign[i]] = 1;
+  let countySplits = 0;
+  for (let c = 0; c < ctx.nCounties; c++) {
+    let k = 0;
+    for (let d = 1; d <= seats; d++) k += present[c * (seats + 1) + d];
+    countySplits += Math.max(0, k - 1);
+  }
   list.sort((a, b) => a - b);
   const m = list.length;
   const median = m % 2 ? list[(m - 1) / 2] : (list[m / 2 - 1] + list[m / 2]) / 2;
@@ -133,7 +147,7 @@ export function evaluatePlan(ctx: PlanContext, assign: ArrayLike<number>, seats:
     bias: seats50 / seats - 0.5,
     competitive,
     ppMean: ppSum / seats,
-    ppMin,
+    countySplits,
     lean,
   };
 }

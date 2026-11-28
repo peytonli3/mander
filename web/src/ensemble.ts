@@ -18,7 +18,7 @@ export interface EnsembleStats {
   bias: number[];
   competitive: number[];
   pp_mean: number[];
-  pp_min: number[];
+  county_splits: number[];
   lean: number[];
 }
 
@@ -88,7 +88,7 @@ export interface HistogramMarks {
 export function histogramSvg(stats: EnsembleStats, marks: HistogramMarks, width = 300, height = 120): string {
   const counts = new Map<number, number>();
   for (const s of stats.dem_seats) counts.set(s, (counts.get(s) ?? 0) + 1);
-  const xs = [...counts.keys(), ...(marks.enacted !== undefined ? [marks.enacted] : [])];
+  const xs = [...counts.keys(), ...(marks.enacted !== undefined ? [marks.enacted] : []), ...(marks.shown !== undefined ? [marks.shown] : [])];
   const lo = Math.min(...xs), hi = Math.max(...xs);
   const nBins = hi - lo + 1;
   const maxC = Math.max(...counts.values());
@@ -115,6 +115,14 @@ export function histogramSvg(stats: EnsembleStats, marks: HistogramMarks, width 
     if (label) parts.push(`<text x="${x + bw / 2}" y="${height - 6}" text-anchor="middle">${s}</text>`);
   }
   parts.push(`<line x1="0" x2="${width}" y1="${top + plotH + 0.5}" y2="${top + plotH + 0.5}" stroke="var(--axis)"/>`);
+  if (marks.shown !== undefined && !counts.get(marks.shown)) {
+    // the plan on the map has a seat count no random plan produced: mark it explicitly
+    const x = (marks.shown - lo + 0.5) * bw;
+    const anchor = x < 40 ? "start" : x > width - 40 ? "end" : "middle";
+    const y = marks.enacted === marks.shown ? top + 10 : top - 7;
+    parts.push(`<line x1="${x}" x2="${x}" y1="${top - 4}" y2="${top + plotH}" stroke="var(--ink)" stroke-width="2"/>`);
+    parts.push(`<text x="${x}" y="${y}" text-anchor="${anchor}" class="mark-label">This plan</text>`);
+  }
   if (marks.enacted !== undefined) {
     const x = (marks.enacted - lo + 0.5) * bw;
     const anchor = x < 40 ? "start" : x > width - 40 ? "end" : "middle";

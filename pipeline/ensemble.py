@@ -249,6 +249,7 @@ def restats(code, chamber, out_dir):
     with gzip.open(out_dir / f"ensemble_{chamber}.bin.gz", "rb") as f:
         plans = np.frombuffer(f.read(), dtype=dtype).reshape(stats["n_plans"], stats["n_precincts"])
     m = plan_metrics(plans, stats["seats"], PlanContext(p, edges))
+    stats.pop("pp_min", None)  # retired metric
     stats.update(metrics_json(m))
     path.write_text(json.dumps(stats, separators=(",", ":")))
     print(f"[{chamber}] recomputed metrics for {len(plans)} saved plans: {', '.join(m)}")

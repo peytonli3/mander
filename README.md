@@ -32,6 +32,18 @@ cd ~/.local/src/rustrecom && cargo build --release --bin rustrecom
 cp target/release/rustrecom ~/.local/bin/   # or set $RUSTRECOM to the binary path
 ```
 
+Goal-seeking plans (gerrymanders for each party with a compactness floor, durability margin and
+county option; proportional; competitive; compact; compact following county borders). Needs the
+patched RustReCom described in [pipeline/rustrecom/README.md](pipeline/rustrecom/README.md):
+
+```sh
+.venv/bin/python pipeline/optimize.py NC all            # ~30 min per chamber on 16 threads
+.venv/bin/python pipeline/optimize.py NC congress --quick   # short runs, for testing
+```
+
+Settings are in `pipeline/states.py` → `optimize`. Shared metric definitions:
+[pipeline/metrics.py](pipeline/metrics.py) (mirrored in `web/src/metrics.ts`).
+
 Outputs go to `web/public/data/<STATE>/`; the validation report and logs go to `data/build/<STATE>/`.
 Sources and licenses are listed in [DATA_SOURCES.md](DATA_SOURCES.md).
 

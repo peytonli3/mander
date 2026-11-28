@@ -9,10 +9,11 @@ Conventions -- every partisan metric is oriented so that > 0 favors Democrats:
                (clamped to [0, 1], as the viewer's swing slider does) so the statewide two-party
                vote is 50/50, then (Dem seat share - 0.5). Fraction of seats.
   competitive  #districts with 0.45 <= share_d <= 0.55
-  pp_mean      mean Polsby-Popper over districts; pp_min = least compact district.
+  pp_mean      mean Polsby-Popper over districts.
                PP_d = 4*pi*area_d / perimeter_d^2, computed without dissolving geometry:
                area_d = sum of precinct areas; perimeter_d = shared lengths of graph edges that
                cross district lines + outer-boundary lengths of the district's precincts.
+  county_splits  sum over counties of (number of districts containing part of the county - 1)
   lean         sum_d share_d (tie-breaker when sorting plans)
 """
 
@@ -40,6 +41,9 @@ class PlanContext:
         statewide = self.dem.sum() / self.tp.sum()
         # Dem votes per precinct after the uniform swing that makes the state 50/50
         self.dem50 = np.clip(share + (0.5 - statewide), 0, 1) * self.tp
+        counties = sorted(set(p["county"]))
+        self.county = np.array([counties.index(c) for c in p["county"]], dtype=np.int64)
+        self.n_counties = len(counties)
 
 
 def district_shares(assign, seats, dem, tp):
@@ -58,9 +62,15 @@ def polsby_popper(assign, seats, ctx):
     return 4 * np.pi * area / per**2
 
 
+def county_splits(assign, seats, ctx):
+    present = np.zeros((ctx.n_counties, seats + 1), dtype=bool)
+    present[ctx.county, assign] = True
+    return int(np.maximum(present.sum(axis=1) - 1, 0).sum())
+
+
 def plan_metrics(plans, seats, ctx):
     """Zero-swing metrics for each row of `plans` (district labels 1..seats)."""
-    keys = ("dem_seats", "eg", "mean_median", "bias", "competitive", "pp_mean", "pp_min", "lean")
+    keys = ("dem_seats", "eg", "mean_median", "bias", "competitive", "pp_mean", "county_splits", "lean")
     out = {k: np.zeros(len(plans)) for k in keys}
     for k, row in enumerate(plans):
         a = np.asarray(row, dtype=np.int64)
@@ -78,12 +88,12 @@ def plan_metrics(plans, seats, ctx):
         out["bias"][k] = (D50 / V > 0.5).sum() / seats - 0.5
         out["competitive"][k] = ((s >= COMPETITIVE_LO) & (s <= COMPETITIVE_HI)).sum()
         out["pp_mean"][k] = pp.mean()
-        out["pp_min"][k] = pp.min()
+        out["county_splits"][k] = county_splits(a, seats, ctx)
         out["lean"][k] = s.sum()
     return out
 
 
 def metrics_json(m):
     """Rounded lists for the stats JSON."""
-    ints = {"dem_seats", "competitive"}
+    ints = {"dem_seats", "competitive", "county_splits"}
     return {k: (v.astype(int).tolist() if k in ints else [round(float(x), 5) for x in v]) for k, v in m.items()}

@@ -38,6 +38,18 @@ STATES = {
             "senate": {"burn_in": 9_600, "thin": 1_600, "seed": 2},
             "house": {"burn_in": 20_000, "thin": 4_000, "seed": 3},
         },
+        # Goal-seeking plans (pipeline/optimize.py; RustReCom short bursts + the `mander` objective).
+        "optimize": {
+            "burst_length": 10,
+            "steps": {"congress": 200_000, "senate": 200_000, "house": 200_000},
+            "restarts": 4,  # independent runs per base map (best kept)
+            "gerry_restarts": 2,  # per gerrymander setting
+            "margins": [0.0, 0.05],  # durability margins for gerrymanders (0 = maximize seats)
+            "pp_floor_min": 0.15,  # compactness floors: pp_floor_min, +step, ... up to 0.95 x best
+            "pp_floor_step": 0.025,
+            "county_region_weight": 1.0,  # region-aware ReCom surcharge for county lines
+            "county_split_slack": 0.25,  # county-mode gerrymanders: splits <= (1 + slack) x fewest found
+        },
         "chambers": {
             "congress": {
                 "label": "U.S. House",

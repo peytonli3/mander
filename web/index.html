@@ -16,7 +16,7 @@
         <section>
           <h2>Map</h2>
           <div id="view-buttons" class="seg" role="radiogroup" aria-label="Map layer"></div>
-          <p class="note" id="plan-note"></p>
+          <p class="planline" id="plan-note"></p>
         </section>
 
         <section id="plan-section" hidden>
@@ -24,11 +24,29 @@
           <div id="plan-buttons" class="seg" role="radiogroup" aria-label="Plan shown">
             <button type="button" role="radio" data-plan="enacted">Enacted</button>
             <button type="button" role="radio" data-plan="ensemble">Random plans</button>
+            <button type="button" role="radio" data-plan="optimized">Optimized</button>
+          </div>
+          <div id="optimized-box" hidden>
+            <div id="opt-kinds" class="seg opt-kinds" role="radiogroup" aria-label="Optimized map type"></div>
+            <div id="gerry-controls">
+              <h2><label for="pp-floor">Compactness floor</label><span id="pp-floor-label" class="value"></span></h2>
+              <input type="range" id="pp-floor" min="0" max="0" step="1" value="0" />
+              <div class="range-ends"><span>no limit</span><span id="pp-floor-max"></span></div>
+              <div class="seg small" id="margin-buttons" role="radiogroup" aria-label="Seat safety">
+                <button type="button" role="radio" data-margin="0">Most seats</button>
+                <button type="button" role="radio" data-margin="0.05">Safe seats (win by 5+ pts)</button>
+              </div>
+              <div class="seg small" id="county-buttons" role="radiogroup" aria-label="County borders">
+                <button type="button" role="radio" data-county="0">Ignore counties</button>
+                <button type="button" role="radio" data-county="1">Keep counties mostly whole</button>
+              </div>
+            </div>
+            <p class="planline" id="opt-note"></p>
           </div>
           <div id="ensemble-box">
             <div class="hist-head">
               <span>Democratic seats across <span id="ens-count">random plans</span></span>
-              <span class="muted">no swing</span>
+              <span id="hist-info"></span>
             </div>
             <div id="hist"></div>
             <div id="ensemble-controls">
@@ -37,28 +55,30 @@
               <div class="range-ends"><span>fewest D seats</span><button id="random-plan" type="button">Random map</button><span>most D seats</span></div>
             </div>
           </div>
-          <h2 class="metrics-h">Metrics</h2>
+          <h2 class="metrics-h"><span>Metrics <span id="metrics-info"></span></span></h2>
           <div id="placement"></div>
-          <p class="note" id="ensemble-note"></p>
         </section>
 
         <section>
           <h2>
-            <label for="swing">Uniform swing</label>
+            <span><label for="swing">Uniform swing</label>
+              <span class="info" tabindex="0" role="button" aria-label="About uniform swing"
+                data-tip="Shifts every precinct's two-party Harris share by the same number of points, capped at 0–100%. Applies to the map, the district hover and the seat counts; the metrics table stays at the 2024 result."></span></span>
             <span id="swing-label" class="value"></span>
           </h2>
           <input type="range" id="swing" min="-10" max="10" step="0.5" value="0" />
           <div class="range-ends"><span>R +10</span><button id="swing-reset" type="button">reset</button><span>D +10</span></div>
-          <p class="note">Shifts every precinct's two-party Harris share by the same number of points (capped at 0–100%).</p>
         </section>
 
         <section>
-          <h2>Seats</h2>
+          <h2><span>Seats <span class="info" tabindex="0" role="button" aria-label="About seats"
+            data-tip="A district is won by whichever candidate has more of the two-party vote. The tick on each bar marks a majority of the chamber."></span></span></h2>
           <div id="summary"></div>
         </section>
 
         <section>
-          <h2>Two-party Harris share</h2>
+          <h2><span>Two-party Harris share <span class="info" tabindex="0" role="button" aria-label="About the colors"
+            data-tip="Harris ÷ (Harris + Trump). Shares beyond 20% or 80% use the end colors. Gray: no votes."></span></span></h2>
           <div id="legend"></div>
         </section>
 

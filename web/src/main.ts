@@ -9,6 +9,8 @@ import { dataUrl, loadState, precinctShares, statewideShare } from "./data";
 import type { StateData } from "./data";
 import { histogramSvg, loadEnsemble, percentileOfPlan, planAssignment, planAtPercentile } from "./ensemble";
 import type { Ensemble, EnsembleStats } from "./ensemble";
+import { OPT_KINDS, choiceLabel, findPlan, floorLevels, loadOptimized, optAssignment } from "./optimized";
+import type { OptChoice, OptEntry, Optimized } from "./optimized";
 import { COMPETITIVE_HI, COMPETITIVE_LO, evaluatePlan, makeContext, median, percentileOf } from "./metrics";
 import type { PlanContext, PlanResult } from "./metrics";
 
@@ -23,6 +25,9 @@ const BASEMAP = "https://tiles.openfreemap.org/styles/positron";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+/** Small "i" bubble; its tip (trusted HTML from this file) shows on hover/focus. */
+const info = (tip: string, label = "More information") =>
+  `<span class="info" tabindex="0" role="button" aria-label="${label}" data-tip="${esc(tip)}"></span>`;
 const pct = (x: number, digits = 1) => `${(x * 100).toFixed(digits)}%`;
 const int = (x: number) => Math.round(x).toLocaleString("en-US");
 const signedPct = (x: number) => `${x >= 0 ? "+" : "−"}${Math.abs(x * 100).toFixed(1)}%`;
@@ -33,7 +38,7 @@ const ordinal = (x: number) => {
 };
 
 type View = "precincts" | string; // "precincts" or a chamber key
-type PlanMode = "enacted" | "ensemble";
+type PlanMode = "enacted" | "ensemble" | "optimized";
 
 let data: StateData;
 let map: MLMap;
@@ -48,6 +53,9 @@ const planMode: Record<string, PlanMode> = {};
 const planPct: Record<string, number> = {};
 let ensemble: Ensemble | null = null; // for the current chamber, once loaded
 let ensembleIndex = -1;
+let optimized: Optimized | null = null; // for the current chamber, once loaded
+let optIndex = -1;
+const optChoice: Record<string, OptChoice> = {};
 
 // feature-state caches so we only touch what changed
 let shownValue: Float64Array;
@@ -72,6 +80,7 @@ async function main() {
   for (const k of Object.keys(data.enacted)) {
     planMode[k] = "enacted";
     planPct[k] = 50;
+    optChoice[k] = { kind: "gerrymander", target: "rep", margin: 0, county: false, floorIndex: 0 };
   }
 
   buildViewButtons();
@@ -117,6 +126,57 @@ function wireControls() {
     planPct[view] = percentileOfPlan(ensemble, k);
     pctSlider.value = String(planPct[view]);
     refreshPlan(k);
+  });
+  const kinds = $("opt-kinds");
+  for (const [key, label] of OPT_KINDS) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.setAttribute("role", "radio");
+    b.dataset.kind = key;
+    b.textContent = label;
+    b.addEventListener("click", () => {
+      const c = optChoice[view];
+      if (key === "gerry_rep" || key === "gerry_dem") {
+        c.kind = "gerrymander";
+        c.target = key === "gerry_rep" ? "rep" : "dem";
+      } else c.kind = key;
+      refreshPlan();
+    });
+    kinds.appendChild(b);
+  }
+  $<HTMLInputElement>("pp-floor").addEventListener("input", (e) => {
+    optChoice[view].floorIndex = Number((e.target as HTMLInputElement).value);
+    refreshPlan();
+  });
+  for (const b of document.querySelectorAll<HTMLButtonElement>("#margin-buttons button")) {
+    b.addEventListener("click", () => { optChoice[view].margin = Number(b.dataset.margin); refreshPlan(); });
+  }
+  for (const b of document.querySelectorAll<HTMLButtonElement>("#county-buttons button")) {
+    b.addEventListener("click", () => {
+      const c = optChoice[view];
+      c.county = b.dataset.county === "1";
+      if (optimized) c.floorIndex = Math.min(c.floorIndex, floorLevels(optimized, c.county).length - 1);
+      refreshPlan();
+    });
+  }
+  // "i" bubbles: show their tip in the shared tooltip on hover or keyboard focus
+  const showInfo = (el: HTMLElement) => {
+    const r = el.getBoundingClientRect();
+    showTooltip(el.dataset.tip ?? "", r.right, r.top);
+  };
+  document.addEventListener("mouseover", (e) => {
+    const el = (e.target as Element).closest?.(".info") as HTMLElement | null;
+    if (el) showInfo(el);
+  });
+  document.addEventListener("mouseout", (e) => {
+    if ((e.target as Element).closest?.(".info")) hideTooltip();
+  });
+  document.addEventListener("focusin", (e) => {
+    const el = (e.target as Element).closest?.(".info") as HTMLElement | null;
+    if (el) showInfo(el);
+  });
+  document.addEventListener("focusout", (e) => {
+    if ((e.target as Element).closest?.(".info")) hideTooltip();
   });
   const hist = $("hist");
   hist.addEventListener("mousemove", (e) => {
@@ -184,8 +244,19 @@ function setView(v: View) {
   if (!map?.getSource(SRC)) return; // map not ready; the load handler calls setView again
   $("plan-section").hidden = v === "precincts";
   ensemble = null;
+  optimized = null;
   refreshPlan();
   if (v !== "precincts") {
+    loadOptimized(STATE, v)
+      .then((o) => {
+        if (view !== v) return;
+        optimized = o;
+        refreshPlan();
+      })
+      .catch((err) => {
+        console.error(err);
+        $("opt-note").textContent = `Could not load optimized plans: ${err}`;
+      });
     loadEnsemble(STATE, v)
       .then((e) => {
         if (view !== v) return;
@@ -194,7 +265,7 @@ function setView(v: View) {
       })
       .catch((err) => {
         console.error(err);
-        $("ensemble-note").textContent = `Could not load random plans: ${err}`;
+        $("metrics-info").textContent = ` (could not load random plans: ${err})`;
       });
   }
 }
@@ -203,6 +274,7 @@ function setView(v: View) {
 function currentAssignment(): ArrayLike<number> | null {
   if (view === "precincts") return null;
   if (planMode[view] === "ensemble" && ensemble && ensembleIndex >= 0) return planAssignment(ensemble, ensembleIndex);
+  if (planMode[view] === "optimized" && optimized && optIndex >= 0) return optAssignment(optimized, optIndex);
   return data.enacted[view].district;
 }
 
@@ -212,6 +284,7 @@ function refreshPlan(forceIndex?: number) {
   } else {
     ensembleIndex = -1;
   }
+  optIndex = view !== "precincts" && optimized ? findPlan(optimized, optChoice[view]) : -1;
   const assign = currentAssignment();
   // district lines: an edge is drawn when its two precincts are in different districts
   districtEdges = new Map();
@@ -260,39 +333,63 @@ function recompute() {
 function renderPlanNote() {
   const note = $("plan-note");
   if (view === "precincts") {
-    note.innerHTML = `Color shows each precinct's two-party Harris share. Pick a chamber to see its districts.`;
+    note.innerHTML = "";
     return;
   }
   const ch = data.enacted[view];
-  if (planMode[view] === "ensemble") {
+  const labels = "District numbers on non-enacted plans are arbitrary labels.";
+  if (planMode[view] === "optimized") {
+    const e = optimized && optIndex >= 0 ? optimized.meta.plans[optIndex] : null;
+    note.innerHTML = e ? `Optimized: ${esc(choiceLabel(optChoice[view]))} ${info(`${describeOpt(e)}. ${labels}`)}` : "Loading optimized plans…";
+  } else if (planMode[view] === "ensemble") {
     note.innerHTML = ensemble
-      ? `Showing <strong>random plan #${ensembleIndex + 1}</strong> of ${int(ensemble.stats.n_plans)}. District numbers are arbitrary labels.`
-      : `Loading random plans…`;
+      ? `Random plan #${ensembleIndex + 1} of ${int(ensemble.stats.n_plans)} ${info(labels)}`
+      : "Loading random plans…";
   } else {
-    note.innerHTML =
-      `<strong>${esc(ch.plan)}</strong>, enacted ${esc(ch.enacted)}. ` +
-      `Each precinct is assigned to the district holding most of its residents, so district populations ` +
-      `differ slightly from the official plan.`;
+    note.innerHTML = `${esc(ch.plan.split(" (")[0])}, enacted ${esc(ch.enacted)} ` + info(
+      `${ch.plan}. Source: ${ch.source}. Each precinct is assigned to the district holding most of its ` +
+      `residents, so district populations differ slightly from the official plan.`);
   }
 }
 
 interface MetricRow {
   label: string;
-  stat: keyof EnsembleStats;
+  stat: keyof EnsembleStats & keyof OptEntry;
   value: (r: PlanResult) => number;
   fmt: (x: number) => string;
   hint: string;
+  /** what the small number under each value shows */
+  rel: "percentile" | "best" | "none";
+}
+
+function describeOpt(e: OptEntry): string {
+  switch (e.kind) {
+    case "gerrymander":
+      return `most ${e.target === "rep" ? "Republican" : "Democratic"} seats found` +
+        `${e.margin ? `, counting only seats won by ${Math.round(e.margin * 100)}+ points` : ""}` +
+        `${e.pp_floor ? `, mean Polsby–Popper ≥ ${e.pp_floor.toFixed(3)}` : ", no compactness limit"}` +
+        `${e.county ? ", keeping counties mostly whole" : ""}`;
+    case "proportional":
+      return `Democratic seats as close as possible to their vote share (target ${e.target_seats}), then as compact as possible`;
+    case "competitive":
+      return "districts as close to 50–50 as possible: each district with a two-party share of 45–55% counts, " +
+        "and a 50–50 district counts twice as much as one at the edge of that range";
+    case "compact":
+      return "the most compact plan found (highest mean Polsby–Popper)";
+    case "compact_county":
+      return "fewest county splits found, then most compact";
+  }
 }
 
 const signedPts = (x: number) => `${x >= 0 ? "+" : "−"}${Math.abs(x * 100).toFixed(1)}`;
 const METRICS: MetricRow[] = [
-  { label: "Democratic seats", stat: "dem_seats", value: (r) => r.demSeats, fmt: (x) => `${Math.round(x)}`, hint: "Districts with a Harris two-party majority." },
-  { label: "Efficiency gap", stat: "eg", value: (r) => r.eg, fmt: signedPct, hint: "(Wasted Republican − wasted Democratic votes) ÷ all votes. > 0 favors Democrats." },
-  { label: "Mean–median", stat: "mean_median", value: (r) => r.meanMedian, fmt: (x) => `${signedPts(x)} pts`, hint: "Median district Harris share minus the mean district share. > 0 favors Democrats." },
-  { label: "Partisan bias at 50%", stat: "bias", value: (r) => r.bias, fmt: (x) => `${signedPts(x)}%`, hint: "Democratic seat share minus 50% after a uniform swing to a tied statewide vote. > 0 favors Democrats." },
-  { label: "Competitive districts", stat: "competitive", value: (r) => r.competitive, fmt: (x) => `${Math.round(x)}`, hint: "Districts with a Harris two-party share between 45% and 55%." },
-  { label: "Polsby–Popper, mean", stat: "pp_mean", value: (r) => r.ppMean, fmt: (x) => x.toFixed(3), hint: "Compactness 4π·area/perimeter², averaged over districts (1 = circle)." },
-  { label: "Polsby–Popper, least compact", stat: "pp_min", value: (r) => r.ppMin, fmt: (x) => x.toFixed(3), hint: "Compactness of the least compact district." },
+  { label: "Democratic seats", stat: "dem_seats", value: (r) => r.demSeats, fmt: (x) => `${Math.round(x)}`, hint: "Districts with a Harris two-party majority.", rel: "percentile" },
+  { label: "Efficiency gap", stat: "eg", value: (r) => r.eg, fmt: signedPct, hint: "(Wasted Republican − wasted Democratic votes) ÷ all votes. > 0 favors Democrats.", rel: "percentile" },
+  { label: "Mean–median", stat: "mean_median", value: (r) => r.meanMedian, fmt: (x) => `${signedPts(x)} pts`, hint: "Median district Harris share minus the mean district share. > 0 favors Democrats.", rel: "percentile" },
+  { label: "Partisan bias at 50%", stat: "bias", value: (r) => r.bias, fmt: (x) => `${signedPts(x)}%`, hint: "Democratic seat share minus 50% after a uniform swing to a tied statewide vote. > 0 favors Democrats.", rel: "percentile" },
+  { label: "Competitive districts", stat: "competitive", value: (r) => r.competitive, fmt: (x) => `${Math.round(x)}`, hint: "Districts with a Harris two-party share between 45% and 55%.", rel: "percentile" },
+  { label: "Compactness (Polsby–Popper)", stat: "pp_mean", value: (r) => r.ppMean, fmt: (x) => x.toFixed(3), hint: "Compactness 4π·area/perimeter², averaged over districts (1 = circle). Small number: share of the most compact plan found.", rel: "best" },
+  { label: "County splits", stat: "county_splits", value: (r) => r.countySplits, fmt: (x) => `${Math.round(x)}`, hint: "For each county, the number of districts it is divided among, minus one; summed over counties.", rel: "none" },
 ];
 
 function renderPlanSection() {
@@ -301,9 +398,10 @@ function renderPlanSection() {
   const mode = planMode[view];
   for (const b of document.querySelectorAll<HTMLButtonElement>("#plan-buttons button")) {
     b.setAttribute("aria-checked", String(b.dataset.plan === mode));
-    b.disabled = b.dataset.plan === "ensemble" && !ensemble;
+    b.disabled = (b.dataset.plan === "ensemble" && !ensemble) || (b.dataset.plan === "optimized" && !optimized);
   }
   $("ensemble-controls").hidden = mode !== "ensemble";
+  renderOptimizedControls(mode === "optimized");
   $<HTMLInputElement>("pct").value = String(planPct[view]);
   const st = ensemble?.stats ?? null;
 
@@ -320,13 +418,24 @@ function renderPlanSection() {
     }
   }
 
+  if (optimized && mode === "optimized" && optIndex >= 0) {
+    const shown = evaluatePlan(ctx, optAssignment(optimized, optIndex), ch.seats, shares0);
+    plans.push([`Optimized: ${choiceLabel(optChoice[view])}`, shown]);
+    if (import.meta.env.DEV) {
+      const e = optimized.meta.plans[optIndex];
+      const bad = METRICS.filter((m) => Math.abs(m.value(shown) - (e[m.stat] as number)) > 1e-4).map((m) => m.label);
+      console[bad.length ? "error" : "info"](`metric parity optimized ${optIndex}: ${bad.length ? "MISMATCH " + bad.join("; ") : "OK"}`);
+    }
+  }
+  const bestPP = optimized ? Math.max(optimized.meta.max_pp, optimized.meta.max_pp_county) : null;
   const pctile = (x: number) => (x < 1 ? "&lt;1st" : x > 99 ? "&gt;99th" : ordinal(x));
   const head = plans.map(([name]) => `<th>${esc(name)}</th>`).join("") + (st ? "<th>Random plans<br><span class=\"muted\">median</span></th>" : "");
   const rows = METRICS.map((m) => {
     const vals = st ? (st[m.stat] as number[]) : null;
     const cells = plans.map(([, r]) => {
       const v = m.value(r);
-      const p = vals ? `<span class="pctile">${pctile(percentileOf(v, vals))}</span>` : "";
+      const p = m.rel === "percentile" && vals ? `<span class="pctile">${pctile(percentileOf(v, vals))}</span>`
+        : m.rel === "best" && bestPP ? `<span class="pctile">${Math.round((v / bestPP) * 100)}% of best</span>` : "";
       return `<td>${m.fmt(v)}${p}</td>`;
     }).join("");
     return `<tr title="${esc(m.hint)}"><th scope="row">${m.label}</th>${cells}${vals ? `<td class="muted">${m.fmt(median(vals))}</td>` : ""}</tr>`;
@@ -337,10 +446,14 @@ function renderPlanSection() {
       <tbody>${rows}</tbody>
     </table>`;
 
-  const note = $("ensemble-note");
+  const metricsTip =
+    "At the 2024 result (no swing). Hover a row for its definition. Small numbers under the partisan rows are " +
+    "percentiles: the share of random plans with a lower value, i.e. less favorable to Democrats (ties count half). " +
+    "Compactness is compared with the most compact plan the optimizer found, not with random plans, which make " +
+    "no attempt to be compact.";
+  $("metrics-info").innerHTML = info(metricsTip, "About the metrics");
   if (!ensemble || !st) {
     $("ensemble-box").hidden = true;
-    note.textContent = "Metrics at 2024 results (no swing). Random plans for this chamber are not available (loading, or not generated yet).";
     return;
   }
   $("ensemble-box").hidden = false;
@@ -349,13 +462,50 @@ function renderPlanSection() {
   if (mode === "ensemble") {
     $("pct-label").textContent = `${ordinal(planPct[view])} · D ${st.dem_seats[ensembleIndex]} seats`;
   }
-  note.innerHTML =
-    `Metrics at 2024 results (no swing); hover a row for its definition. Small numbers are percentiles: ` +
-    `the share of random plans with a lower value (ties count half). For the partisan rows, lower means less ` +
-    `favorable to Democrats; for Polsby–Popper, lower means less compact. ` +
-    `Random plans: ${esc((st.method ?? "GerryChain ReCom").split(" (")[0])}` +
-    `${st.chains && st.chains > 1 ? `, ${st.chains} independent chains` : ""}; contiguous, population within ±${pct(st.pop_tolerance, 0)}; ` +
-    `they <strong>ignore state-specific rules</strong> such as county-split limits and Voting Rights Act districts.`;
+  $("hist-info").innerHTML = info(
+    `At the 2024 result (no swing). Dashed line: the enacted plan. Dark bar: the plan on the map. ` +
+    `Random plans: ${(st.method ?? "GerryChain ReCom").split(" (")[0]}` +
+    `${st.chains && st.chains > 1 ? `, ${st.chains} independent chains` : ""}; contiguous districts with population within ` +
+    `±${pct(st.pop_tolerance, 0)} of ideal. They ignore state-specific rules such as county-split limits and ` +
+    `Voting Rights Act districts.`, "About the random plans");
+}
+
+function renderOptimizedControls(show: boolean) {
+  $("optimized-box").hidden = !show;
+  if (!show || !optimized) return;
+  const c = optChoice[view];
+  const meta = optimized.meta;
+  for (const b of document.querySelectorAll<HTMLButtonElement>("#opt-kinds button")) {
+    const k = b.dataset.kind!;
+    const on = c.kind === "gerrymander" ? k === (c.target === "rep" ? "gerry_rep" : "gerry_dem") : k === c.kind;
+    b.setAttribute("aria-checked", String(on));
+  }
+  const gerry = c.kind === "gerrymander";
+  $("gerry-controls").hidden = !gerry;
+  const levels = floorLevels(optimized, c.county);
+  const slider = $<HTMLInputElement>("pp-floor");
+  slider.max = String(levels.length - 1);
+  slider.value = String(Math.min(c.floorIndex, levels.length - 1));
+  const f = levels[Number(slider.value)];
+  $("pp-floor-label").textContent = f > 0 ? `PP ≥ ${f.toFixed(3)}` : "no limit";
+  $("pp-floor-max").textContent = `PP ≥ ${levels[levels.length - 1].toFixed(3)}`;
+  for (const b of document.querySelectorAll<HTMLButtonElement>("#margin-buttons button")) {
+    b.setAttribute("aria-checked", String(Number(b.dataset.margin) === c.margin));
+  }
+  for (const b of document.querySelectorAll<HTMLButtonElement>("#county-buttons button")) {
+    b.setAttribute("aria-checked", String((b.dataset.county === "1") === c.county));
+  }
+  const e = optIndex >= 0 ? meta.plans[optIndex] : null;
+  let line = "", tip = "";
+  if (gerry && e) {
+    const bound = Object.entries(meta.vote_bound[c.target]).find(([k]) => Math.abs(Number(k) - c.margin) < 1e-9)?.[1] ?? "?";
+    line = `${e.wins} ${c.target === "rep" ? "R" : "D"} seats${c.margin ? ` won by ${Math.round(c.margin * 100)}+` : ""} · at most ${bound} possible`;
+    tip = `"At most ${bound}": the most seats the statewide vote totals alone would allow, ignoring geography. `;
+    if (c.county) tip += `County mode allows at most ${meta.county_split_cap} county splits (fewest found: ${meta.min_county_splits}). `;
+  }
+  tip += "Optimized plans are the best a search found (RustReCom short bursts), not proven optima, with the " +
+    "same population tolerance and contiguity as the random plans.";
+  $("opt-note").innerHTML = `${line} ${info(tip, "About optimized plans")}`;
 }
 
 function renderSummary() {
@@ -364,7 +514,9 @@ function renderSummary() {
   const rows = Object.entries(data.enacted).map(([key, ch]) => {
     const isCurrent = key === view && result;
     const s = isCurrent ? result! : evaluatePlan(ctx, ch.district, ch.seats, shares);
-    const which = isCurrent && planMode[key] === "ensemble" && ensembleIndex >= 0 ? `random #${ensembleIndex + 1}` : "enacted";
+    const which = !isCurrent ? "enacted"
+      : planMode[key] === "ensemble" && ensembleIndex >= 0 ? `random #${ensembleIndex + 1}`
+      : planMode[key] === "optimized" && optIndex >= 0 ? `optimized: ${choiceLabel(optChoice[key])}` : "enacted";
     const d = s.demSeats, r = ch.seats - d;
     const dw = (d / ch.seats) * 100;
     return `
@@ -381,8 +533,7 @@ function renderSummary() {
   });
   $("summary").innerHTML =
     `<p class="statewide">Statewide two-party: Harris <strong>${pct(state)}</strong> · Trump <strong>${pct(1 - state)}</strong></p>` +
-    rows.join("") +
-    `<p class="note">Tick marks a majority. Seats are won by the higher two-party share.</p>`;
+    rows.join("");
 }
 
 // ------------------------------------------------------------------ hover
@@ -400,7 +551,6 @@ function onHover(e: MapLayerMouseEvent) {
     setHighlight(districtEdges.get(d) ?? []);
     setHoverPrecinct(null);
     const share = result.share[d];
-    const dev = result.pop[d] / result.ideal - 1;
     const win = share > 0.5 ? "Harris (D)" : share < 0.5 ? "Trump (R)" : "Tie";
     html = `
       <div class="tt-title">${esc(ch.label)} district ${d}</div>
@@ -408,9 +558,7 @@ function onHover(e: MapLayerMouseEvent) {
         <span>Winner</span><strong>${win}</strong>
         <span>Harris share</span><span>${pct(share)} <span class="muted">(Trump ${pct(1 - share)})</span></span>
         <span>Population</span><span>${int(result.pop[d])}</span>
-        <span>Deviation</span><span>${signedPct(dev)} <span class="muted">from ${int(result.ideal)}</span></span>
         <span>Competitive</span><span>${share >= COMPETITIVE_LO && share <= COMPETITIVE_HI ? "yes (45–55%)" : "no"}</span>
-        <span>Polsby–Popper</span><span>${result.pp[d].toFixed(3)}</span>
       </div>`;
   } else {
     setHighlight([]);
@@ -490,7 +638,7 @@ function buildLegend() {
       .map((t) => `<span style="left:${((t - LEGEND_MIN) / (LEGEND_MAX - LEGEND_MIN)) * 100}%">${Math.round(t * 100)}%</span>`)
       .join("")}</div>
     <div class="legend-ends"><span>← more Trump</span><span>more Harris →</span></div>
-    <p class="note">Values beyond 20% / 80% use the end colors. Gray: no votes.</p>`;
+`;
 }
 
 function buildFooter() {
@@ -504,6 +652,11 @@ function buildFooter() {
     <p>Population: U.S. Census Bureau, 2020 Census (TIGER/Line blocks).</p>
     <p>District plans: ${sources.map(esc).join("; ")} (${plans}).</p>
     <p>Random plans: ReCom chains generated with <a href="https://github.com/mggg/GerryChain" target="_blank" rel="noopener">GerryChain</a> or <a href="https://github.com/mggg/frcw.rs" target="_blank" rel="noopener">RustReCom</a> (MGGG Redistricting Lab).</p>
+    <p><strong>Methods</strong></p>
+    <p>All results use the 2024 two-party presidential vote (Harris vs. Trump). Enacted districts are rebuilt from
+      whole precincts, so their populations differ slightly from the official plans. Random plans are ReCom ensembles
+      that require only contiguity and equal population; they ignore county-split limits, Voting Rights Act districts
+      and other state rules. Optimized plans are the best a search found, not proven optima.</p>
     <p>Basemap: <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> © <a href="https://openmaptiles.org" target="_blank" rel="noopener">OpenMapTiles</a>, data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>.</p>
     <p class="muted">Personal, non-commercial project.</p>`;
 }

@@ -1,0 +1,562 @@
+diff --git a/src/bin/rustrecom/short_bursts.rs b/src/bin/rustrecom/short_bursts.rs
+index a634c0f..578de2d 100644
+--- a/src/bin/rustrecom/short_bursts.rs
++++ b/src/bin/rustrecom/short_bursts.rs
+@@ -76,6 +76,14 @@ pub fn command() -> Command {
+                     "Path to write per-burst objective scores as CSV with step, score, and per-district score columns.",
+                 ),
+         )
++        .arg(
++            Arg::new("best-output-file")
++                .long("best-output-file")
++                .help(
++                    "Path to write the best plan found (JSON array of 0-based district labels, \
++                    one per node). Added for the mander simulator.",
++                ),
++        )
+         .arg(common::overwrite_output_arg())
+         .arg(common::show_progress_arg())
+         .arg(
+@@ -189,6 +197,7 @@ impl ResolvedShortBurstsArgs {
+ 
+ pub fn run(matches: &ArgMatches) -> Result<(), String> {
+     let overwrite_output = matches.get_flag("overwrite-output");
++    let best_output_file = matches.get_one::<String>("best-output-file").cloned();
+     // Mixed CLI arguments are rejected before anything is loaded.
+     let resolved = match common::resolve_config_argument(matches) {
+         Some(raw) => {
+@@ -361,5 +370,11 @@ pub fn run(matches: &ArgMatches) -> Result<(), String> {
+         show_progress,
+         write_improved_scores_only,
+     )
+-    .map(|_| ())
++    .and_then(|best| {
++        if let Some(path) = best_output_file {
++            let json = serde_json::to_string(&best.assignments).map_err(|e| e.to_string())?;
++            std::fs::write(&path, json).map_err(|e| format!("could not write {path}: {e}"))?;
++        }
++        Ok(())
++    })
+ }
+diff --git a/src/objectives/mander.rs b/src/objectives/mander.rs
+new file mode 100644
+index 0000000..cd4944b
+--- /dev/null
++++ b/src/objectives/mander.rs
+@@ -0,0 +1,395 @@
++//! `mander` objective: goal-seeking redistricting scores for the `mander` simulator
++//! (seats with a durability margin, competitiveness, proportionality, compactness),
++//! with an optional Polsby-Popper floor and county-split penalty / cap.
++//!
++//! JSON schema:
++//! ```json
++//! {
++//!   "objective": "mander",
++//!   "goal": "seats" | "competitive" | "proportional" | "compact",
++//!   "dem_col": "dem", "rep_col": "rep",
++//!   "target": "dem" | "rep",            // seats goal: party to favor
++//!   "margin": 0.0,                      // seats goal: count a win only if share > 0.5 + margin
++//!   "safety_cap": 0.10,                 // seats goal: margins above the threshold count up to this
++//!   "band": [0.45, 0.55],               // competitive goal: Dem two-party share band
++//!   "edge_weight": 0.5,                 // competitive goal: worth of a district at the band edge
++//!                                       // (a 50-50 district is worth 1; linear in between)
++//!   "target_seats": 7,                  // proportional goal: desired number of Dem seats
++//!   "area_col": "area", "outer_col": "outer", "shared_perim_col": "shared_perim",
++//!   "pp_floor": 0.0,                    // mean Polsby-Popper must be >= this (0 = off)
++//!   "pp_weight": 0.0,                   // adds pp_weight * mean PP to the score
++//!   "county_col": "county",             // optional: integer county id per node (0-based)
++//!   "split_penalty": 0.0,               // subtracts split_penalty * county splits
++//!   "max_splits": -1                    // county splits must be <= this (-1 = off)
++//! }
++//! ```
++//!
++//! County splits = sum over counties of (number of districts containing part of the county - 1).
++//! Perimeter of a district = sum of outer-boundary lengths of its nodes + shared lengths of edges
++//! that leave the district (no geometry dissolve), matching `mander`'s pipeline/metrics.py.
++//!
++//! Infeasible plans (below `pp_floor` or above `max_splits`) score `-1000 - violation`, where
++//! violation = 100 * PP deficit + excess splits, so the search is pulled toward feasibility.
++//! Feasible scores are always > -1000.
++
++use super::ObjectiveConfig;
++use crate::graph::Graph;
++use crate::partition::Partition;
++use crate::recom::RecomProposal;
++use serde_json::Value;
++use std::collections::HashSet;
++
++/// Synthetic per-node total perimeter (outer + all shared edges), derived at cache time.
++const PERIM_COL: &str = "__mander_total_perim";
++
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub enum ManderGoal {
++    Seats,
++    Competitive,
++    Proportional,
++    Compact,
++}
++
++#[derive(Clone, Copy, Debug)]
++pub struct ManderParams {
++    pub goal: ManderGoal,
++    pub dem_col: &'static str,
++    pub rep_col: &'static str,
++    pub target_rep: bool,
++    pub margin: f64,
++    pub safety_cap: f64,
++    pub band_lo: f64,
++    pub band_hi: f64,
++    pub edge_weight: f64,
++    pub target_seats: i64,
++    pub area_col: &'static str,
++    pub outer_col: &'static str,
++    pub shared_perim_col: &'static str,
++    pub pp_floor: f64,
++    pub pp_weight: f64,
++    pub county_col: Option<&'static str>,
++    pub split_penalty: f64,
++    pub max_splits: i64,
++}
++
++#[derive(Clone, Debug)]
++pub struct ManderState {
++    dem: Vec<f64>,
++    rep: Vec<f64>,
++    area: Vec<f64>,
++    perim: Vec<f64>,
++    /// county_counts[d][c] = number of nodes of county c in district d (empty if no county col)
++    county_counts: Vec<Vec<u32>>,
++    /// number of districts touching each county
++    present: Vec<u32>,
++    splits: i64,
++    pub(super) score: f64,
++}
++
++fn leak(s: &str) -> &'static str {
++    &*Box::leak(s.to_owned().into_boxed_str())
++}
++
++pub(super) fn from_json(data: &Value) -> ObjectiveConfig {
++    let s = |k: &str, default: &str| leak(data.get(k).and_then(|v| v.as_str()).unwrap_or(default));
++    let f = |k: &str, default: f64| data.get(k).and_then(|v| v.as_f64()).unwrap_or(default);
++    let goal = match data["goal"].as_str().expect("mander objective needs 'goal'") {
++        "seats" => ManderGoal::Seats,
++        "competitive" => ManderGoal::Competitive,
++        "proportional" => ManderGoal::Proportional,
++        "compact" => ManderGoal::Compact,
++        other => panic!("Unknown mander goal '{}'", other),
++    };
++    let band = data.get("band").and_then(|v| v.as_array());
++    let (band_lo, band_hi) = match band {
++        Some(b) if b.len() == 2 => (b[0].as_f64().unwrap(), b[1].as_f64().unwrap()),
++        _ => (0.45, 0.55),
++    };
++    ObjectiveConfig::Mander(ManderParams {
++        goal,
++        dem_col: s("dem_col", "dem"),
++        rep_col: s("rep_col", "rep"),
++        target_rep: data.get("target").and_then(|v| v.as_str()) == Some("rep"),
++        margin: f("margin", 0.0),
++        safety_cap: f("safety_cap", 0.10),
++        band_lo,
++        band_hi,
++        edge_weight: f("edge_weight", 0.5),
++        target_seats: data.get("target_seats").and_then(|v| v.as_i64()).unwrap_or(0),
++        area_col: s("area_col", "area"),
++        outer_col: s("outer_col", "outer"),
++        shared_perim_col: s("shared_perim_col", "shared_perim"),
++        pp_floor: f("pp_floor", 0.0),
++        pp_weight: f("pp_weight", 0.0),
++        county_col: data.get("county_col").and_then(|v| v.as_str()).map(leak),
++        split_penalty: f("split_penalty", 0.0),
++        max_splits: data.get("max_splits").and_then(|v| v.as_i64()).unwrap_or(-1),
++    })
++}
++
++pub(super) fn required_node_cols(data: &Value) -> Vec<String> {
++    let mut cols: Vec<String> = ["dem_col", "rep_col", "area_col", "outer_col"]
++        .iter()
++        .zip(["dem", "rep", "area", "outer"])
++        .map(|(k, d)| data.get(*k).and_then(|v| v.as_str()).unwrap_or(d).to_string())
++        .collect();
++    if let Some(c) = data.get("county_col").and_then(|v| v.as_str()) {
++        cols.push(c.to_string());
++    }
++    cols
++}
++
++pub(super) fn required_edge_cols(data: &Value) -> Vec<String> {
++    vec![data
++        .get("shared_perim_col")
++        .and_then(|v| v.as_str())
++        .unwrap_or("shared_perim")
++        .to_string()]
++}
++
++/// Parse columns once and derive each node's total perimeter (outer + incident shared edges).
++pub(super) fn cache_graph_cols(p: &ManderParams, graph: &mut Graph) {
++    for col in [p.dem_col, p.rep_col, p.area_col, p.outer_col] {
++        graph.cache_float_col(col);
++    }
++    if let Some(c) = p.county_col {
++        graph.cache_int_col(c);
++    }
++    let shared = graph
++        .edge_attr
++        .get(p.shared_perim_col)
++        .unwrap_or_else(|| panic!("Missing edge attribute '{}'", p.shared_perim_col))
++        .clone();
++    let mut perim = graph.float_attr[p.outer_col].clone();
++    for (i, e) in graph.edges.iter().enumerate() {
++        perim[e.0] += shared[i];
++        perim[e.1] += shared[i];
++    }
++    graph.float_attr.insert(PERIM_COL.to_string(), perim);
++}
++
++/// (dem, rep, area, perimeter, county counts) for a set of nodes forming one district.
++fn district_summary(
++    p: &ManderParams,
++    graph: &Graph,
++    nodes: &[usize],
++    n_counties: usize,
++) -> (f64, f64, f64, f64, Vec<u32>) {
++    let dem = &graph.float_attr[p.dem_col];
++    let rep = &graph.float_attr[p.rep_col];
++    let area = &graph.float_attr[p.area_col];
++    let perim = &graph.float_attr[PERIM_COL];
++    let shared = &graph.edge_attr[p.shared_perim_col];
++    let set: HashSet<usize> = nodes.iter().copied().collect();
++    let (mut d, mut r, mut a, mut pr) = (0.0, 0.0, 0.0, 0.0);
++    let mut counts = vec![0u32; n_counties];
++    let county = p.county_col.map(|c| &graph.int_attr[c]);
++    let n_graph = graph.edges_start.len();
++    for &node in nodes {
++        d += dem[node];
++        r += rep[node];
++        a += area[node];
++        pr += perim[node];
++        if let Some(cty) = county {
++            counts[cty[node] as usize] += 1;
++        }
++        let start = graph.edges_start[node];
++        let end = if node + 1 < n_graph { graph.edges_start[node + 1] } else { graph.edges.len() };
++        for e_idx in start..end {
++            if set.contains(&graph.edges[e_idx].1) {
++                pr -= 2.0 * shared[e_idx];
++            }
++        }
++    }
++    (d, r, a, pr, counts)
++}
++
++fn n_counties(p: &ManderParams, graph: &Graph) -> usize {
++    match p.county_col {
++        Some(c) => graph.int_attr[c].iter().map(|&x| x as usize + 1).max().unwrap_or(0),
++        None => 0,
++    }
++}
++
++impl ManderState {
++    pub(super) fn init(p: &ManderParams, graph: &Graph, partition: &Partition) -> ManderState {
++        let k = partition.num_dists as usize;
++        let nc = n_counties(p, graph);
++        let mut st = ManderState {
++            dem: vec![0.0; k],
++            rep: vec![0.0; k],
++            area: vec![0.0; k],
++            perim: vec![0.0; k],
++            county_counts: vec![],
++            present: vec![0; nc],
++            splits: 0,
++            score: 0.0,
++        };
++        for (dist, nodes) in partition.dist_nodes.iter().enumerate() {
++            let (d, r, a, pr, counts) = district_summary(p, graph, nodes, nc);
++            st.dem[dist] = d;
++            st.rep[dist] = r;
++            st.area[dist] = a;
++            st.perim[dist] = pr;
++            if nc > 0 {
++                for c in 0..nc {
++                    if counts[c] > 0 {
++                        st.present[c] += 1;
++                    }
++                }
++                st.county_counts.push(counts);
++            }
++        }
++        st.splits = st.present.iter().map(|&x| (x as i64 - 1).max(0)).sum();
++        st.score = score(p, &st.dem, &st.rep, &st.area, &st.perim, st.splits);
++        st
++    }
++}
++
++struct Proposed {
++    a: (f64, f64, f64, f64, Vec<u32>),
++    b: (f64, f64, f64, f64, Vec<u32>),
++    splits: i64,
++}
++
++fn propose(p: &ManderParams, graph: &Graph, st: &ManderState, prop: &RecomProposal) -> Proposed {
++    let nc = st.present.len();
++    let a = district_summary(p, graph, &prop.a_nodes, nc);
++    let b = district_summary(p, graph, &prop.b_nodes, nc);
++    let mut splits = st.splits;
++    if nc > 0 {
++        let (oa, ob) = (&st.county_counts[prop.a_label], &st.county_counts[prop.b_label]);
++        for c in 0..nc {
++            let old = st.present[c] as i64;
++            let new = old - (oa[c] > 0) as i64 - (ob[c] > 0) as i64 + (a.4[c] > 0) as i64 + (b.4[c] > 0) as i64;
++            splits += (new - 1).max(0) - (old - 1).max(0);
++        }
++    }
++    Proposed { a, b, splits }
++}
++
++pub(super) fn score_proposal(p: &ManderParams, graph: &Graph, st: &ManderState, prop: &RecomProposal) -> f64 {
++    let pr = propose(p, graph, st, prop);
++    let (mut dem, mut rep, mut area, mut perim) = (st.dem.clone(), st.rep.clone(), st.area.clone(), st.perim.clone());
++    for (label, s) in [(prop.a_label, &pr.a), (prop.b_label, &pr.b)] {
++        dem[label] = s.0;
++        rep[label] = s.1;
++        area[label] = s.2;
++        perim[label] = s.3;
++    }
++    score(p, &dem, &rep, &area, &perim, pr.splits)
++}
++
++pub(super) fn apply_proposal(p: &ManderParams, graph: &Graph, st: &mut ManderState, prop: &RecomProposal) {
++    let pr = propose(p, graph, st, prop);
++    if !st.present.is_empty() {
++        let nc = st.present.len();
++        for c in 0..nc {
++            let delta = (pr.a.4[c] > 0) as i64 + (pr.b.4[c] > 0) as i64
++                - (st.county_counts[prop.a_label][c] > 0) as i64
++                - (st.county_counts[prop.b_label][c] > 0) as i64;
++            st.present[c] = (st.present[c] as i64 + delta) as u32;
++        }
++    }
++    for (label, s) in [(prop.a_label, pr.a), (prop.b_label, pr.b)] {
++        st.dem[label] = s.0;
++        st.rep[label] = s.1;
++        st.area[label] = s.2;
++        st.perim[label] = s.3;
++        if !st.present.is_empty() {
++            st.county_counts[label] = s.4;
++        }
++    }
++    st.splits = pr.splits;
++    st.score = score(p, &st.dem, &st.rep, &st.area, &st.perim, st.splits);
++}
++
++pub(super) fn full_score(p: &ManderParams, graph: &Graph, partition: &Partition) -> f64 {
++    ManderState::init(p, graph, partition).score
++}
++
++pub(super) fn district_scores(st: &ManderState) -> Vec<f64> {
++    st.dem.iter().zip(&st.rep).map(|(d, r)| if d + r > 0.0 { d / (d + r) } else { 0.0 }).collect()
++}
++
++fn pp(area: f64, perim: f64) -> f64 {
++    if perim <= 0.0 { 0.0 } else { 4.0 * std::f64::consts::PI * area / (perim * perim) }
++}
++
++/// The objective (higher is better).
++fn score(p: &ManderParams, dem: &[f64], rep: &[f64], area: &[f64], perim: &[f64], splits: i64) -> f64 {
++    let k = dem.len();
++    let pp_mean = (0..k).map(|d| pp(area[d], perim[d])).sum::<f64>() / k as f64;
++
++    let mut violation = 0.0;
++    if p.pp_floor > 0.0 && pp_mean < p.pp_floor {
++        violation += 100.0 * (p.pp_floor - pp_mean);
++    }
++    if p.max_splits >= 0 && splits > p.max_splits {
++        violation += (splits - p.max_splits) as f64;
++    }
++    if violation > 0.0 {
++        return -1000.0 - violation;
++    }
++
++    let shares: Vec<f64> = (0..k)
++        .map(|d| if dem[d] + rep[d] > 0.0 { dem[d] / (dem[d] + rep[d]) } else { 0.5 })
++        .collect();
++    let primary = match p.goal {
++        ManderGoal::Seats => {
++            // Wins by the target party with share > 0.5 + margin. Below one seat, two
++            // tie-breakers: progress toward the next seat (the closest district not yet won)
++            // and the safety of seats already won (mean margin above the threshold, each
++            // capped at safety_cap), so among plans with the most seats, safer ones score higher.
++            let thr = 0.5 + p.margin;
++            let mut wins = 0.0;
++            let mut best_loser: f64 = 0.0;
++            let mut safety_sum = 0.0;
++            for &s in &shares {
++                let t = if p.target_rep { 1.0 - s } else { s };
++                if t > thr {
++                    wins += 1.0;
++                    safety_sum += ((t - thr) / p.safety_cap).min(1.0);
++                } else {
++                    best_loser = best_loser.max(t);
++                }
++            }
++            let safety = if wins > 0.0 { safety_sum / wins } else { 0.0 };
++            wins + 0.6 * (best_loser / thr) + 0.39 * safety
++        }
++        ManderGoal::Competitive => {
++            // Each district inside the band is worth between edge_weight (at the band edge) and 1
++            // (at 50-50), linearly; plus a small nudge toward the closest district outside the band.
++            let mut value = 0.0;
++            let mut nearest = f64::INFINITY;
++            let half = ((p.band_hi - 0.5).max(0.5 - p.band_lo)).max(1e-9);
++            for &s in &shares {
++                if s >= p.band_lo && s <= p.band_hi {
++                    value += 1.0 - (1.0 - p.edge_weight) * ((s - 0.5).abs() / half).min(1.0);
++                } else {
++                    nearest = nearest.min(if s < p.band_lo { p.band_lo - s } else { s - p.band_hi });
++                }
++            }
++            let frac = if nearest.is_finite() { 1.0 - (nearest / 0.5).min(1.0) } else { 1.0 };
++            value + 0.25 * frac
++        }
++        ManderGoal::Proportional => {
++            let wins = shares.iter().filter(|&&s| s > 0.5).count() as i64;
++            let diff = (wins - p.target_seats).abs() as f64;
++            if diff == 0.0 {
++                0.0
++            } else {
++                // closeness (0..1) of the nearest district that would move seats toward the target
++                let need_dem = wins < p.target_seats;
++                let closest = shares
++                    .iter()
++                    .filter(|&&s| if need_dem { s <= 0.5 } else { s > 0.5 })
++                    .map(|&s| 1.0 - ((s - 0.5).abs() / 0.5).min(1.0))
++                    .fold(0.0, f64::max);
++                -diff - 0.99 * (1.0 - closest)
++            }
++        }
++        ManderGoal::Compact => pp_mean,
++    };
++    primary + p.pp_weight * pp_mean - p.split_penalty * splits as f64
++}
+diff --git a/src/objectives/mod.rs b/src/objectives/mod.rs
+index b172266..87cc4bf 100644
+--- a/src/objectives/mod.rs
++++ b/src/objectives/mod.rs
+@@ -32,12 +32,14 @@ mod banded_gingles_partial;
+ mod by_district_abs_deviation;
+ mod election_wins;
+ mod gingles_partial;
++mod mander;
+ mod polsby_popper;
+ 
+ pub use banded_gingles_partial::BandedGinglesPartialState;
+ pub use by_district_abs_deviation::{AbsDevTotal, ByDistrictAbsDeviationState};
+ pub use election_wins::ElectionWinsState;
+ pub use gingles_partial::GinglesPartialState;
++pub use mander::{ManderGoal, ManderParams, ManderState};
+ pub use polsby_popper::{ensure_derived_perim_column, polsby_popper_autoderive, PolsbyPopperState};
+ 
+ /// Aggregation method for per-district scores.
+@@ -295,6 +297,9 @@ pub enum ObjectiveConfig {
+         boundary_perim_col: Option<&'static str>,
+         aggregation: Aggregation,
+     },
++
++    /// Goal-seeking scores for the mander simulator; see [`mander`].
++    Mander(ManderParams),
+ }
+ 
+ impl ObjectiveConfig {
+@@ -354,6 +359,7 @@ impl ObjectiveConfig {
+                 shared_perim_col,
+                 aggregation,
+             ),
++            ObjectiveConfig::Mander(p) => mander::full_score(&p, graph, partition),
+         }
+     }
+ 
+@@ -398,6 +404,7 @@ impl ObjectiveConfig {
+                 graph.cache_int_col(total_pop_col);
+             }
+             ObjectiveConfig::PolsbyPopper { .. } => {}
++            ObjectiveConfig::Mander(p) => mander::cache_graph_cols(p, graph),
+         }
+     }
+ }
+@@ -435,6 +442,7 @@ pub fn make_objective(config: &str) -> ObjectiveConfig {
+         "banded_gingles_partial" => banded_gingles_partial::from_json(&data),
+         "election_wins" => election_wins::from_json(&data),
+         "polsby_popper" => polsby_popper::from_json(&data),
++        "mander" => mander::from_json(&data),
+         other => panic!(
+             "Unknown objective '{}'. Supported: 'by_district_abs_deviation' (alias 'abs_deviation'), 'gingles_partial', 'banded_gingles_partial', 'election_wins', 'polsby_popper'.",
+             other
+@@ -467,6 +475,7 @@ pub fn required_node_cols(config: &str) -> Vec<String> {
+         "banded_gingles_partial" => banded_gingles_partial::required_node_cols(&data),
+         "election_wins" => election_wins::required_node_cols(&data),
+         "polsby_popper" => polsby_popper::required_node_cols(&data),
++        "mander" => mander::required_node_cols(&data),
+         _ => vec![],
+     }
+ }
+@@ -498,6 +507,7 @@ pub fn required_edge_cols(config: &str) -> Vec<String> {
+     let data: Value = serde_json::from_str(config).unwrap();
+     match data["objective"].as_str().unwrap() {
+         "polsby_popper" => polsby_popper::required_edge_cols(&data),
++        "mander" => mander::required_edge_cols(&data),
+         _ => vec![],
+     }
+ }
+@@ -514,6 +524,7 @@ pub enum ObjectiveState {
+     GinglesPartial(GinglesPartialState),
+     BandedGinglesPartial(BandedGinglesPartialState),
+     PolsbyPopper(PolsbyPopperState),
++    Mander(ManderState),
+ }
+ 
+ /// An objective that supports incremental scoring from cached per-district state.
+@@ -643,6 +654,7 @@ impl IncrementalObjective for ObjectiveConfig {
+                 shared_perim_col,
+                 aggregation,
+             )),
++            ObjectiveConfig::Mander(p) => ObjectiveState::Mander(ManderState::init(&p, graph, partition)),
+         }
+     }
+ 
+@@ -659,6 +671,7 @@ impl IncrementalObjective for ObjectiveConfig {
+                 ObjectiveState::BandedGinglesPartial(s),
+             ) => s.score,
+             (ObjectiveConfig::PolsbyPopper { .. }, ObjectiveState::PolsbyPopper(s)) => s.score,
++            (ObjectiveConfig::Mander(_), ObjectiveState::Mander(s)) => s.score,
+             _ => panic!("Objective/state variant mismatch"),
+         }
+     }
+@@ -750,6 +763,9 @@ impl IncrementalObjective for ObjectiveConfig {
+                 *aggregation,
+                 proposal,
+             ),
++            (ObjectiveConfig::Mander(p), ObjectiveState::Mander(state)) => {
++                mander::score_proposal(p, graph, state, proposal)
++            }
+             _ => panic!("Objective/state variant mismatch"),
+         }
+     }
+@@ -836,6 +852,9 @@ impl IncrementalObjective for ObjectiveConfig {
+                 *aggregation,
+                 proposal,
+             ),
++            (ObjectiveConfig::Mander(p), ObjectiveState::Mander(s)) => {
++                mander::apply_proposal(p, graph, s, proposal)
++            }
+             _ => panic!("Objective/state variant mismatch"),
+         }
+     }
+@@ -871,6 +890,7 @@ impl IncrementalObjective for ObjectiveConfig {
+                 .map(|(&m, &t)| if t == 0 { 0.0 } else { m as f64 / t as f64 })
+                 .collect(),
+             (ObjectiveConfig::ElectionWins { .. }, ObjectiveState::ElectionWins(_)) => Vec::new(),
++            (ObjectiveConfig::Mander(_), ObjectiveState::Mander(s)) => mander::district_scores(s),
+             _ => panic!("Objective/state variant mismatch"),
+         }
+     }
