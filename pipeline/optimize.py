@@ -30,7 +30,8 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
 from ensemble import rustrecom_binary  # noqa: E402
-from metrics import PlanContext, metrics_json, plan_metrics, relabel_like  # noqa: E402
+from metrics import (PlanContext, gerry_key, metrics_json, plan_metrics, polsby_popper,  # noqa: E402
+                     relabel_like, water_crossings)
 from states import STATES  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -198,6 +199,7 @@ def run_job(job):
     levels = job.get("levels") or [None]
     for li, floor in enumerate(levels):
         objective = dict(job["objective"])
+        objective.setdefault("water_weight", job.get("water_weight", 0.0))  # fewer water crossings
         if floor is not None:
             objective["pp_floor"] = floor
         budget = job["max_steps"] if li == 0 else job["level_max_steps"]
@@ -206,17 +208,17 @@ def run_job(job):
         if li == 0 and job.get("pack_first_steps"):
             # pack first: before cracking, fill the conceded districts with opposing voters (seats can't
             # drop: they are the integer part of the score)
-            phases.insert(0, ({**objective, "progress_weight": 0.0, "safety_weight": 0.0, "packing_weight": 0.99},
+            phases.insert(0, ({**objective, "progress_weight": 0.0, "safety_weight": 0.0, "packing_weight": 0.94},
                               job["pack_first_steps"]))
         if job.get("polish_steps"):
             # polish: same seat count is guaranteed (seats are the integer part of the score), but the
             # tie-breaker is only the safety of won seats -- no pull toward the next seat, which
             # otherwise leaves a pointless near-50-50 losing district
-            phases.append(({**objective, "progress_weight": 0.0, "safety_weight": 0.99, "packing_weight": 0.0},
+            phases.append(({**objective, "progress_weight": 0.0, "safety_weight": 0.94, "packing_weight": 0.0},
                            job["polish_steps"]))
         for phase_no, (obj, cap) in enumerate(phases):
-            phase = ("pack" if obj.get("packing_weight") == 0.99 else
-                     "polish" if obj.get("safety_weight") == 0.99 else "main")
+            phase = ("pack" if obj.get("packing_weight") == 0.94 else
+                     "polish" if obj.get("safety_weight") == 0.94 else "main")
             spent, stale = 0, 0
             while spent < cap:
                 n = min(job["chunk_steps"], cap - spent)
@@ -325,8 +327,10 @@ def assemble(code, chamber, cands, prop, out_dir, meta_extra):
     levels = {False: floors(max_pp), True: floors(max_pp_county)}
     pool = cands["gerry"] + [best["compact"], best["compact_county"], best["competitive"]]
     pm = plan_metrics(pool, seats, ctx)
-    D_all = [np.bincount(pl, weights=ctx.dem, minlength=seats + 1)[1:] for pl in pool]
-    V_all = [np.bincount(pl, weights=ctx.tp, minlength=seats + 1)[1:] for pl in pool]
+    share_all = [np.bincount(pl, weights=ctx.dem, minlength=seats + 1)[1:] /
+                 np.bincount(pl, weights=ctx.tp, minlength=seats + 1)[1:] for pl in pool]
+    pp_all = [polsby_popper(np.asarray(pl, dtype=np.int64), seats, ctx) for pl in pool]
+    cross_all = [water_crossings(pl, seats, ctx) for pl in pool]
 
     entries, plans = [], []
 
@@ -339,7 +343,6 @@ def assemble(code, chamber, cands, prop, out_dir, meta_extra):
     add("proportional", prop[0], **prop[1])
     for target in ("rep", "dem"):
         for margin in cfg["margins"]:
-            thr = 0.5 + margin
             for county in (False, True):
                 for floor in levels[county]:
                     best_k, best_key = None, None
@@ -348,12 +351,9 @@ def assemble(code, chamber, cands, prop, out_dir, meta_extra):
                             continue
                         if county and pm["county_splits"][k] > split_cap:
                             continue
-                        t = D_all[k] / V_all[k] if target == "dem" else 1 - D_all[k] / V_all[k]
-                        won = t > thr
-                        # most seats; then safest seats (mean of sqrt(margin above the threshold / 10
-                        # points), capped at 1, as in the Rust objective); then closest to an extra seat
-                        safety = np.sqrt(np.minimum((t[won] - thr) / 0.10, 1)).mean() if won.any() else 0.0
-                        key = (int(won.sum()), float(safety), float(t[~won].max()) if (~won).any() else 0.0)
+                        # most seats; then the tidy value (safety of won seats traded against mean and
+                        # least-district compactness, as in the final tidy-up); then safety alone
+                        key = gerry_key(share_all[k], target, margin, pp_all[k], cfg["tidy_weights"], cross_all[k])
                         if best_key is None or key > best_key:
                             best_k, best_key = k, key
                     add("gerrymander", pool[best_k], target=target, margin=margin, county=county,
@@ -419,11 +419,56 @@ def merge(code, chamber, folders, out_dir):
     k = next(i for i, e in enumerate(meta["plans"]) if e["kind"] == "proportional")
     e = meta["plans"][k]
     prop = (plans[k].copy(), {key: e[key] for key in ("target_seats", "swing_range", "pp_floor") if key in e})
-    extra = {key: meta[key] for key in ("method", "search", "burst_length", "restarts", "gerry_restarts",
-                                        "max_steps", "chunk_steps", "level_max_steps", "min_improvement",
-                                        "patience") if key in meta}
-    extra["merged_from"] = [str(x) for x in folders]
+    extra = {key: v for key, v in meta.items() if key not in ("plans", "merged_from")}
     assemble(code, chamber, cands, prop, out_dir, extra)
+
+
+def tidy_up(code, chamber, folder, out_dir, steps, tmp=None):
+    """Re-polish every gerrymander in an optimized output under its own constraints with the tidy
+    tie-breaker (safety of won seats, mean PP, PP of the least compact district; seats can't drop),
+    pool the results with the folder's plans, select again and write to out_dir."""
+    st = STATES[code]
+    cfg = st["optimize"]
+    tol = st["chambers"][chamber]["pop_tolerance"]
+    web = ROOT / "web/public/data" / code
+    p = json.loads((web / "precincts.json").read_text())
+    edges = json.loads((web / "graph.json").read_text())
+    meta = json.loads((folder / f"optimized_{chamber}.json").read_text())
+    with gzip.open(folder / f"optimized_{chamber}.bin.gz") as f:
+        sel = np.frombuffer(f.read(), dtype=np.uint8).reshape(len(meta["plans"]), p["n"]).copy()
+    own_tmp = tmp is None
+    tmp = tmp or tempfile.mkdtemp(prefix="mander-tidy-")
+    tw = cfg["tidy_weights"]
+    base = dict(p=p, edges=edges, tol=tol, burst_length=cfg["burst_length"], binary=rustrecom_binary(), tmp=tmp,
+                chunk_steps=min(cfg["chunk_steps"], steps), level_max_steps=steps,
+                min_improvement=cfg["min_improvement"], patience=cfg["patience"])
+    jobs, rows = [], []
+    for i, e in enumerate(meta["plans"]):
+        if e["kind"] != "gerrymander":
+            continue
+        obj = {"objective": "mander", "goal": "seats", "target": e["target"], "margin": e["margin"],
+               "pp_floor": e["pp_floor"], "progress_weight": 0.0, "packing_weight": 0.0,
+               "safety_weight": tw["safety"], "pp_min_weight": tw["pp_min"], "pp_weight": tw["pp_mean"],
+               "water_weight": tw.get("water", 0.0)}
+        if e["county"]:
+            obj.update({"county_col": "county"}, max_splits=meta["county_split_cap"])
+        jid = f"final|{e['target']}|{e['margin']}|{int(e['county'])}|{e['pp_floor']}"
+        jobs.append({**base, "id": jid, "objective": obj,
+                     "region_weight": cfg["county_region_weight"] if e["county"] else 0,
+                     "start": sel[i].copy(), "max_steps": steps, "seed": 70000 + 100 * len(jobs)})
+        rows.append((jid, i))
+    res = run_all(jobs, f"{chamber}/final tidy-up")
+    tidied = sel.copy()
+    for jid, i in rows:
+        tidied[i] = res[jid][0][1]
+    tdir = Path(tempfile.mkdtemp(prefix="mander-tidied-"))
+    with gzip.open(tdir / f"optimized_{chamber}.bin.gz", "wb") as f:
+        f.write(tidied.tobytes())
+    (tdir / f"optimized_{chamber}.json").write_text(json.dumps(meta))
+    merge(code, chamber, [folder, tdir], out_dir)
+    shutil.rmtree(tdir)
+    if own_tmp:
+        shutil.rmtree(tmp)
 
 
 def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse_base=False, pack_first=False,
@@ -451,6 +496,7 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
     pack_first_steps = (2_000 if quick else cfg["pack_first_steps"]) if pack_parties else 0
     sw = cfg["seat_weights"]
     seat_weights = {"progress_weight": sw["progress"], "safety_weight": sw["safety"], "packing_weight": sw["packing"]}
+    water_weight = sw.get("water", 0.0)
     # partisan starting points: each party's most favorable random plans (by seats, then seats averaged
     # over +-5-pt swings)
     est = json.loads((web / f"ensemble_{chamber}_stats.json").read_text())
@@ -479,6 +525,7 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
     enacted = json.loads((web / "enacted.json").read_text())[chamber]["district"]
     enacted_start = repair_plan(enacted, g, seats, tol, seed=7, label=chamber)
     base = dict(p=p, edges=edges, tol=tol, burst_length=cfg["burst_length"], binary=binary, tmp=tmp,
+                water_weight=water_weight,
                 seed_offset=1_000_003 * pass_no, **search)
     county_obj = {"county_col": "county"}
     rw = cfg["county_region_weight"]
@@ -582,25 +629,8 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
                       starts="partisan random plans" + (f"; AI first guesses for {', '.join(ai_used)}" if ai_used else ""))
     assemble(code, chamber, cands, prop, out_dir, meta_extra)
 
-    # ---------------- final polish: re-polish every selected gerrymander under its own constraints
-    # (safety-only tie-breaker; seats can't drop), then select again
-    meta1 = json.loads((out_dir / f"optimized_{chamber}.json").read_text())
-    with gzip.open(out_dir / f"optimized_{chamber}.bin.gz") as f:
-        sel = np.frombuffer(f.read(), dtype=np.uint8).reshape(len(meta1["plans"]), p["n"])
-    jobs = []
-    for e, plan in zip(meta1["plans"], sel):
-        if e["kind"] != "gerrymander":
-            continue
-        obj = {"objective": "mander", "goal": "seats", "target": e["target"], "margin": e["margin"],
-               "pp_floor": e["pp_floor"], "progress_weight": 0.0, "safety_weight": 0.99, "packing_weight": 0.0}
-        if e["county"]:
-            obj.update(county_obj, max_splits=meta1["county_split_cap"])
-        jobs.append({**base, "id": f"final|{e['target']}|{e['margin']}|{int(e['county'])}|{e['pp_floor']}",
-                     "objective": obj, "region_weight": rw if e["county"] else 0, "start": plan.copy(),
-                     "max_steps": final_polish_steps, "seed": 70000 + 100 * len(jobs)})
-    fres = run_all(jobs, f"{chamber}/final polish")
-    cands["gerry"] += [results[0][1] for results in fres.values()]
-    assemble(code, chamber, cands, prop, out_dir, meta_extra)
+    # ---------------- final tidy-up of every selected gerrymander (see tidy_up)
+    tidy_up(code, chamber, out_dir, out_dir, final_polish_steps, tmp=tmp)
     # chunk traces -> data/build/<STATE>/optimize_trace_<chamber>.jsonl (appended; one line per chunk)
     if True:
         dest = ROOT / "data/build" / code / f"optimize_trace_{chamber}.jsonl"
@@ -632,10 +662,15 @@ if __name__ == "__main__":
                     help="extra pass number: different seeds and the next most favorable random starts")
     ap.add_argument("--merge", type=Path, nargs="+", default=None,
                     help="no search: combine existing outputs in these folders (proportional map from the first)")
+    ap.add_argument("--tidy", type=int, default=None, metavar="STEPS",
+                    help="no search: only the final tidy-up (this many steps per plan) of the output's gerrymanders")
     a = ap.parse_args()
     chambers = list(STATES[a.state]["chambers"]) if a.chamber == "all" else [a.chamber]
     for c in chambers:
-        if a.merge:
+        if a.tidy:
+            out = a.out or ROOT / "web/public/data" / a.state
+            tidy_up(a.state, c, ROOT / "web/public/data" / a.state, out, a.tidy)
+        elif a.merge:
             merge(a.state, c, a.merge, a.out or ROOT / "web/public/data" / a.state)
         else:
             optimize(a.state, c, a.quick, a.out, keep_existing=not a.fresh, reuse_base=a.reuse_base,

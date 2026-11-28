@@ -22,6 +22,8 @@ Conventions -- every partisan metric is oriented so that > 0 favors Democrats:
 
 import numpy as np
 from scipy.optimize import linear_sum_assignment
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 
 COMPETITIVE_LO, COMPETITIVE_HI = 0.45, 0.55
 SWINGS = np.round(np.arange(-0.05, 0.05 + 1e-9, 0.005), 4)
@@ -126,3 +128,30 @@ def relabel_like(plans, reference, pop, seats):
         mapping[rows + 1] = cols + 1
         out[k] = mapping[a]
     return out
+
+
+def water_crossings(assign, seats, ctx):
+    """Minimum number of water crossings of a plan: sum over districts of (land pieces - 1), where pieces
+    are joined only through edges with a shared boundary (zero-length graph edges are water/synthetic)."""
+    a = np.asarray(assign, dtype=np.int64)
+    m = (ctx.elen > 0) & (a[ctx.ea] == a[ctx.eb])
+    n = len(a)
+    g = coo_matrix((np.ones(int(m.sum())), (ctx.ea[m], ctx.eb[m])), shape=(n, n))
+    return int(connected_components(g, directed=False)[0]) - seats
+
+
+def gerry_key(share, target, margin, pp, tidy, crossings=0):
+    """Ranking key for a gerrymander: (seats won by more than `margin`, tidy value).
+
+    share: Dem two-party share per district; pp: Polsby-Popper per district; tidy: weights
+    {"safety", "pp_min", "pp_mean"}. Safety is the mean over won seats of sqrt(margin above the
+    threshold / 10 points), capped at 1 (as in the Rust `mander` objective).
+    """
+    t = share if target == "dem" else 1 - share
+    thr = 0.5 + margin
+    won = t > thr
+    safety = float(np.sqrt(np.minimum((t[won] - thr) / 0.10, 1)).mean()) if won.any() else 0.0
+    value = tidy["safety"] * safety + tidy["pp_min"] * float(pp.min()) + tidy["pp_mean"] * float(pp.mean())
+    k = len(share)  # fewer water crossings, as in the Rust objective's water_weight term
+    value += tidy.get("water", 0.0) * (1 - min(crossings, k) / k)
+    return int(won.sum()), value, safety

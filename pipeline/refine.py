@@ -7,7 +7,8 @@ districts. This refinement moves one boundary precinct at a time instead, keepin
 the losing district stays contiguous, populations stay within tolerance, and the plan's compactness
 floor and county-split cap still hold. The score is the same as the RustReCom `mander` seats
 objective (seats + progress / safety / packing tie-breakers); the last part of the time budget
-uses the safety-only tie-breaker.
+uses the tidy tie-breaker (safety of won seats, mean PP, PP of the least compact district), the
+same key optimize.py selects with.
 
 Reads the served optimized_<chamber> file, refines every gerrymander in parallel, and writes an
 optimized-format folder containing the refined plans (merge it with `optimize.py --merge`), plus a
@@ -28,7 +29,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
-from metrics import PlanContext  # noqa: E402
+from metrics import PlanContext, gerry_key  # noqa: E402
 from states import STATES  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -37,8 +38,11 @@ CHECKPOINTS = (15, 30, 60, 120, 240, 480)
 
 def refine_one(job):
     """Anneal one plan. Returns (index, best plan, [(seconds, wins, safety)], moves tried, moves accepted)."""
-    (idx, plan, target, margin, floor, cap, seats, tol, seconds, weights, seed, data) = job
+    (idx, plan, target, margin, floor, cap, seats, tol, seconds, weights, tidy, seed, data) = job
+    tidy = {**tidy, "water": 0.0}  # crossings can only fall here (moves never add one); not scored per move
     nbrs, elen_of, area, outer, pop, dem, tp, county, n_counties = data
+    # land neighbors (shared boundary > 0); zero-length edges are water/synthetic links
+    land = [[v for v, ln in zip(nbrs[u], elen_of[u]) if ln > 0] for u in range(len(nbrs))]
     rng = random.Random(seed)
     n = len(plan)
     a = np.array(plan, dtype=np.int64)
@@ -61,6 +65,9 @@ def refine_one(job):
     edges = [(u, v) for u in range(n) for v in nbrs[u] if u < v]
 
     def score(Dv, Vv, Av, Pv, w):
+        if w is None:  # tidy: seats, then safety traded against compactness
+            wins, value, safety = gerry_key(Dv[1:] / Vv[1:], target, margin, 4 * math.pi * Av[1:] / Pv[1:] ** 2, tidy)
+            return wins + value, wins, value
         s = Dv[1:] / Vv[1:]
         t = s if target == "dem" else 1 - s
         won = t > thr
@@ -73,6 +80,23 @@ def refine_one(job):
 
     def pp_mean(Av, Pv):
         return float((4 * math.pi * Av[1:] / Pv[1:] ** 2).mean())
+
+    def land_connected_without(d, u):
+        """u's land neighbors in d stay connected over land without u (else the move splits a piece)."""
+        targets = [v for v in land[u] if a[v] == d]
+        if len(targets) <= 1:
+            return True
+        seen = {targets[0]}
+        stack = [targets[0]]
+        need = set(targets[1:])
+        while stack and need:
+            x = stack.pop()
+            for y in land[x]:
+                if y != u and a[y] == d and y not in seen:
+                    seen.add(y)
+                    need.discard(y)
+                    stack.append(y)
+        return not need
 
     def connected_without(d, u):
         targets = [v for v in nbrs[u] if a[v] == d]
@@ -93,8 +117,9 @@ def refine_one(job):
         return not need
 
     full_w = weights
-    safety_w = (0.0, 0.99, 0.0)
-    cur, wins, safety = score(D, V, A, per, full_w)
+    tidy_w = None  # score() with w=None is the tidy key
+    cur = score(D, V, A, per, full_w)[0]
+    _, wins, safety = score(D, V, A, per, tidy_w)
     best = (wins, safety, a.copy())
     history, tried, accepted = [(0, wins, round(safety, 4))], 0, 0
     t0 = time.time()
@@ -109,7 +134,7 @@ def refine_one(job):
         while cp and el >= cp[0]:
             history.append((cp.pop(0), best[0], round(best[1], 4)))
         if w is full_w and el >= phase_switch:
-            w = safety_w
+            w = tidy_w
             cur = score(D, V, A, per, w)[0]
         T = T0 * (T1 / T0) ** (el / seconds)
         for _ in range(200):
@@ -147,7 +172,9 @@ def refine_one(job):
                 new_splits = splits + max(0, new_present - 1) - max(0, present[c] - 1)
                 ok = new_splits <= cap
             new = score(D, V, A, per, w)[0] if ok else None
-            if ok and (new >= cur or rng.random() < math.exp((new - cur) / T)) and connected_without(src, u):
+            # never add a water crossing: u must touch dst over land, and src's land pieces must not split
+            if ok and (new >= cur or rng.random() < math.exp((new - cur) / T)) and connected_without(src, u) \
+                    and any(a[x] == dst for x in land[u]) and land_connected_without(src, u):
                 # accept
                 a[u] = dst
                 P[src] -= pop[u]; P[dst] += pop[u]
@@ -156,7 +183,7 @@ def refine_one(job):
                 splits = int(np.maximum(present - 1, 0).sum())
                 cur = new
                 accepted += 1
-                _, wins, safety = score(D, V, A, per, safety_w)
+                _, wins, safety = score(D, V, A, per, tidy_w)
                 if (wins, safety) > best[:2]:
                     best = (wins, safety, a.copy())
             else:
@@ -175,6 +202,7 @@ def main():
     ap.add_argument("chamber")
     ap.add_argument("--seconds", type=float, default=120)
     ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--src", type=Path, default=None, help="optimized output to refine (default: served)")
     a = ap.parse_args()
     st = STATES[a.state]
     ch = st["chambers"][a.chamber]
@@ -192,8 +220,9 @@ def main():
         nbrs[u].append(v); elen_of[u].append(ln)
         nbrs[v].append(u); elen_of[v].append(ln)
     data = (nbrs, elen_of, ctx.area, ctx.outer, np.array(p["pop"], float), ctx.dem, ctx.tp, ctx.county, ctx.n_counties)
-    meta = json.loads((web / f"optimized_{a.chamber}.json").read_text())
-    with gzip.open(web / f"optimized_{a.chamber}.bin.gz") as f:
+    src = a.src or web
+    meta = json.loads((src / f"optimized_{a.chamber}.json").read_text())
+    with gzip.open(src / f"optimized_{a.chamber}.bin.gz") as f:
         plans = np.frombuffer(f.read(), dtype=np.uint8).reshape(len(meta["plans"]), n).copy()
     jobs = []
     for i, e in enumerate(meta["plans"]):
@@ -201,7 +230,7 @@ def main():
             continue
         cap = meta["county_split_cap"] if e["county"] else -1
         jobs.append((i, plans[i], e["target"], e["margin"], e["pp_floor"], cap, seats, tol, a.seconds,
-                     weights, 1000 + i, data))
+                     weights, st["optimize"]["tidy_weights"], 1000 + i, data))
     print(f"refining {len(jobs)} gerrymanders for {a.seconds:.0f} s each on {os.cpu_count()} threads", flush=True)
     t0 = time.time()
     report = []

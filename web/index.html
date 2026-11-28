@@ -9,8 +9,13 @@
     <div id="app">
       <aside id="panel">
         <header>
+          <button id="back" type="button" class="back" hidden>← United States</button>
           <h1 id="title">Loading…</h1>
           <p class="sub" id="subtitle"></p>
+          <div id="mode-tabs" class="seg tabs" role="tablist" aria-label="Mode" hidden>
+            <button type="button" role="tab" data-mode="view">View</button>
+            <button type="button" role="tab" data-mode="draw">Draw</button>
+          </div>
         </header>
 
         <section>
@@ -61,6 +66,44 @@
               <div class="range-ends"><span>fewest D seats</span><button id="random-plan" type="button">Random map</button><span>most D seats</span></div>
             </div>
           </div>
+        </section>
+
+        <section id="draw-section" hidden>
+          <h2>Start from</h2>
+          <div class="seg small" id="draw-start">
+            <button type="button" data-start="current">Plan on View tab</button>
+            <button type="button" data-start="enacted">Enacted</button>
+            <button type="button" data-start="random">Random plan</button>
+            <button type="button" data-start="blank">Blank</button>
+          </div>
+          <h2 class="sub-h"><span>Brush <span class="info" tabindex="0" role="button" aria-label="About the brush"
+            data-tip="Drag on the map to paint precincts into the selected district (pick it in the table below, or Unassigned to erase). Brush size is in screen pixels: 0 paints one precinct at a time; zoom out to paint large areas. Hold Space, or choose Pan, to move the map. Undo: Ctrl+Z; redo: Ctrl+Shift+Z or Ctrl+Y."></span></span>
+            <span id="brush-label" class="value"></span></h2>
+          <div class="seg small" id="draw-tool">
+            <button type="button" role="radio" data-tool="paint">Paint</button>
+            <button type="button" role="radio" data-tool="pan">Pan</button>
+          </div>
+          <input type="range" id="brush" min="0" max="60" step="2" value="0" aria-label="Brush size (pixels)" />
+          <label class="check"><input type="checkbox" id="whole-county" /> Paint whole counties</label>
+          <h2 class="sub-h">Color by</h2>
+          <div class="seg small" id="draw-color">
+            <button type="button" role="radio" data-color="district">District</button>
+            <button type="button" role="radio" data-color="partisan">Harris share by district</button>
+            <button type="button" role="radio" data-color="precinct">By precinct</button>
+          </div>
+          <div class="seg small draw-actions">
+            <button type="button" id="undo">Undo</button>
+            <button type="button" id="redo">Redo</button>
+            <button type="button" id="share-link">Copy link</button>
+            <button type="button" id="save-json">Save file</button>
+            <button type="button" id="load-json">Load file</button>
+            <input type="file" id="load-file" accept=".json,application/json" hidden />
+          </div>
+          <p class="planline" id="draw-status"></p>
+          <div id="draw-table"></div>
+        </section>
+
+        <section id="metrics-section" hidden>
           <h2 class="metrics-h"><span>Metrics <span id="metrics-info"></span></span></h2>
           <div id="seat-hero"></div>
           <div id="placement"></div>
@@ -93,6 +136,7 @@
       </aside>
       <main id="map" aria-label="Map"></main>
       <div id="tooltip" role="status" hidden></div>
+      <div id="brush-cursor" hidden></div>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

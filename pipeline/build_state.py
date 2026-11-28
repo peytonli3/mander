@@ -9,6 +9,7 @@ files to web/public/data/<STATE>/.
 
 import gzip
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -63,7 +64,7 @@ def download_all(st, raw):
         "precincts": fetch(s["precincts"], raw / "precincts.geojson.gz"),
         "blocks": fetch(s["blocks"], raw / "blocks.zip"),
         "counties": fetch(s["counties"], raw / "counties.txt"),
-        "official": fetch(s["official_results"], raw / "official_results.zip"),
+        "official": fetch(s["official_results"], raw / ("official_results" + Path(s["official_results"]).suffix)),
     }
     for ch, c in st["chambers"].items():
         files[f"baf_{ch}"] = fetch(c["baf"], raw / f"baf_{ch}.zip")
@@ -72,7 +73,14 @@ def download_all(st, raw):
 
 # ---------------------------------------------------------------- official totals (state-specific parsers)
 
-def official_totals_ncsbe(path):
+def official_totals_fec(path, code):
+    """FEC "Official 2024 Presidential General Election Results" workbook (one row per state)."""
+    from build_us import fec_results  # noqa: PLC0415 (reads the .xlsx as XML; no extra deps)
+    r = fec_results(path)[code]
+    return r["dem"], r["rep"]
+
+
+def official_totals_ncsbe(path, code=None):
     df = pd.read_csv(path, sep="\t", dtype=str, compression="zip")
     df = df[df["Contest Name"] == "US PRESIDENT"]
     v = df["Total Votes"].astype(int)
@@ -81,7 +89,7 @@ def official_totals_ncsbe(path):
     return dem, rep
 
 
-OFFICIAL_PARSERS = {"NC": official_totals_ncsbe}
+OFFICIAL_PARSERS = {"ncsbe": official_totals_ncsbe, "fec": official_totals_fec}
 
 
 # ---------------------------------------------------------------- steps
@@ -171,6 +179,37 @@ def assign_blocks(blocks, prec, log):
     return j[["GEOID20", "POP20", "ALAND20", "pid"]]
 
 
+def shapes_from_blocks(prec, blocks, bl, log):
+    """Rebuild each precinct's shape as the union of the land blocks assigned to it (votes unchanged).
+
+    Some precinct files (NYT New York City) leave gaps along streets, highways and parks, so true
+    neighbors don't touch and the land between them belongs to no precinct. Census blocks tile all land
+    exactly, so the rebuilt precincts do too: only open water separates them."""
+    land = (bl.ALAND20 > 0).values
+    g = gpd.GeoDataFrame({"pid": bl.pid.values[land]}, geometry=blocks.geometry.values[land], crs=blocks.crs)
+    d = g.dissolve("pid")
+    geoms = prec.geometry.values.copy()
+    geoms[d.index.values] = d.geometry.values
+    rebuilt = np.zeros(len(prec), dtype=bool)
+    rebuilt[d.index.values] = True
+    # precincts that got no land block keep their own shape, minus anything now covered by others
+    keep = np.where(~rebuilt)[0]
+    if len(keep):
+        tree = shapely.STRtree(geoms[rebuilt])
+        idx = np.where(rebuilt)[0]
+        for i in keep:
+            hit = idx[tree.query(geoms[i], predicate="intersects")]
+            if len(hit):
+                rest = _polygonal(shapely.make_valid(shapely.difference(geoms[i], shapely.union_all(geoms[hit]))))
+                geoms[i] = rest if not rest.is_empty else geoms[i]
+    geoms = np.array([_polygonal(shapely.make_valid(x)) for x in geoms], dtype=object)
+    log(f"precinct shapes rebuilt from Census land blocks: {int(rebuilt.sum())}; "
+        f"{len(keep)} precincts without land blocks keep their own shape")
+    out = prec.copy()
+    out["geometry"] = geoms
+    return out
+
+
 def build_adjacency(prec, log):
     geoms = prec.geometry.values
     tree = shapely.STRtree(geoms)
@@ -194,6 +233,49 @@ def build_adjacency(prec, log):
     np.add.at(shared_sum, b[keep], shared[keep])
     outer = np.clip(perim - shared_sum, 0, None)
     return edges, edge_geoms, outer
+
+
+LAND_CLOSE = 40.0  # m: gaps between precincts narrower than 80 m count as land (streets), not water
+
+
+def add_water_edges(prec, edges, max_gap, log, land_close=None):
+    """Water contiguity: connect precincts that face each other across water (no other precinct in
+    between) within max_gap meters. These edges have no shared boundary (length 0, like synthetic ones)."""
+    geoms = prec.geometry.values
+    tree = shapely.STRtree(geoms)
+    a, b = tree.query(geoms, predicate="dwithin", distance=max_gap)
+    m = a < b
+    a, b = a[m], b[m]
+    have = {(x, y) for x, y, _ in edges}
+    cand = [(x, y) for x, y in zip(a.tolist(), b.tolist()) if (x, y) not in have]
+    if not cand:
+        return edges, []
+    ca, cb = np.array(cand).T
+    lines = shapely.shortest_line(geoms[ca], geoms[cb])
+    # the connecting line may not pass through any other precinct (shrunk 1 m so touching ends don't count)
+    inner = shapely.buffer(geoms, -1.0)
+    li, gi = shapely.STRtree(inner).query(lines, predicate="intersects")
+    blocked = np.zeros(len(lines), dtype=bool)
+    other = (gi != ca[li]) & (gi != cb[li])
+    blocked[li[other]] = True
+    # ...and must mostly cross water, not land: precinct shapes leave thin gaps along streets, and a
+    # line threading down a street gap passes no precinct but is not a water crossing. Sample points
+    # along each line; a point within LAND_CLOSE of any precinct is on land (a street gap), farther
+    # away it is open water. Most of the samples must be water.
+    fr = np.linspace(0.1, 0.9, 9)
+    pts = shapely.line_interpolate_point(np.repeat(lines, len(fr)), np.tile(fr, len(lines)), normalized=True)
+    pi, _ = tree.query(pts, predicate="dwithin", distance=land_close or LAND_CLOSE)
+    near = np.zeros(len(pts), dtype=bool)
+    near[pi] = True
+    wet = (~near).reshape(len(lines), len(fr)).mean(axis=1) >= 0.5
+    log(f"water contiguity: {int((~blocked).sum())} candidate lines pass no other precinct; "
+        f"{int((~blocked & ~wet).sum())} rejected as crossing land (street gaps)")
+    keep = ~blocked & wet
+    water = [(int(x), int(y), 0.0) for x, y in zip(ca[keep], cb[keep])]
+    gaps = shapely.length(lines[keep])
+    log(f"water contiguity: {len(water)} edges across water gaps up to {max_gap:,.0f} m "
+        f"(median gap {np.median(gaps) if len(gaps) else 0:,.0f} m)")
+    return edges + water, water
 
 
 def connect_components(prec, edges, log):
@@ -224,11 +306,49 @@ def connect_components(prec, edges, log):
     return edges + synthetic, synthetic, G
 
 
-def read_baf(path):
+def connect_enacted(prec, edges, G, enacted, log):
+    """Enacted plans are legally contiguous, so each one shows connections the state accepts. Join every
+    detached piece of an enacted district to the rest of it at the closest pair of precincts (an edge with
+    no shared boundary, like water and synthetic edges)."""
+    geoms = prec.geometry.values
+    added = []
+    for ch, a in enacted.items():
+        for d in np.unique(a):
+            comps = sorted(nx.connected_components(G.subgraph(np.where(a == d)[0].tolist())), key=len, reverse=True)
+            for comp in comps[1:]:
+                main = np.array(sorted(comps[0]))
+                tree = shapely.STRtree(geoms[main])
+                best = None
+                for i in sorted(comp):
+                    k = tree.nearest(geoms[i])
+                    dist = shapely.distance(geoms[i], geoms[main[k]])
+                    if best is None or dist < best[2]:
+                        best = (int(i), int(main[k]), float(dist))
+                i, k, dist = best
+                G.add_edge(i, k)
+                added.append((min(i, k), max(i, k), 0.0))
+                comps[0] = comps[0] | comp
+                log(f"    enacted contiguity ({ch} {d}): {len(comp)} precinct(s) [{prec.geoid[i]}] -> "
+                    f"{prec.geoid[k]} (gap {dist:,.0f} m)")
+    log(f"enacted-plan contiguity: {len(added)} edges added")
+    return edges + added
+
+
+def read_baf(path, member=None):
+    """Block assignment file: (block GEOID, district number). `member`: regex picking the state's file
+    inside a multi-state zip (Census block equivalency files). Census marks blocks outside every district
+    (water) with Z's; they are dropped (zero population) and their precincts fall back to their other
+    blocks or to a neighbor."""
     with zipfile.ZipFile(path) as z:
-        name = [n for n in z.namelist() if n.lower().endswith((".csv", ".txt"))][0]
-        df = pd.read_csv(z.open(name), dtype=str, encoding="utf-8-sig")
+        names = [n for n in z.namelist() if n.lower().endswith((".csv", ".txt"))]
+        if member:
+            names = [n for n in names if re.search(member, n)]
+        if len(names) != 1:
+            raise SystemExit(f"FAIL: {path.name}: expected one block assignment file, found {names}")
+        df = pd.read_csv(z.open(names[0]), dtype=str, encoding="utf-8-sig", sep=None, engine="python")
+    df = df.iloc[:, :2]
     df.columns = ["block", "district"]
+    df = df[~df.district.str.fullmatch(r"Z+")]
     df["district"] = df.district.astype(int)
     return df
 
@@ -237,10 +357,12 @@ def assign_districts(bl, prec, files, st, outdir, log):
     out = {}
     n = len(prec)
     for ch, c in st["chambers"].items():
-        baf = read_baf(files[f"baf_{ch}"])
+        baf = read_baf(files[f"baf_{ch}"], c.get("baf_member"))
         d = bl.merge(baf, left_on="GEOID20", right_on="block", how="left")
-        if d.district.isna().any():
-            raise SystemExit(f"FAIL: {int(d.district.isna().sum())} blocks missing from {ch} block assignment file")
+        miss = d.district.isna()
+        if miss.any() and int(d.loc[miss, "POP20"].sum()) > 0:
+            raise SystemExit(f"FAIL: {int(miss.sum())} populated blocks missing from {ch} block assignment file")
+        d = d[~miss]  # unpopulated water blocks outside every district
         # Majority by population; ties and zero-population precincts fall back to land area.
         agg = d.groupby(["pid", "district"]).agg(pop=("POP20", "sum"), area=("ALAND20", "sum")).reset_index()
         agg = agg.sort_values(["pid", "pop", "area"], ascending=[True, False, False])
@@ -333,11 +455,17 @@ def main(code):
 
     blocks = load_blocks(files["blocks"], st["crs"], log)
     bl = assign_blocks(blocks, prec, log)
+    if st.get("precinct_shapes") == "blocks":
+        prec = shapes_from_blocks(prec, blocks, bl, log)
     pop = bl.groupby("pid").POP20.sum().reindex(range(n), fill_value=0).values.astype(int)
     prec["pop"] = pop
     prec["area"] = shapely.area(prec.geometry.values)
 
     edges, edge_geoms, outer = build_adjacency(prec, log)
+    if st.get("water_contiguity_m"):
+        # with block-based shapes the precincts tile all land, so anything outside them is water
+        edges, _water = add_water_edges(prec, edges, st["water_contiguity_m"], log,
+                                        land_close=1.0 if st.get("precinct_shapes") == "blocks" else None)
     edges, synthetic, G = connect_components(prec, edges, log)
 
     enacted = assign_districts(bl, prec, files, st, build, log)
@@ -346,9 +474,12 @@ def main(code):
         # Precincts that contain no block representative point: copy a neighbor's district.
         for ch in enacted:
             for p in sorted(noblock):
-                nbrs = sorted(G.neighbors(p), key=lambda q: -prec.pop[q])
+                nbrs = sorted(G.neighbors(p), key=lambda q: -prec["pop"].iat[q])
                 enacted[ch][p] = next(enacted[ch][q] for q in nbrs if enacted[ch][q] >= 0)
         log(f"{len(noblock)} precincts contain no block points (pop 0); district copied from most populous neighbor")
+
+    if st.get("enacted_contiguity"):
+        edges = connect_enacted(prec, edges, G, enacted, log)
 
     counties = pd.read_csv(files["counties"], sep="|", dtype=str)
     county_names = {r.STATEFP + r.COUNTYFP: r.COUNTYNAME for r in counties.itertuples()}
@@ -364,7 +495,7 @@ def main(code):
 
     check(int(pop.sum()) == st["census_total_pop"],
           f"population: precinct total {pop.sum():,} vs 2020 Census {st['census_total_pop']:,}")
-    off_dem, off_rep = OFFICIAL_PARSERS[code](files["official"])
+    off_dem, off_rep = OFFICIAL_PARSERS[st.get("official_parser", "ncsbe")](files["official"], code)
     for name, ours, off in (("Harris", prec.dem.sum(), off_dem), ("Trump", prec.rep.sum(), off_rep)):
         diff = (ours - off) / off
         check(abs(diff) <= 0.005, f"{name}: precinct total {ours:,} vs official {off:,} ({diff:+.3%})")
@@ -376,6 +507,9 @@ def main(code):
     for ch, c in st["chambers"].items():
         a = enacted[ch]
         check((a > 0).all(), f"{ch}: every precinct has a district")
+        broken = [d for d in np.unique(a) if not nx.is_connected(G.subgraph(np.where(a == d)[0].tolist()))]
+        log(("INFO  " if not broken else "WARN  ") + f"{ch}: {len(broken)} enacted districts not contiguous in the "
+            f"precinct graph{': ' + ', '.join(map(str, broken[:20])) if broken else ''} (optimizer starts repair these)")
         dpop = np.bincount(a, weights=pop, minlength=c["seats"] + 1)[1:]
         ndist = len(np.unique(a))
         check(ndist == c["seats"], f"{ch}: {ndist} districts present (expected {c['seats']})")

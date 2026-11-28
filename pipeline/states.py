@@ -48,11 +48,19 @@ STATES = {
             "level_max_steps": 100_000,  # budget for each later floor of a gerrymander sweep
             "polish_steps": 10_000,  # per floor: then polish the safety of won seats (seat count kept);
                                      # short, since selected plans also get final_polish_steps
-            "final_polish_steps": 40_000,  # after selection: re-polish each chosen gerrymander
+            "final_polish_steps": 40_000,  # after selection: tidy-up of each chosen gerrymander (tidy_weights)
             "pack_first_steps": 40_000,  # with --pack-first: packing phase at the start of each sweep
             # gerrymander tie-breakers below one seat: progress toward the next seat, safety of won
             # seats (sqrt of margin), packing of conceded districts (opponent share above 50%)
-            "seat_weights": {"progress": 0.4, "safety": 0.3, "packing": 0.29},
+            # water: bonus water x (1 - crossings / districts) for fewer water crossings (sum over districts of
+            # land pieces - 1); applies to every optimized map (also in tidy_weights). All fractional terms
+            # together stay below 1, so a seat is never traded away.
+            "seat_weights": {"progress": 0.4, "safety": 0.3, "packing": 0.24, "water": 0.05},
+            # final tidy-up of every selected gerrymander (and the tie-breaker when selecting): seats
+            # first, then safety of won seats traded against compactness -- mean PP and the PP of the
+            # least compact district -- so a map well above its floor isn't left needlessly ragged.
+            # The weights keep the fractional part below 1, so a seat is never traded away.
+            "tidy_weights": {"safety": 0.5, "pp_min": 0.3, "pp_mean": 0.15, "water": 0.05},
             "min_improvement": 1e-4,
             "patience": 2,  # consecutive non-improving chunks before stopping
             "restarts": 4,  # independent runs per base map (best kept)
@@ -100,6 +108,84 @@ STATES = {
                 "pop_tolerance": 0.05,
                 "fail_on_deviation": False,
             },
+        },
+    },
+}
+
+
+# ---------------------------------------------------------------- New York
+# Search settings: same as North Carolina's (see above), with NY's chamber keys.
+_ny_optimize = {**STATES["NC"]["optimize"], "steps": {"congress": 200_000, "senate": 200_000, "assembly": 200_000}}
+_CENSUS_BEF = "Census Bureau block equivalency file (as submitted by New York; www2.census.gov/programs-surveys/decennial/rdo)"
+
+STATES["NY"] = {
+    "name": "New York",
+    "fips": "36",
+    # NAD83 / UTM zone 18N (meters): covers all but the far west, where scale error stays < 0.1%.
+    "crs": "EPSG:26918",
+    "census_total_pop": 20_201_249,
+    "election": "pres2024",
+    "sources": {
+        "precincts": "https://int.nyt.com/newsgraphics/elections/map-data/2024/national/NY-precincts-with-results.geojson.gz",
+        "blocks": "https://www2.census.gov/geo/tiger/TIGER2020/TABBLOCK20/tl_2020_36_tabblock20.zip",
+        "counties": "https://www2.census.gov/geo/docs/reference/codes2020/cou/st36_ny_cou2020.txt",
+        "official_results": "https://www.fec.gov/resources/cms-content/documents/2024presgeresults.xlsx",
+    },
+    "official_parser": "fec",
+    "official_results_source": "FEC, Official 2024 Presidential General Election Results (all party lines combined)",
+    # Contiguity (NY Const. art. III sec. 4: districts of "contiguous territory"). New York plans
+    # routinely join land across water (e.g. Staten Island-Brooklyn, East River and Hudson crossings,
+    # islands), so precincts facing each other across water within this distance are adjacent.
+    # Corner/point contacts are not contiguity (rook adjacency, as for NC).
+    # NYT's New York City precincts leave gaps along streets, highways and parks (neighbors don't touch),
+    # so precinct shapes are rebuilt from the Census land blocks assigned to them (votes unchanged).
+    "precinct_shapes": "blocks",
+    "water_contiguity_m": 2_000,
+    # and every connection the enacted plans themselves rely on (they are legally contiguous)
+    "enacted_contiguity": True,
+    "ensemble": {
+        "n_plans": 1000,
+        "engine": "rust",
+        "chains": 16,
+        # scaled from NC's pilot-tuned values by district count (NY: 26 / 63 / 150 districts)
+        "congress": {"burn_in": 8_000, "thin": 800, "seed": 11},
+        "senate": {"burn_in": 12_000, "thin": 2_000, "seed": 12},
+        "assembly": {"burn_in": 25_000, "thin": 5_000, "seed": 13},
+    },
+    "optimize": _ny_optimize,
+    "chambers": {
+        "congress": {
+            "label": "U.S. House",
+            "seats": 26,
+            "plan": "2024 congressional plan (Ch. 13, Laws of 2024)",
+            "enacted": "2024-02-28",
+            "source": _CENSUS_BEF + ", 119th Congress",
+            "baf": "https://www2.census.gov/programs-surveys/decennial/rdo/mapping-files/2025/119-congressional-district-befs/cd119.zip",
+            "baf_member": r"36_NY_CD119\.txt$",
+            "pop_tolerance": 0.01,
+            "fail_on_deviation": True,
+        },
+        "senate": {
+            "label": "NY Senate",
+            "seats": 63,
+            "plan": "2022 Senate plan (court-ordered, Harkenrider v. Hochul)",
+            "enacted": "2022-05-20",
+            "source": _CENSUS_BEF + ", 2022 state legislative districts",
+            "baf": "https://www2.census.gov/programs-surveys/decennial/rdo/mapping-files/2023/2022-state-legislative-bef/sldu_2022.zip",
+            "baf_member": r"36_NY_SLDU22\.txt$",
+            "pop_tolerance": 0.05,
+            "fail_on_deviation": False,
+        },
+        "assembly": {
+            "label": "NY Assembly",
+            "seats": 150,
+            "plan": "2023 Assembly plan (first used in 2024)",
+            "enacted": "2023-04-24",
+            "source": _CENSUS_BEF + ", 2024 state legislative districts",
+            "baf": "https://www2.census.gov/programs-surveys/decennial/rdo/mapping-files/2025/2024-state-legislative-bef/sldl24.zip",
+            "baf_member": r"36_NY_SLDL24\.txt$",
+            "pop_tolerance": 0.05,
+            "fail_on_deviation": False,
         },
     },
 }

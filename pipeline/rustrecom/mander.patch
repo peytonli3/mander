@@ -69,10 +69,10 @@ index a634c0f..a0ddacd 100644
  }
 diff --git a/src/objectives/mander.rs b/src/objectives/mander.rs
 new file mode 100644
-index 0000000..6325214
+index 0000000..6ee0834
 --- /dev/null
 +++ b/src/objectives/mander.rs
-@@ -0,0 +1,491 @@
+@@ -0,0 +1,558 @@
 +//! `mander` objective: goal-seeking redistricting scores for the `mander` simulator
 +//! (seats with a durability margin, competitiveness, proportionality, compactness),
 +//! with an optional Polsby-Popper floor and county-split penalty / cap.
@@ -100,6 +100,11 @@ index 0000000..6325214
 +//!   "area_col": "area", "outer_col": "outer", "shared_perim_col": "shared_perim",
 +//!   "pp_floor": 0.0,                    // mean Polsby-Popper must be >= this (0 = off)
 +//!   "pp_weight": 0.0,                   // adds pp_weight * mean PP to the score
++//!   "pp_min_weight": 0.0,               // adds pp_min_weight * PP of the least compact district
++//!   "water_weight": 0.0,                // adds water_weight * (1 - min(crossings, k) / k), where
++//!                                       // crossings = sum over districts of (land pieces - 1); pieces are
++//!                                       // connected through edges with shared_perim > 0 only (edges of
++//!                                       // length 0 are water/synthetic links). 0 = off (no extra work)
 +//!   "county_col": "county",             // optional: integer county id per node (0-based)
 +//!   "split_penalty": 0.0,               // subtracts split_penalty * county splits
 +//!   "max_splits": -1                    // county splits must be <= this (-1 = off)
@@ -155,6 +160,8 @@ index 0000000..6325214
 +    pub shared_perim_col: &'static str,
 +    pub pp_floor: f64,
 +    pub pp_weight: f64,
++    pub pp_min_weight: f64,
++    pub water_weight: f64,
 +    pub county_col: Option<&'static str>,
 +    pub split_penalty: f64,
 +    pub max_splits: i64,
@@ -172,6 +179,8 @@ index 0000000..6325214
 +    present: Vec<u32>,
 +    splits: i64,
 +    pub(super) score: f64,
++    pub pieces: Vec<i64>,
++    pub crossings: i64,
 +}
 +
 +fn leak(s: &str) -> &'static str {
@@ -215,6 +224,8 @@ index 0000000..6325214
 +        shared_perim_col: s("shared_perim_col", "shared_perim"),
 +        pp_floor: f("pp_floor", 0.0),
 +        pp_weight: f("pp_weight", 0.0),
++        pp_min_weight: f("pp_min_weight", 0.0),
++        water_weight: f("water_weight", 0.0),
 +        county_col: data.get("county_col").and_then(|v| v.as_str()).map(leak),
 +        split_penalty: f("split_penalty", 0.0),
 +        max_splits: data.get("max_splits").and_then(|v| v.as_i64()).unwrap_or(-1),
@@ -268,15 +279,60 @@ index 0000000..6325214
 +    /// The last proposal scored on this thread and its computed summaries, so that applying the
 +    /// same proposal right after scoring it does not recompute them.
 +    static LAST: RefCell<Option<(usize, usize, Vec<usize>, Vec<usize>, Proposed)>> = RefCell::new(None);
++    /// (visited stamp per node, current id) for counting a district's land pieces.
++    static VISIT: RefCell<(Vec<u32>, u32)> = RefCell::new((Vec::new(), 0));
 +}
 +
-+/// (dem, rep, area, perimeter, county counts) for a set of nodes forming one district.
++/// Number of pieces of the district whose nodes carry STAMP id `id`, joined only through edges with a
++/// shared boundary (shared > 0): its minimum number of water crossings is pieces - 1.
++fn land_pieces(graph: &Graph, nodes: &[usize], id: u32, shared: &[f64]) -> i64 {
++    let n_graph = graph.edges_start.len();
++    STAMP.with(|sc| {
++        let st = sc.borrow();
++        VISIT.with(|vc| {
++            let mut vis = vc.borrow_mut();
++            if vis.0.len() < graph.neighbors.len() {
++                vis.0 = vec![0; graph.neighbors.len()];
++            }
++            vis.1 = vis.1.wrapping_add(1);
++            if vis.1 == 0 {
++                vis.0.iter_mut().for_each(|x| *x = 0);
++                vis.1 = 1;
++            }
++            let vid = vis.1;
++            let mut pieces = 0;
++            let mut stack = Vec::new();
++            for &root in nodes {
++                if vis.0[root] == vid {
++                    continue;
++                }
++                pieces += 1;
++                vis.0[root] = vid;
++                stack.push(root);
++                while let Some(u) = stack.pop() {
++                    let start = graph.edges_start[u];
++                    let end = if u + 1 < n_graph { graph.edges_start[u + 1] } else { graph.edges.len() };
++                    for e_idx in start..end {
++                        let v = graph.edges[e_idx].1;
++                        if shared[e_idx] > 0.0 && st.0[v] == id && vis.0[v] != vid {
++                            vis.0[v] = vid;
++                            stack.push(v);
++                        }
++                    }
++                }
++            }
++            pieces
++        })
++    })
++}
++
++/// (dem, rep, area, perimeter, county counts, land pieces) for a set of nodes forming one district.
 +fn district_summary(
 +    p: &ManderParams,
 +    graph: &Graph,
 +    nodes: &[usize],
 +    n_counties: usize,
-+) -> (f64, f64, f64, f64, Vec<u32>) {
++) -> (f64, f64, f64, f64, Vec<u32>, i64) {
 +    let dem = &graph.float_attr[p.dem_col];
 +    let rep = &graph.float_attr[p.rep_col];
 +    let area = &graph.float_attr[p.area_col];
@@ -323,7 +379,8 @@ index 0000000..6325214
 +            }
 +        });
 +    }
-+    (d, r, a, pr, counts)
++    let pieces = if p.water_weight != 0.0 { land_pieces(graph, nodes, id, shared) } else { 1 };
++    (d, r, a, pr, counts, pieces)
 +}
 +
 +fn n_counties(p: &ManderParams, graph: &Graph) -> usize {
@@ -346,9 +403,12 @@ index 0000000..6325214
 +            present: vec![0; nc],
 +            splits: 0,
 +            score: 0.0,
++            pieces: vec![1; k],
++            crossings: 0,
 +        };
 +        for (dist, nodes) in partition.dist_nodes.iter().enumerate() {
-+            let (d, r, a, pr, counts) = district_summary(p, graph, nodes, nc);
++            let (d, r, a, pr, counts, pieces) = district_summary(p, graph, nodes, nc);
++            st.pieces[dist] = pieces;
 +            st.dem[dist] = d;
 +            st.rep[dist] = r;
 +            st.area[dist] = a;
@@ -363,16 +423,18 @@ index 0000000..6325214
 +            }
 +        }
 +        st.splits = st.present.iter().map(|&x| (x as i64 - 1).max(0)).sum();
-+        st.score = score(p, &st.dem, &st.rep, &st.area, &st.perim, st.splits);
++        st.crossings = st.pieces.iter().map(|&x| x - 1).sum();
++        st.score = score(p, &st.dem, &st.rep, &st.area, &st.perim, st.splits, st.crossings);
 +        st
 +    }
 +}
 +
 +#[derive(Clone)]
 +struct Proposed {
-+    a: (f64, f64, f64, f64, Vec<u32>),
-+    b: (f64, f64, f64, f64, Vec<u32>),
++    a: (f64, f64, f64, f64, Vec<u32>, i64),
++    b: (f64, f64, f64, f64, Vec<u32>, i64),
 +    splits: i64,
++    crossings: i64,
 +}
 +
 +fn propose(p: &ManderParams, graph: &Graph, st: &ManderState, prop: &RecomProposal) -> Proposed {
@@ -388,7 +450,8 @@ index 0000000..6325214
 +            splits += (new - 1).max(0) - (old - 1).max(0);
 +        }
 +    }
-+    Proposed { a, b, splits }
++    let crossings = st.crossings + a.5 + b.5 - st.pieces[prop.a_label] - st.pieces[prop.b_label];
++    Proposed { a, b, splits, crossings }
 +}
 +
 +pub(super) fn score_proposal(p: &ManderParams, graph: &Graph, st: &ManderState, prop: &RecomProposal) -> f64 {
@@ -403,7 +466,7 @@ index 0000000..6325214
 +        }
 +        (st.dem[d], st.rep[d], st.area[d], st.perim[d])
 +    };
-+    let value = score_with(p, st.dem.len(), get, pr.splits);
++    let value = score_with(p, st.dem.len(), get, pr.splits, pr.crossings);
 +    LAST.with(|cell| {
 +        *cell.borrow_mut() = Some((prop.a_label, prop.b_label, prop.a_nodes.clone(), prop.b_nodes.clone(), pr));
 +    });
@@ -440,12 +503,14 @@ index 0000000..6325214
 +        st.rep[label] = s.1;
 +        st.area[label] = s.2;
 +        st.perim[label] = s.3;
++        st.pieces[label] = s.5;
 +        if !st.present.is_empty() {
 +            st.county_counts[label] = s.4;
 +        }
 +    }
 +    st.splits = pr.splits;
-+    st.score = score(p, &st.dem, &st.rep, &st.area, &st.perim, st.splits);
++    st.crossings = pr.crossings;
++    st.score = score(p, &st.dem, &st.rep, &st.area, &st.perim, st.splits, st.crossings);
 +}
 +
 +pub(super) fn full_score(p: &ManderParams, graph: &Graph, partition: &Partition) -> f64 {
@@ -461,14 +526,15 @@ index 0000000..6325214
 +}
 +
 +/// The objective (higher is better).
-+fn score(p: &ManderParams, dem: &[f64], rep: &[f64], area: &[f64], perim: &[f64], splits: i64) -> f64 {
-+    score_with(p, dem.len(), |d| (dem[d], rep[d], area[d], perim[d]), splits)
++fn score(p: &ManderParams, dem: &[f64], rep: &[f64], area: &[f64], perim: &[f64], splits: i64, crossings: i64) -> f64 {
++    score_with(p, dem.len(), |d| (dem[d], rep[d], area[d], perim[d]), splits, crossings)
 +}
 +
 +/// The objective, reading district d's (dem, rep, area, perimeter) through `get`.
-+fn score_with<F: Fn(usize) -> (f64, f64, f64, f64)>(p: &ManderParams, k: usize, get: F, splits: i64) -> f64 {
++fn score_with<F: Fn(usize) -> (f64, f64, f64, f64)>(p: &ManderParams, k: usize, get: F, splits: i64, crossings: i64) -> f64 {
 +    let vals: Vec<(f64, f64, f64, f64)> = (0..k).map(&get).collect();
 +    let pp_mean = vals.iter().map(|v| pp(v.2, v.3)).sum::<f64>() / k as f64;
++    let pp_min = if p.pp_min_weight != 0.0 { vals.iter().map(|v| pp(v.2, v.3)).fold(f64::INFINITY, f64::min) } else { 0.0 };
 +
 +    let mut violation = 0.0;
 +    if p.pp_floor > 0.0 && pp_mean < p.pp_floor {
@@ -562,7 +628,8 @@ index 0000000..6325214
 +        }
 +        ManderGoal::Compact => pp_mean,
 +    };
-+    primary + p.pp_weight * pp_mean - p.split_penalty * splits as f64
++    let water = p.water_weight * (1.0 - crossings.min(k as i64) as f64 / k as f64);
++    primary + p.pp_weight * pp_mean + p.pp_min_weight * pp_min + water - p.split_penalty * splits as f64
 +}
 diff --git a/src/objectives/mod.rs b/src/objectives/mod.rs
 index b172266..87cc4bf 100644
