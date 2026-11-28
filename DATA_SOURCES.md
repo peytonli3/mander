@@ -45,6 +45,13 @@ District plans come from the NC General Assembly's official redistricting page
 public records of the General Assembly; no license is stated. The official block assignment files
 are used instead of district shapefiles because they map 2020 blocks to districts exactly, with no geometry overlay.
 
+### Validation references (not used by the pipeline)
+- NCGA compactness report for SL 2025-95:
+  https://webservices.ncleg.gov/ViewBillDocument/2025/7666/0/SL%202025-95%20-%20Compactness%20Report
+  (Maptitude, 2025-10-22). Our precinct-based Polsby–Popper for the enacted U.S. House plan: mean 0.258
+  vs official 0.25; 13 of 14 districts within 0.01. District 2 (Wake) is the outlier (0.349 vs 0.27)
+  because its official boundary splits precincts.
+
 ### Corrections applied to NC data
 - **Dare County, Manteo (37055-MATO) and Manns Harbor (37055-MH):** NYT vote columns are swapped
   relative to the NCSBE precinct-sorted results. Official (excluding over/under-vote rows):

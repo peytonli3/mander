@@ -15,6 +15,10 @@ export interface EnsembleStats {
   dem_seats: number[];
   eg: number[];
   mean_median: number[];
+  bias: number[];
+  competitive: number[];
+  pp_mean: number[];
+  pp_min: number[];
   lean: number[];
 }
 

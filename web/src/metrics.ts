@@ -1,48 +1,120 @@
-// Plan evaluation. Conventions match pipeline/ensemble.py (plan_metrics):
-//   share_d     = two-party Dem share of district d (after swing)
-//   demSeats    = #districts with share_d > 0.5
-//   eg          = (wasted_R - wasted_D) / total two-party votes   (> 0 favors Democrats)
-//   meanMedian  = median(share_d) - mean(share_d)                 (> 0 favors Democrats)
-//   lean        = sum of share_d (tie-breaker when sorting plans)
-import type { Precincts } from "./data";
+// Plan evaluation. Must match pipeline/metrics.py exactly (dev builds check parity against the
+// ensemble stats). Every partisan metric is oriented so that > 0 favors Democrats.
+//   share_d      two-party Dem share of district d (after swing)
+//   demSeats     #districts with share_d > 0.5
+//   eg           efficiency gap: (wasted_R - wasted_D) / total two-party votes
+//   meanMedian   median(share_d) - mean(share_d)
+//   bias         partisan bias at 50%: uniform swing to a 50/50 state, then Dem seat share - 0.5
+//                (independent of the swing slider)
+//   competitive  #districts with 0.45 <= share_d <= 0.55
+//   pp           Polsby-Popper per district, 4*pi*area/perimeter^2 without dissolving geometry:
+//                area = sum of precinct areas; perimeter = shared lengths of edges crossing
+//                district lines + outer-boundary lengths
+//   lean         sum of share_d (tie-breaker when sorting plans)
+import type { StateData } from "./data";
+
+export const COMPETITIVE_LO = 0.45;
+export const COMPETITIVE_HI = 0.55;
+
+/** Per-state arrays shared by all plan evaluations. Build once with makeContext(). */
+export interface PlanContext {
+  n: number;
+  pop: number[];
+  dem: number[];
+  rep: number[];
+  tp: Float64Array;
+  dem50: Float64Array; // Dem votes after the uniform swing that makes the state 50/50
+  area: number[];
+  outer: number[];
+  ea: Int32Array;
+  eb: Int32Array;
+  elen: Float64Array;
+}
+
+export function makeContext(d: StateData): PlanContext {
+  const p = d.precincts;
+  const tp = new Float64Array(p.n);
+  let dSum = 0, tSum = 0;
+  for (let i = 0; i < p.n; i++) {
+    tp[i] = p.dem[i] + p.rep[i];
+    dSum += p.dem[i];
+    tSum += tp[i];
+  }
+  const shift = 0.5 - dSum / tSum;
+  const dem50 = new Float64Array(p.n);
+  for (let i = 0; i < p.n; i++) {
+    const s = tp[i] > 0 ? p.dem[i] / tp[i] : 0;
+    dem50[i] = Math.min(1, Math.max(0, s + shift)) * tp[i];
+  }
+  const m = d.graph.length;
+  const ea = new Int32Array(m), eb = new Int32Array(m), elen = new Float64Array(m);
+  d.graph.forEach(([a, b, l], k) => { ea[k] = a; eb[k] = b; elen[k] = l; });
+  return { n: p.n, pop: p.pop, dem: p.dem, rep: p.rep, tp, dem50, area: p.area, outer: p.outer_len, ea, eb, elen };
+}
 
 export interface PlanResult {
   seats: number;
   pop: Float64Array; // index 1..seats
   share: Float64Array; // index 1..seats
+  pp: Float64Array; // index 1..seats
   ideal: number;
   demSeats: number;
   eg: number;
   meanMedian: number;
+  bias: number;
+  competitive: number;
+  ppMean: number;
+  ppMin: number;
   lean: number;
 }
 
-export function evaluatePlan(p: Precincts, assign: ArrayLike<number>, seats: number, shares: Float64Array): PlanResult {
+export function evaluatePlan(ctx: PlanContext, assign: ArrayLike<number>, seats: number, shares: Float64Array): PlanResult {
   const pop = new Float64Array(seats + 1);
   const dem = new Float64Array(seats + 1);
+  const dem50 = new Float64Array(seats + 1);
   const votes = new Float64Array(seats + 1);
+  const area = new Float64Array(seats + 1);
+  const per = new Float64Array(seats + 1);
   let totalPop = 0;
-  for (let i = 0; i < p.n; i++) {
+  for (let i = 0; i < ctx.n; i++) {
     const d = assign[i];
-    pop[d] += p.pop[i];
-    totalPop += p.pop[i];
-    const tp = p.dem[i] + p.rep[i];
+    pop[d] += ctx.pop[i];
+    totalPop += ctx.pop[i];
+    area[d] += ctx.area[i];
+    per[d] += ctx.outer[i];
+    const tp = ctx.tp[i];
     if (tp > 0) {
       dem[d] += shares[i] * tp;
+      dem50[d] += ctx.dem50[i];
       votes[d] += tp;
     }
   }
+  for (let k = 0; k < ctx.ea.length; k++) {
+    const da = assign[ctx.ea[k]], db = assign[ctx.eb[k]];
+    if (da !== db) {
+      per[da] += ctx.elen[k];
+      per[db] += ctx.elen[k];
+    }
+  }
   const share = new Float64Array(seats + 1);
-  let demSeats = 0, wastedD = 0, wastedR = 0, allVotes = 0, lean = 0;
+  const pp = new Float64Array(seats + 1);
+  let demSeats = 0, seats50 = 0, competitive = 0, wastedD = 0, wastedR = 0, allVotes = 0, lean = 0;
+  let ppSum = 0, ppMin = Infinity;
   const list: number[] = [];
   for (let d = 1; d <= seats; d++) {
+    pp[d] = per[d] > 0 ? (4 * Math.PI * area[d]) / (per[d] * per[d]) : 0;
+    ppSum += pp[d];
+    ppMin = Math.min(ppMin, pp[d]);
     const V = votes[d], D = dem[d], R = V - D;
     share[d] = V > 0 ? D / V : NaN;
     if (!(V > 0)) continue;
-    list.push(share[d]);
-    lean += share[d];
+    const s = share[d];
+    list.push(s);
+    lean += s;
     allVotes += V;
-    if (share[d] > 0.5) {
+    if (dem50[d] / V > 0.5) seats50++;
+    if (s >= COMPETITIVE_LO && s <= COMPETITIVE_HI) competitive++;
+    if (s > 0.5) {
       demSeats++;
       wastedD += D - V / 2;
       wastedR += R;
@@ -55,9 +127,13 @@ export function evaluatePlan(p: Precincts, assign: ArrayLike<number>, seats: num
   const m = list.length;
   const median = m % 2 ? list[(m - 1) / 2] : (list[m / 2 - 1] + list[m / 2]) / 2;
   return {
-    seats, pop, share, ideal: totalPop / seats, demSeats,
+    seats, pop, share, pp, ideal: totalPop / seats, demSeats,
     eg: (wastedR - wastedD) / allVotes,
     meanMedian: median - lean / m,
+    bias: seats50 / seats - 0.5,
+    competitive,
+    ppMean: ppSum / seats,
+    ppMin,
     lean,
   };
 }
@@ -70,4 +146,10 @@ export function percentileOf(value: number, values: ArrayLike<number>, eps = 1e-
     else if (values[i] <= value + eps) equal++;
   }
   return ((below + equal / 2) / values.length) * 100;
+}
+
+export function median(values: ArrayLike<number>): number {
+  const s = Array.from(values).sort((a, b) => a - b);
+  const m = s.length;
+  return m % 2 ? s[(m - 1) / 2] : (s[m / 2 - 1] + s[m / 2]) / 2;
 }

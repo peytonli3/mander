@@ -1,0 +1,89 @@
+"""Plan metrics. Must match web/src/metrics.ts exactly (the viewer checks parity in dev mode).
+
+Conventions -- every partisan metric is oriented so that > 0 favors Democrats:
+  share_d      two-party Dem share of district d: D_d / (D_d + R_d)
+  dem_seats    #districts with share_d > 0.5
+  eg           efficiency gap: (wasted_R - wasted_D) / total two-party votes
+  mean_median  median(share_d) - mean(share_d)
+  bias         partisan bias at 50%: shift every precinct's two-party share by the same amount
+               (clamped to [0, 1], as the viewer's swing slider does) so the statewide two-party
+               vote is 50/50, then (Dem seat share - 0.5). Fraction of seats.
+  competitive  #districts with 0.45 <= share_d <= 0.55
+  pp_mean      mean Polsby-Popper over districts; pp_min = least compact district.
+               PP_d = 4*pi*area_d / perimeter_d^2, computed without dissolving geometry:
+               area_d = sum of precinct areas; perimeter_d = shared lengths of graph edges that
+               cross district lines + outer-boundary lengths of the district's precincts.
+  lean         sum_d share_d (tie-breaker when sorting plans)
+"""
+
+import numpy as np
+
+COMPETITIVE_LO, COMPETITIVE_HI = 0.45, 0.55
+
+
+class PlanContext:
+    """Precomputed per-state arrays shared by all plans."""
+
+    def __init__(self, precincts, edges):
+        p = precincts
+        self.dem = np.asarray(p["dem"], float)
+        self.rep = np.asarray(p["rep"], float)
+        self.tp = self.dem + self.rep
+        self.area = np.asarray(p["area"], float)
+        self.outer = np.asarray(p["outer_len"], float)
+        e = np.asarray(edges, float)
+        self.ea = e[:, 0].astype(np.int64)
+        self.eb = e[:, 1].astype(np.int64)
+        self.elen = e[:, 2]
+        with np.errstate(invalid="ignore", divide="ignore"):
+            share = np.where(self.tp > 0, self.dem / self.tp, 0.0)
+        statewide = self.dem.sum() / self.tp.sum()
+        # Dem votes per precinct after the uniform swing that makes the state 50/50
+        self.dem50 = np.clip(share + (0.5 - statewide), 0, 1) * self.tp
+
+
+def district_shares(assign, seats, dem, tp):
+    D = np.bincount(assign, weights=dem, minlength=seats + 1)[1:]
+    V = np.bincount(assign, weights=tp, minlength=seats + 1)[1:]
+    return D, V
+
+
+def polsby_popper(assign, seats, ctx):
+    area = np.bincount(assign, weights=ctx.area, minlength=seats + 1)[1:]
+    per = np.bincount(assign, weights=ctx.outer, minlength=seats + 1)[1:]
+    da, db = assign[ctx.ea], assign[ctx.eb]
+    cut = da != db
+    per += np.bincount(da[cut], weights=ctx.elen[cut], minlength=seats + 1)[1:]
+    per += np.bincount(db[cut], weights=ctx.elen[cut], minlength=seats + 1)[1:]
+    return 4 * np.pi * area / per**2
+
+
+def plan_metrics(plans, seats, ctx):
+    """Zero-swing metrics for each row of `plans` (district labels 1..seats)."""
+    keys = ("dem_seats", "eg", "mean_median", "bias", "competitive", "pp_mean", "pp_min", "lean")
+    out = {k: np.zeros(len(plans)) for k in keys}
+    for k, row in enumerate(plans):
+        a = np.asarray(row, dtype=np.int64)
+        D, V = district_shares(a, seats, ctx.dem, ctx.tp)
+        R = V - D
+        s = D / V
+        dwin = s > 0.5
+        wd = np.where(dwin, D - V / 2, D).sum()
+        wr = np.where(dwin, R, R - V / 2).sum()
+        D50, _ = district_shares(a, seats, ctx.dem50, ctx.tp)
+        pp = polsby_popper(a, seats, ctx)
+        out["dem_seats"][k] = dwin.sum()
+        out["eg"][k] = (wr - wd) / V.sum()
+        out["mean_median"][k] = np.median(s) - s.mean()
+        out["bias"][k] = (D50 / V > 0.5).sum() / seats - 0.5
+        out["competitive"][k] = ((s >= COMPETITIVE_LO) & (s <= COMPETITIVE_HI)).sum()
+        out["pp_mean"][k] = pp.mean()
+        out["pp_min"][k] = pp.min()
+        out["lean"][k] = s.sum()
+    return out
+
+
+def metrics_json(m):
+    """Rounded lists for the stats JSON."""
+    ints = {"dem_seats", "competitive"}
+    return {k: (v.astype(int).tolist() if k in ints else [round(float(x), 5) for x in v]) for k, v in m.items()}

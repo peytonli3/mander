@@ -8,9 +8,9 @@ import { DEM, LEGEND_MAX, LEGEND_MIN, REP, legendGradientCss, shareColorExpressi
 import { dataUrl, loadState, precinctShares, statewideShare } from "./data";
 import type { StateData } from "./data";
 import { histogramSvg, loadEnsemble, percentileOfPlan, planAssignment, planAtPercentile } from "./ensemble";
-import type { Ensemble } from "./ensemble";
-import { evaluatePlan, percentileOf } from "./metrics";
-import type { PlanResult } from "./metrics";
+import type { Ensemble, EnsembleStats } from "./ensemble";
+import { COMPETITIVE_HI, COMPETITIVE_LO, evaluatePlan, makeContext, median, percentileOf } from "./metrics";
+import type { PlanContext, PlanResult } from "./metrics";
 
 // MapLibre 6 loads its worker from a separate module; let Vite serve/bundle it.
 setWorkerUrl(workerUrl);
@@ -40,6 +40,7 @@ let map: MLMap;
 let view: View = "precincts";
 let swing = 0; // fraction
 let shares: Float64Array;
+let ctx: PlanContext;
 let shares0: Float64Array; // zero swing, for comparisons with the (zero-swing) ensemble
 let result: PlanResult | null = null;
 
@@ -65,6 +66,7 @@ async function main() {
   shownValue = new Float64Array(p.n).fill(NaN);
   nTileEdges = data.graph.filter((e) => e[2] > 0).length; // tiles hold real (non-synthetic) edges
   edgeCut = new Uint8Array(nTileEdges);
+  ctx = makeContext(data);
   shares0 = precinctShares(p, 0);
   shares = shares0;
   for (const k of Object.keys(data.enacted)) {
@@ -235,7 +237,7 @@ function recompute() {
   const p = data.precincts;
   shares = swing === 0 ? shares0 : precinctShares(p, swing);
   const assign = currentAssignment();
-  result = assign ? evaluatePlan(p, assign, data.enacted[view].seats, shares) : null;
+  result = assign ? evaluatePlan(ctx, assign, data.enacted[view].seats, shares) : null;
   if (map?.getSource(SRC)) {
     for (let i = 0; i < p.n; i++) {
       let v = result && assign ? result.share[assign[i]] : shares[i];
@@ -274,6 +276,25 @@ function renderPlanNote() {
   }
 }
 
+interface MetricRow {
+  label: string;
+  stat: keyof EnsembleStats;
+  value: (r: PlanResult) => number;
+  fmt: (x: number) => string;
+  hint: string;
+}
+
+const signedPts = (x: number) => `${x >= 0 ? "+" : "−"}${Math.abs(x * 100).toFixed(1)}`;
+const METRICS: MetricRow[] = [
+  { label: "Democratic seats", stat: "dem_seats", value: (r) => r.demSeats, fmt: (x) => `${Math.round(x)}`, hint: "Districts with a Harris two-party majority." },
+  { label: "Efficiency gap", stat: "eg", value: (r) => r.eg, fmt: signedPct, hint: "(Wasted Republican − wasted Democratic votes) ÷ all votes. > 0 favors Democrats." },
+  { label: "Mean–median", stat: "mean_median", value: (r) => r.meanMedian, fmt: (x) => `${signedPts(x)} pts`, hint: "Median district Harris share minus the mean district share. > 0 favors Democrats." },
+  { label: "Partisan bias at 50%", stat: "bias", value: (r) => r.bias, fmt: (x) => `${signedPts(x)}%`, hint: "Democratic seat share minus 50% after a uniform swing to a tied statewide vote. > 0 favors Democrats." },
+  { label: "Competitive districts", stat: "competitive", value: (r) => r.competitive, fmt: (x) => `${Math.round(x)}`, hint: "Districts with a Harris two-party share between 45% and 55%." },
+  { label: "Polsby–Popper, mean", stat: "pp_mean", value: (r) => r.ppMean, fmt: (x) => x.toFixed(3), hint: "Compactness 4π·area/perimeter², averaged over districts (1 = circle)." },
+  { label: "Polsby–Popper, least compact", stat: "pp_min", value: (r) => r.ppMin, fmt: (x) => x.toFixed(3), hint: "Compactness of the least compact district." },
+];
+
 function renderPlanSection() {
   if (view === "precincts") return;
   const ch = data.enacted[view];
@@ -284,51 +305,54 @@ function renderPlanSection() {
   }
   $("ensemble-controls").hidden = mode !== "ensemble";
   $<HTMLInputElement>("pct").value = String(planPct[view]);
-  const note = $("ensemble-note");
-  if (!ensemble) {
-    $("ensemble-box").hidden = true;
-    $("placement").innerHTML = "";
-    note.textContent = "Random plans for this chamber are not available (loading, or not generated yet).";
-    return;
-  }
-  const st = ensemble.stats;
-  $("ensemble-box").hidden = false;
-  $("ens-count").textContent = `${int(st.n_plans)} random plans`;
+  const st = ensemble?.stats ?? null;
 
-  // Comparisons use zero swing, like the ensemble statistics.
-  const enacted0 = evaluatePlan(data.precincts, ch.district, ch.seats, shares0);
-  const shown0 = mode === "ensemble" && ensembleIndex >= 0 ? {
-    demSeats: st.dem_seats[ensembleIndex], eg: st.eg[ensembleIndex],
-  } : null;
-  if (import.meta.env.DEV && shown0) {
-    // parity check: client metrics must match pipeline/ensemble.py
-    const ev = evaluatePlan(data.precincts, planAssignment(ensemble, ensembleIndex), ch.seats, shares0);
-    const ok = ev.demSeats === st.dem_seats[ensembleIndex] && Math.abs(ev.eg - st.eg[ensembleIndex]) < 1e-4 &&
-      Math.abs(ev.meanMedian - st.mean_median[ensembleIndex]) < 1e-4 && Math.abs(ev.lean - st.lean[ensembleIndex]) < 1e-3;
-    console[ok ? "info" : "error"](`metric parity plan ${ensembleIndex}: ${ok ? "OK" : "MISMATCH"}`, ev, {
-      seats: st.dem_seats[ensembleIndex], eg: st.eg[ensembleIndex], mm: st.mean_median[ensembleIndex], lean: st.lean[ensembleIndex] });
-  }
-  $("hist").innerHTML = histogramSvg(st, { enacted: enacted0.demSeats, shown: shown0?.demSeats });
-  if (mode === "ensemble") {
-    $("pct-label").textContent = `${ordinal(planPct[view])} · D ${st.dem_seats[ensembleIndex]} seats`;
+  // Metrics use zero swing, like the ensemble statistics.
+  const plans: [string, PlanResult][] = [["Enacted", evaluatePlan(ctx, ch.district, ch.seats, shares0)]];
+  if (ensemble && st && mode === "ensemble" && ensembleIndex >= 0) {
+    const shown = evaluatePlan(ctx, planAssignment(ensemble, ensembleIndex), ch.seats, shares0);
+    plans.push([`Random #${ensembleIndex + 1}`, shown]);
+    if (import.meta.env.DEV) {
+      // parity check: client metrics must match pipeline/metrics.py
+      const bad = METRICS.filter((m) => Math.abs(m.value(shown) - (st[m.stat] as number[])[ensembleIndex]) > 1e-4)
+        .map((m) => `${m.label}: ${m.value(shown)} vs ${(st[m.stat] as number[])[ensembleIndex]}`);
+      console[bad.length ? "error" : "info"](`metric parity plan ${ensembleIndex}: ${bad.length ? "MISMATCH " + bad.join("; ") : "OK"}`);
+    }
   }
 
   const pctile = (x: number) => (x < 1 ? "&lt;1st" : x > 99 ? "&gt;99th" : ordinal(x));
-  const row = (label: string, seats: number, eg: number) => `
-    <tr><th scope="row">${label}</th>
-      <td>${seats}</td><td>${pctile(percentileOf(seats, st.dem_seats))}</td>
-      <td>${signedPct(eg)}</td><td>${pctile(percentileOf(eg, st.eg))}</td></tr>`;
+  const head = plans.map(([name]) => `<th>${esc(name)}</th>`).join("") + (st ? "<th>Random plans<br><span class=\"muted\">median</span></th>" : "");
+  const rows = METRICS.map((m) => {
+    const vals = st ? (st[m.stat] as number[]) : null;
+    const cells = plans.map(([, r]) => {
+      const v = m.value(r);
+      const p = vals ? `<span class="pctile">${pctile(percentileOf(v, vals))}</span>` : "";
+      return `<td>${m.fmt(v)}${p}</td>`;
+    }).join("");
+    return `<tr title="${esc(m.hint)}"><th scope="row">${m.label}</th>${cells}${vals ? `<td class="muted">${m.fmt(median(vals))}</td>` : ""}</tr>`;
+  }).join("");
   $("placement").innerHTML = `
     <table class="placement">
-      <thead><tr><th></th><th>D seats</th><th>pctile</th><th>Eff. gap</th><th>pctile</th></tr></thead>
-      <tbody>
-        ${row("Enacted", enacted0.demSeats, enacted0.eg)}
-        ${shown0 ? row(`Random #${ensembleIndex + 1}`, shown0.demSeats, shown0.eg) : ""}
-      </tbody>
+      <thead><tr><th></th>${head}</tr></thead>
+      <tbody>${rows}</tbody>
     </table>`;
+
+  const note = $("ensemble-note");
+  if (!ensemble || !st) {
+    $("ensemble-box").hidden = true;
+    note.textContent = "Metrics at 2024 results (no swing). Random plans for this chamber are not available (loading, or not generated yet).";
+    return;
+  }
+  $("ensemble-box").hidden = false;
+  $("ens-count").textContent = `${int(st.n_plans)} random plans`;
+  $("hist").innerHTML = histogramSvg(st, { enacted: plans[0][1].demSeats, shown: plans[1]?.[1].demSeats });
+  if (mode === "ensemble") {
+    $("pct-label").textContent = `${ordinal(planPct[view])} · D ${st.dem_seats[ensembleIndex]} seats`;
+  }
   note.innerHTML =
-    `Percentile = share of random plans less favorable to Democrats (ties count half), at no swing. ` +
-    `Efficiency gap &gt; 0 favors Democrats. ` +
+    `Metrics at 2024 results (no swing); hover a row for its definition. Small numbers are percentiles: ` +
+    `the share of random plans with a lower value (ties count half). For the partisan rows, lower means less ` +
+    `favorable to Democrats; for Polsby–Popper, lower means less compact. ` +
     `Random plans: ${esc((st.method ?? "GerryChain ReCom").split(" (")[0])}` +
     `${st.chains && st.chains > 1 ? `, ${st.chains} independent chains` : ""}; contiguous, population within ±${pct(st.pop_tolerance, 0)}; ` +
     `they <strong>ignore state-specific rules</strong> such as county-split limits and Voting Rights Act districts.`;
@@ -339,7 +363,7 @@ function renderSummary() {
   const state = statewideShare(p, shares);
   const rows = Object.entries(data.enacted).map(([key, ch]) => {
     const isCurrent = key === view && result;
-    const s = isCurrent ? result! : evaluatePlan(p, ch.district, ch.seats, shares);
+    const s = isCurrent ? result! : evaluatePlan(ctx, ch.district, ch.seats, shares);
     const which = isCurrent && planMode[key] === "ensemble" && ensembleIndex >= 0 ? `random #${ensembleIndex + 1}` : "enacted";
     const d = s.demSeats, r = ch.seats - d;
     const dw = (d / ch.seats) * 100;
@@ -385,6 +409,8 @@ function onHover(e: MapLayerMouseEvent) {
         <span>Harris share</span><span>${pct(share)} <span class="muted">(Trump ${pct(1 - share)})</span></span>
         <span>Population</span><span>${int(result.pop[d])}</span>
         <span>Deviation</span><span>${signedPct(dev)} <span class="muted">from ${int(result.ideal)}</span></span>
+        <span>Competitive</span><span>${share >= COMPETITIVE_LO && share <= COMPETITIVE_HI ? "yes (45–55%)" : "no"}</span>
+        <span>Polsby–Popper</span><span>${result.pp[d].toFixed(3)}</span>
       </div>`;
   } else {
     setHighlight([]);

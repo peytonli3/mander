@@ -40,39 +40,13 @@ import numpy as np
 from scipy.optimize import linear_sum_assignment
 
 sys.path.insert(0, str(Path(__file__).parent))
+from metrics import PlanContext, metrics_json, plan_metrics  # noqa: E402
 from states import STATES  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 
 
 # ---------------------------------------------------------------- metrics
-
-def plan_metrics(assign, seats, dem, rep):
-    """Zero-swing metrics for plans (rows of `assign`, districts 1..seats).
-
-    Conventions (shared with web/src/metrics.ts):
-      share_d     = D_d / (D_d + R_d)   (two-party)
-      dem_seats   = #districts with share_d > 0.5
-      eg          = (wasted_R - wasted_D) / total two-party votes   (> 0 favors Democrats)
-      mean_median = median(share_d) - mean(share_d)                 (> 0 favors Democrats)
-      lean        = sum_d share_d                                   (tie-breaker for sorting)
-    """
-    P = assign.shape[0]
-    out = {k: np.zeros(P) for k in ("dem_seats", "eg", "mean_median", "lean")}
-    for k in range(P):
-        D = np.bincount(assign[k], weights=dem, minlength=seats + 1)[1:]
-        R = np.bincount(assign[k], weights=rep, minlength=seats + 1)[1:]
-        V = D + R
-        s = D / V
-        dwin = s > 0.5
-        wd = np.where(dwin, D - V / 2, D).sum()
-        wr = np.where(dwin, R, R - V / 2).sum()
-        out["dem_seats"][k] = dwin.sum()
-        out["eg"][k] = (wr - wd) / V.sum()
-        out["mean_median"][k] = np.median(s) - s.mean()
-        out["lean"][k] = s.sum()
-    return out
-
 
 def matched_diff(a, b, pop, seats):
     """Share of population that changes district, after optimally matching district labels."""
@@ -84,9 +58,11 @@ def matched_diff(a, b, pop, seats):
 
 # ---------------------------------------------------------------- setup
 
-def load_graph(web):
+def load_graph(web, with_edges=False):
     p = json.loads((web / "precincts.json").read_text())
     edges = json.loads((web / "graph.json").read_text())
+    if with_edges:
+        return p, edges
     g = nx.Graph()
     g.add_nodes_from((i, {"pop": p["pop"][i]}) for i in range(p["n"]))
     g.add_edges_from((a, b) for a, b, _ in edges)
@@ -215,7 +191,8 @@ def run(code, chamber, engine, chains, out_dir, n_plans=None):
     chain_id = np.repeat(np.arange(chains), per_chain)
     assert plans.shape == (n_plans, n) and (plans > 0).all()
 
-    m = plan_metrics(plans.astype(np.int64), seats, np.array(p["dem"], float), np.array(p["rep"], float))
+    _, edges = load_graph(web, with_edges=True)
+    m = plan_metrics(plans, seats, PlanContext(p, edges))
     consec = [matched_diff(plans[k], plans[k + 1], pop, seats)
               for k in range(n_plans - 1) if chain_id[k] == chain_id[k + 1]]
     far_idx = np.random.default_rng(0).choice(n_plans, size=(200, 2))
@@ -251,10 +228,7 @@ def run(code, chamber, engine, chains, out_dir, n_plans=None):
             "minutes": round(minutes, 1),
         },
         "chain": chain_id.tolist(),
-        "dem_seats": m["dem_seats"].astype(int).tolist(),
-        "eg": [round(float(x), 5) for x in m["eg"]],
-        "mean_median": [round(float(x), 5) for x in m["mean_median"]],
-        "lean": [round(float(x), 5) for x in m["lean"]],
+        **metrics_json(m),
     }
     out_dir.mkdir(parents=True, exist_ok=True)
     with gzip.open(out_dir / f"ensemble_{chamber}.bin.gz", "wb", compresslevel=9) as f:
@@ -265,6 +239,21 @@ def run(code, chamber, engine, chains, out_dir, n_plans=None):
     print(f"[{label}] Dem seats histogram: " + " ".join(f"{s}:{c}" for s, c in enumerate(hist) if c), flush=True)
 
 
+def restats(code, chamber, out_dir):
+    """Recompute the per-plan metrics in an existing stats JSON from its saved plans."""
+    web = ROOT / "web/public/data" / code
+    p, edges = load_graph(web, with_edges=True)
+    path = out_dir / f"ensemble_{chamber}_stats.json"
+    stats = json.loads(path.read_text())
+    dtype = np.uint8 if stats["dtype"] == "uint8" else np.uint16
+    with gzip.open(out_dir / f"ensemble_{chamber}.bin.gz", "rb") as f:
+        plans = np.frombuffer(f.read(), dtype=dtype).reshape(stats["n_plans"], stats["n_precincts"])
+    m = plan_metrics(plans, stats["seats"], PlanContext(p, edges))
+    stats.update(metrics_json(m))
+    path.write_text(json.dumps(stats, separators=(",", ":")))
+    print(f"[{chamber}] recomputed metrics for {len(plans)} saved plans: {', '.join(m)}")
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("state", choices=list(STATES))
@@ -273,10 +262,15 @@ if __name__ == "__main__":
                     help="default: states.py ensemble.engine")
     ap.add_argument("--chains", type=int, default=None, help="default: states.py ensemble.chains")
     ap.add_argument("--n-plans", type=int, default=None, help="default: states.py ensemble.n_plans")
+    ap.add_argument("--restats", action="store_true",
+                    help="only recompute metrics for existing ensembles (no new plans)")
     ap.add_argument("--out", type=Path, default=None, help="output dir (default web/public/data/<STATE>)")
     a = ap.parse_args()
     ens = STATES[a.state]["ensemble"]
     chambers = list(STATES[a.state]["chambers"]) if a.chamber == "all" else [a.chamber]
     for c in chambers:
+        if a.restats:
+            restats(a.state, c, a.out or ROOT / "web/public/data" / a.state)
+            continue
         run(a.state, c, a.engine or ens.get("engine", "gerrychain"), a.chains or ens.get("chains", 1),
             a.out or ROOT / "web/public/data" / a.state, a.n_plans)
