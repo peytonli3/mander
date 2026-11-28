@@ -21,6 +21,7 @@ Conventions -- every partisan metric is oriented so that > 0 favors Democrats:
 """
 
 import numpy as np
+from scipy.optimize import linear_sum_assignment
 
 COMPETITIVE_LO, COMPETITIVE_HI = 0.45, 0.55
 SWINGS = np.round(np.arange(-0.05, 0.05 + 1e-9, 0.005), 4)
@@ -107,3 +108,21 @@ def metrics_json(m):
     """Rounded lists for the stats JSON."""
     ints = {"dem_seats", "competitive", "county_splits"}
     return {k: (v.astype(int).tolist() if k in ints else [round(float(x), 5) for x in v]) for k, v in m.items()}
+
+
+def relabel_like(plans, reference, pop, seats):
+    """Renumber each plan's districts to match `reference` (e.g. the enacted plan): an optimal
+    one-to-one matching that maximizes the population keeping its district number. Labels only;
+    district shapes and all metrics are unchanged. plans: (P, n) array of labels 1..seats."""
+    ref = np.asarray(reference, dtype=np.int64)
+    pop = np.asarray(pop, dtype=float)
+    out = np.empty_like(plans)
+    for k, plan in enumerate(plans):
+        a = np.asarray(plan, dtype=np.int64)
+        overlap = np.zeros((seats + 1, seats + 1))
+        np.add.at(overlap, (a, ref), pop)
+        rows, cols = linear_sum_assignment(-overlap[1:, 1:])
+        mapping = np.zeros(seats + 1, dtype=np.int64)
+        mapping[rows + 1] = cols + 1
+        out[k] = mapping[a]
+    return out

@@ -1,11 +1,20 @@
 diff --git a/src/bin/rustrecom/short_bursts.rs b/src/bin/rustrecom/short_bursts.rs
-index a634c0f..578de2d 100644
+index a634c0f..a0ddacd 100644
 --- a/src/bin/rustrecom/short_bursts.rs
 +++ b/src/bin/rustrecom/short_bursts.rs
-@@ -76,6 +76,14 @@ pub fn command() -> Command {
+@@ -76,6 +76,23 @@ pub fn command() -> Command {
                      "Path to write per-burst objective scores as CSV with step, score, and per-district score columns.",
                  ),
          )
++        .arg(
++            Arg::new("start-file")
++                .long("start-file")
++                .help(
++                    "Path to a JSON array of district labels (0- or 1-based, one per node) to start from \
++                    instead of --assignment-col; the graph file can then be reused across runs. \
++                    Added for the mander simulator.",
++                ),
++        )
 +        .arg(
 +            Arg::new("best-output-file")
 +                .long("best-output-file")
@@ -17,15 +26,35 @@ index a634c0f..578de2d 100644
          .arg(common::overwrite_output_arg())
          .arg(common::show_progress_arg())
          .arg(
-@@ -189,6 +197,7 @@ impl ResolvedShortBurstsArgs {
+@@ -189,6 +206,8 @@ impl ResolvedShortBurstsArgs {
  
  pub fn run(matches: &ArgMatches) -> Result<(), String> {
      let overwrite_output = matches.get_flag("overwrite-output");
 +    let best_output_file = matches.get_one::<String>("best-output-file").cloned();
++    let start_file = matches.get_one::<String>("start-file").cloned();
      // Mixed CLI arguments are rejected before anything is loaded.
      let resolved = match common::resolve_config_argument(matches) {
          Some(raw) => {
-@@ -361,5 +370,11 @@ pub fn run(matches: &ArgMatches) -> Result<(), String> {
+@@ -252,11 +271,17 @@ pub fn run(matches: &ArgMatches) -> Result<(), String> {
+     );
+     let common::LoadedGraph {
+         mut graph,
+-        partition,
++        mut partition,
+         embed_bytes,
+         source_graph_sha3,
+         embedded_graph_sha3,
+     } = loaded;
++    if let Some(path) = &start_file {
++        let text = std::fs::read_to_string(path).map_err(|e| format!("could not read {path}: {e}"))?;
++        let labels: Vec<u32> = serde_json::from_str(&text).map_err(|e| format!("bad start file {path}: {e}"))?;
++        partition = rustrecom::partition::Partition::from_assignments(&graph, &labels)
++            .map_err(|e| format!("start file {path}: {e:?}"))?;
++    }
+     if let Some((perim_col, boundary_perim_col, shared_perim_col)) =
+         polsby_popper_autoderive(&objective_config)
+     {
+@@ -361,5 +386,11 @@ pub fn run(matches: &ArgMatches) -> Result<(), String> {
          show_progress,
          write_improved_scores_only,
      )
@@ -40,10 +69,10 @@ index a634c0f..578de2d 100644
  }
 diff --git a/src/objectives/mander.rs b/src/objectives/mander.rs
 new file mode 100644
-index 0000000..556b392
+index 0000000..6325214
 --- /dev/null
 +++ b/src/objectives/mander.rs
-@@ -0,0 +1,480 @@
+@@ -0,0 +1,491 @@
 +//! `mander` objective: goal-seeking redistricting scores for the `mander` simulator
 +//! (seats with a durability margin, competitiveness, proportionality, compactness),
 +//! with an optional Polsby-Popper floor and county-split penalty / cap.
@@ -59,7 +88,9 @@ index 0000000..556b392
 +//!   "safety_cap": 0.10,                 // seats goal: margins above the threshold count up to this
 +//!   "progress_weight": 0.6,             // seats goal: weight of progress toward the next seat
 +//!   "safety_weight": 0.39,              // seats goal: weight of the safety of won seats
-+//!                                       // (progress_weight + safety_weight must be < 1)
++//!   "packing_weight": 0.0,              // seats goal: weight of packing in conceded districts
++//!   "packing_cap": 0.30,                //   (opponent share above 50%, counted up to this)
++//!                                       // (progress + safety + packing weights must be < 1)
 +//!   "band": [0.45, 0.55],               // competitive goal: Dem two-party share band
 +//!   "edge_weight": 0.5,                 // competitive goal: worth of a district at the band edge
 +//!                                       // (a 50-50 district is worth 1; linear in between)
@@ -111,6 +142,8 @@ index 0000000..556b392
 +    pub safety_cap: f64,
 +    pub progress_weight: f64,
 +    pub safety_weight: f64,
++    pub packing_weight: f64,
++    pub packing_cap: f64,
 +    pub band_lo: f64,
 +    pub band_hi: f64,
 +    pub edge_weight: f64,
@@ -169,6 +202,8 @@ index 0000000..556b392
 +        safety_cap: f("safety_cap", 0.10),
 +        progress_weight: f("progress_weight", 0.6),
 +        safety_weight: f("safety_weight", 0.39),
++        packing_weight: f("packing_weight", 0.0),
++        packing_cap: f("packing_cap", 0.30),
 +        band_lo,
 +        band_hi,
 +        edge_weight: f("edge_weight", 0.5),
@@ -461,6 +496,7 @@ index 0000000..556b392
 +            let mut wins = 0.0;
 +            let mut best_loser: f64 = 0.0;
 +            let mut safety_sum = 0.0;
++            let mut packing_sum = 0.0;
 +            for &s in &shares {
 +                let t = if p.target_rep { 1.0 - s } else { s };
 +                if t > thr {
@@ -468,10 +504,14 @@ index 0000000..556b392
 +                    safety_sum += ((t - thr) / p.safety_cap).min(1.0).sqrt();
 +                } else {
 +                    best_loser = best_loser.max(t);
++                    // packing: how lopsided the conceded district is (opponent share above 50%)
++                    packing_sum += (((1.0 - t) - 0.5) / p.packing_cap).clamp(0.0, 1.0);
 +                }
 +            }
 +            let safety = if wins > 0.0 { safety_sum / wins } else { 0.0 };
-+            wins + p.progress_weight * (best_loser / thr) + p.safety_weight * safety
++            let lost = k as f64 - wins;
++            let packing = if lost > 0.0 { packing_sum / lost } else { 1.0 };
++            wins + p.progress_weight * (best_loser / thr) + p.safety_weight * safety + p.packing_weight * packing
 +        }
 +        ManderGoal::Competitive => {
 +            // Each district inside the band is worth between edge_weight (at the band edge) and 1

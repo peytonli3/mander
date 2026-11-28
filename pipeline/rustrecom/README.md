@@ -9,6 +9,9 @@ this patch, which adds:
   the district), so scores match the viewer's metrics.
 - `--best-output-file` for `rustrecom short-bursts`: writes the best plan found as a JSON array
   of 0-based district labels.
+- `--start-file` for `rustrecom short-bursts`: starts from a plan given as a JSON array of labels,
+  so one graph file can be reused across many short runs.
+- Faster `mander` scoring (reusable membership array, no per-move copies, cached move work).
 
 Base: https://github.com/mggg/frcw.rs at commit `f551e02` (2026-08-02). RustReCom is MIT-licensed
 (Parker J. Rule & MGGG Redistricting Lab).

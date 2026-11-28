@@ -40,7 +40,7 @@ import numpy as np
 from scipy.optimize import linear_sum_assignment
 
 sys.path.insert(0, str(Path(__file__).parent))
-from metrics import PlanContext, metrics_json, plan_metrics  # noqa: E402
+from metrics import PlanContext, metrics_json, plan_metrics, relabel_like  # noqa: E402
 from states import STATES  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -231,6 +231,9 @@ def run(code, chamber, engine, chains, out_dir, n_plans=None):
         **metrics_json(m),
     }
     out_dir.mkdir(parents=True, exist_ok=True)
+    # number districts like the most similar enacted district (labels only)
+    enacted = json.loads((web / "enacted.json").read_text())[chamber]["district"]
+    plans = relabel_like(plans, enacted, p["pop"], seats).astype(plans.dtype)
     with gzip.open(out_dir / f"ensemble_{chamber}.bin.gz", "wb", compresslevel=9) as f:
         f.write(plans.tobytes())
     (out_dir / f"ensemble_{chamber}_stats.json").write_text(json.dumps(stats, separators=(",", ":")))
@@ -239,7 +242,7 @@ def run(code, chamber, engine, chains, out_dir, n_plans=None):
     print(f"[{label}] Dem seats histogram: " + " ".join(f"{s}:{c}" for s, c in enumerate(hist) if c), flush=True)
 
 
-def restats(code, chamber, out_dir):
+def restats(code, chamber, out_dir, relabel=False):
     """Recompute the per-plan metrics in an existing stats JSON from its saved plans."""
     web = ROOT / "web/public/data" / code
     p, edges = load_graph(web, with_edges=True)
@@ -249,6 +252,11 @@ def restats(code, chamber, out_dir):
     with gzip.open(out_dir / f"ensemble_{chamber}.bin.gz", "rb") as f:
         plans = np.frombuffer(f.read(), dtype=dtype).reshape(stats["n_plans"], stats["n_precincts"])
     m = plan_metrics(plans, stats["seats"], PlanContext(p, edges))
+    if relabel:
+        enacted = json.loads((web / "enacted.json").read_text())[chamber]["district"]
+        plans = relabel_like(plans, enacted, p["pop"], stats["seats"]).astype(dtype)
+        with gzip.open(out_dir / f"ensemble_{chamber}.bin.gz", "wb", compresslevel=9) as f:
+            f.write(plans.tobytes())
     stats.pop("pp_min", None)  # retired metric
     stats.update(metrics_json(m))
     path.write_text(json.dumps(stats, separators=(",", ":")))
@@ -263,6 +271,8 @@ if __name__ == "__main__":
                     help="default: states.py ensemble.engine")
     ap.add_argument("--chains", type=int, default=None, help="default: states.py ensemble.chains")
     ap.add_argument("--n-plans", type=int, default=None, help="default: states.py ensemble.n_plans")
+    ap.add_argument("--relabel", action="store_true",
+                    help="with --restats: also renumber saved plans to match the enacted plan")
     ap.add_argument("--restats", action="store_true",
                     help="only recompute metrics for existing ensembles (no new plans)")
     ap.add_argument("--out", type=Path, default=None, help="output dir (default web/public/data/<STATE>)")
@@ -271,7 +281,7 @@ if __name__ == "__main__":
     chambers = list(STATES[a.state]["chambers"]) if a.chamber == "all" else [a.chamber]
     for c in chambers:
         if a.restats:
-            restats(a.state, c, a.out or ROOT / "web/public/data" / a.state)
+            restats(a.state, c, a.out or ROOT / "web/public/data" / a.state, a.relabel)
             continue
         run(a.state, c, a.engine or ens.get("engine", "gerrychain"), a.chains or ens.get("chains", 1),
             a.out or ROOT / "web/public/data" / a.state, a.n_plans)

@@ -46,11 +46,17 @@ STATES = {
             "steps": {"congress": 200_000, "senate": 200_000, "house": 200_000},
             "chunk_steps": 20_000,
             "level_max_steps": 100_000,  # budget for each later floor of a gerrymander sweep
-            "polish_steps": 60_000,  # per floor: then polish the safety of won seats (seat count kept)
+            "polish_steps": 10_000,  # per floor: then polish the safety of won seats (seat count kept);
+                                     # short, since selected plans also get final_polish_steps
+            "final_polish_steps": 40_000,  # after selection: re-polish each chosen gerrymander
+            "pack_first_steps": 40_000,  # with --pack-first: packing phase at the start of each sweep
+            # gerrymander tie-breakers below one seat: progress toward the next seat, safety of won
+            # seats (sqrt of margin), packing of conceded districts (opponent share above 50%)
+            "seat_weights": {"progress": 0.4, "safety": 0.3, "packing": 0.29},
             "min_improvement": 1e-4,
             "patience": 2,  # consecutive non-improving chunks before stopping
             "restarts": 4,  # independent runs per base map (best kept)
-            "gerry_restarts": 4,  # sweeps per gerrymander setting, alternating compact / enacted starts
+            "gerry_restarts": 4,  # sweeps per gerrymander setting (partisan random starts; see optimize.py)
             "margins": [0.0, 0.05],  # durability margins for gerrymanders (0 = maximize seats)
             "pp_floor_min": 0.15,  # compactness floors: pp_floor_min, +step, ... up to 0.95 x best
             "pp_floor_step": 0.025,

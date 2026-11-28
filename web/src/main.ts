@@ -345,7 +345,7 @@ function renderPlanNote() {
     return;
   }
   const ch = data.enacted[view];
-  const labels = "District numbers on non-enacted plans are arbitrary labels.";
+  const labels = "Districts are numbered after the enacted district they overlap most (matching districts one-to-one).";
   if (planMode[view] === "optimized") {
     const e = optimized && optIndex >= 0 ? optimized.meta.plans[optIndex] : null;
     note.innerHTML = e ? `Optimized: ${esc(choiceLabel(optChoice[view]))} ${info(`${describeOpt(e)}. ${labels}`)}` : "Loading optimized plans…";
