@@ -107,7 +107,9 @@ async function main() {
 function wireControls() {
   const slider = $<HTMLInputElement>("swing");
   slider.addEventListener("input", () => {
-    swing = Number(slider.value) / 100;
+    // the slider is a margin swing (Harris minus Trump, in points); a margin swing of m points
+    // moves each precinct's two-party Harris share by m/2 points
+    swing = Number(slider.value) / 200;
     recompute();
   });
   $("swing-reset").addEventListener("click", () => {
@@ -328,7 +330,7 @@ function recompute() {
     }
   }
   $("swing-label").textContent =
-    swing === 0 ? "none" : swing > 0 ? `D +${(swing * 100).toFixed(1)} pts` : `R +${(-swing * 100).toFixed(1)} pts`;
+    swing === 0 ? "none" : swing > 0 ? `D +${(swing * 200).toFixed(1)} margin` : `R +${(-swing * 200).toFixed(1)} margin`;
   renderPlanNote();
   renderPlanSection();
   renderSummary();
@@ -396,6 +398,7 @@ const METRICS: MetricRow[] = [
   { label: "Mean–median", stat: "mean_median", value: (r) => r.meanMedian, fmt: (x) => `${signedPts(x)} pts`, hint: "Median district Harris share minus the mean district share. > 0 favors Democrats.", rel: "percentile" },
   { label: "Partisan bias at 50%", stat: "bias", value: (r) => r.bias, fmt: (x) => `${signedPts(x)}%`, hint: "Democratic seat share minus 50% after a uniform swing to a tied statewide vote. > 0 favors Democrats.", rel: "percentile" },
   { label: "Competitive districts", stat: "competitive", value: (r) => r.competitive, fmt: (x) => `${Math.round(x)}`, hint: "Districts with a Harris two-party share between 45% and 55%.", rel: "percentile" },
+  { label: "Seats across ±5-pt swings", stat: "swing_seats", value: (r) => r.swingSeats, fmt: (x) => x.toFixed(1), hint: "Democratic seats averaged over uniform swings from 5 points toward Republicans to 5 points toward Democrats (0.5-point steps).", rel: "percentile" },
   { label: "Compactness (Polsby–Popper)", stat: "pp_mean", value: (r) => r.ppMean, fmt: (x) => x.toFixed(3), hint: "Compactness 4π·area/perimeter², averaged over districts (1 = circle). Small number: share of the most compact plan found.", rel: "best" },
   { label: "County splits", stat: "county_splits", value: (r) => r.countySplits, fmt: (x) => `${Math.round(x)}`, hint: "For each county, the number of districts it is divided among, minus one; summed over counties.", rel: "none" },
 ];
@@ -420,7 +423,7 @@ function renderPlanSection() {
     plans.push([`Random #${ensembleIndex + 1}`, shown]);
     if (import.meta.env.DEV) {
       // parity check: client metrics must match pipeline/metrics.py
-      const bad = METRICS.filter((m) => Math.abs(m.value(shown) - (st[m.stat] as number[])[ensembleIndex]) > 1e-4)
+      const bad = METRICS.filter((m) => st[m.stat] !== undefined && Math.abs(m.value(shown) - (st[m.stat] as number[])[ensembleIndex]) > 1e-4)
         .map((m) => `${m.label}: ${m.value(shown)} vs ${(st[m.stat] as number[])[ensembleIndex]}`);
       console[bad.length ? "error" : "info"](`metric parity plan ${ensembleIndex}: ${bad.length ? "MISMATCH " + bad.join("; ") : "OK"}`);
     }
@@ -431,15 +434,16 @@ function renderPlanSection() {
     plans.push([`Optimized: ${choiceLabel(optChoice[view])}`, shown]);
     if (import.meta.env.DEV) {
       const e = optimized.meta.plans[optIndex];
-      const bad = METRICS.filter((m) => Math.abs(m.value(shown) - (e[m.stat] as number)) > 1e-4).map((m) => m.label);
+      const bad = METRICS.filter((m) => e[m.stat] !== undefined && Math.abs(m.value(shown) - (e[m.stat] as number)) > 1e-4).map((m) => m.label);
       console[bad.length ? "error" : "info"](`metric parity optimized ${optIndex}: ${bad.length ? "MISMATCH " + bad.join("; ") : "OK"}`);
     }
   }
+  renderSeatHero(ch.seats);
   const bestPP = optimized ? Math.max(optimized.meta.max_pp, optimized.meta.max_pp_county) : null;
   const pctile = (x: number) => (x < 1 ? "&lt;1st" : x > 99 ? "&gt;99th" : ordinal(x));
   const head = plans.map(([name]) => `<th>${esc(name)}</th>`).join("") + (st ? "<th>Random plans<br><span class=\"muted\">median</span></th>" : "");
   const rows = METRICS.map((m) => {
-    const vals = st ? (st[m.stat] as number[]) : null;
+    const vals = st && st[m.stat] !== undefined ? (st[m.stat] as number[]) : null;
     const cells = plans.map(([, r]) => {
       const v = m.value(r);
       const p = m.rel === "percentile" && vals ? `<span class="pctile">${pctile(percentileOf(v, vals))}</span>`
@@ -468,7 +472,14 @@ function renderPlanSection() {
   $("ens-count").textContent = `${int(st.n_plans)} random plans`;
   $("hist").innerHTML = histogramSvg(st, { enacted: plans[0][1].demSeats, shown: plans[1]?.[1].demSeats });
   if (mode === "ensemble") {
+    const sw = st.swing_seats?.[ensembleIndex];
     $("pct-label").textContent = `${ordinal(planPct[view])} · D ${st.dem_seats[ensembleIndex]} seats`;
+    $("pct-info").innerHTML = info(
+      "Random plans are sorted by Democratic seats at the 2024 result. Plans with the same number of seats are " +
+      "ordered by Democratic seats averaged over uniform swings from 5 points toward Republicans to 5 points toward " +
+      "Democrats (0.5-point steps), so the slider moves from the least to the most Democratic-leaning plans." +
+      (sw !== undefined ? ` This plan: ${sw.toFixed(1)} seats averaged over those swings.` : ""),
+      "About the percentile slider");
   }
   $("hist-info").innerHTML = info(
     `At the 2024 result (no swing). Dashed line: the enacted plan. Dark bar: the plan on the map. ` +
@@ -476,6 +487,31 @@ function renderPlanSection() {
     `${st.chains && st.chains > 1 ? `, ${st.chains} independent chains` : ""}; contiguous districts with population within ` +
     `±${pct(st.pop_tolerance, 0)} of ideal. They ignore state-specific rules such as county-split limits and ` +
     `Voting Rights Act districts.`, "About the random plans");
+}
+
+/** Big Democratic vs Republican seat numbers for the plan on the map (at the current swing). */
+function renderSeatHero(seats: number) {
+  if (!result) {
+    $("seat-hero").innerHTML = "";
+    return;
+  }
+  const d = result.demSeats, r = seats - d;
+  const which = planMode[view] === "ensemble" && ensembleIndex >= 0 ? `Random plan #${ensembleIndex + 1}`
+    : planMode[view] === "optimized" && optIndex >= 0 ? `Optimized: ${choiceLabel(optChoice[view])}` : "Enacted plan";
+  const at = swing === 0 ? "2024 result" : `${$("swing-label").textContent} swing`;
+  const dw = (d / seats) * 100;
+  $("seat-hero").innerHTML = `
+    <div class="hero-row" role="img" aria-label="${d} Democratic and ${r} Republican seats of ${seats}">
+      <div class="hero dem"><span class="hero-num" style="color:${DEM}">${d}</span><span class="hero-lbl">Democratic</span></div>
+      <div class="hero-mid">of ${seats} seats</div>
+      <div class="hero rep"><span class="hero-num" style="color:${REP}">${r}</span><span class="hero-lbl">Republican</span></div>
+    </div>
+    <div class="seat-bar hero-bar">
+      ${d ? `<span style="width:${dw}%;background:${DEM}"></span>` : ""}
+      ${r ? `<span style="width:${100 - dw}%;background:${REP}"></span>` : ""}
+      <i class="majority" style="left:50%"></i>
+    </div>
+    <div class="hero-caption">${esc(which)} · ${esc(at)}</div>`;
 }
 
 function renderOptimizedControls(show: boolean) {

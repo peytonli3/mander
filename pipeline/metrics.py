@@ -13,6 +13,9 @@ Conventions -- every partisan metric is oriented so that > 0 favors Democrats:
                PP_d = 4*pi*area_d / perimeter_d^2, computed without dissolving geometry:
                area_d = sum of precinct areas; perimeter_d = shared lengths of graph edges that
                cross district lines + outer-boundary lengths of the district's precincts.
+  swing_seats  Dem seats averaged over uniform swings of -5..+5 points in 0.5-point steps (21 swings),
+               each applied per precinct and clamped to [0, 1] like the viewer's swing slider. Tie-breaker
+               for ordering plans with equal seats.
   county_splits  sum over counties of (number of districts containing part of the county - 1)
   lean         sum_d share_d (tie-breaker when sorting plans)
 """
@@ -20,6 +23,7 @@ Conventions -- every partisan metric is oriented so that > 0 favors Democrats:
 import numpy as np
 
 COMPETITIVE_LO, COMPETITIVE_HI = 0.45, 0.55
+SWINGS = np.round(np.arange(-0.05, 0.05 + 1e-9, 0.005), 4)
 
 
 class PlanContext:
@@ -41,6 +45,8 @@ class PlanContext:
         statewide = self.dem.sum() / self.tp.sum()
         # Dem votes per precinct after the uniform swing that makes the state 50/50
         self.dem50 = np.clip(share + (0.5 - statewide), 0, 1) * self.tp
+        # Dem votes per precinct under each uniform swing in SWINGS (rows)
+        self.dem_sw = np.clip(share[None, :] + SWINGS[:, None], 0, 1) * self.tp[None, :]
         counties = sorted(set(p["county"]))
         self.county = np.array([counties.index(c) for c in p["county"]], dtype=np.int64)
         self.n_counties = len(counties)
@@ -70,7 +76,7 @@ def county_splits(assign, seats, ctx):
 
 def plan_metrics(plans, seats, ctx):
     """Zero-swing metrics for each row of `plans` (district labels 1..seats)."""
-    keys = ("dem_seats", "eg", "mean_median", "bias", "competitive", "pp_mean", "county_splits", "lean")
+    keys = ("dem_seats", "eg", "mean_median", "bias", "competitive", "swing_seats", "pp_mean", "county_splits", "lean")
     out = {k: np.zeros(len(plans)) for k in keys}
     for k, row in enumerate(plans):
         a = np.asarray(row, dtype=np.int64)
@@ -89,6 +95,10 @@ def plan_metrics(plans, seats, ctx):
         out["competitive"][k] = ((s >= COMPETITIVE_LO) & (s <= COMPETITIVE_HI)).sum()
         out["pp_mean"][k] = pp.mean()
         out["county_splits"][k] = county_splits(a, seats, ctx)
+        sw = 0
+        for row in ctx.dem_sw:
+            sw += (np.bincount(a, weights=row, minlength=seats + 1)[1:] / V > 0.5).sum()
+        out["swing_seats"][k] = sw / len(ctx.dem_sw)
         out["lean"][k] = s.sum()
     return out
 

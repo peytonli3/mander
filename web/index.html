@@ -50,24 +50,25 @@
             </div>
             <div id="hist"></div>
             <div id="ensemble-controls">
-              <h2><label for="pct">Plan at percentile</label><span id="pct-label" class="value"></span></h2>
+              <h2><span><label for="pct">Plan at percentile</label> <span id="pct-info"></span></span><span id="pct-label" class="value"></span></h2>
               <input type="range" id="pct" min="0" max="100" step="0.1" value="50" />
               <div class="range-ends"><span>fewest D seats</span><button id="random-plan" type="button">Random map</button><span>most D seats</span></div>
             </div>
           </div>
           <h2 class="metrics-h"><span>Metrics <span id="metrics-info"></span></span></h2>
+          <div id="seat-hero"></div>
           <div id="placement"></div>
         </section>
 
         <section>
           <h2>
-            <span><label for="swing">Uniform swing</label>
+            <span><label for="swing">Uniform margin swing</label>
               <span class="info" tabindex="0" role="button" aria-label="About uniform swing"
-                data-tip="Shifts every precinct's two-party Harris share by the same number of points, capped at 0–100%. Applies to the map, the district hover and the seat counts; the metrics table stays at the 2024 result."></span></span>
+                data-tip="Shifts every precinct's margin (Harris minus Trump, two-party) by the same number of points: a 4-point margin swing moves each precinct's two-party Harris share by 2 points, capped at 0–100%. Applies to the map, the district hover and the seat counts; the metrics table stays at the 2024 result."></span></span>
             <span id="swing-label" class="value"></span>
           </h2>
-          <input type="range" id="swing" min="-10" max="10" step="0.5" value="0" />
-          <div class="range-ends"><span>R +10</span><button id="swing-reset" type="button">reset</button><span>D +10</span></div>
+          <input type="range" id="swing" min="-30" max="30" step="1" value="0" />
+          <div class="range-ends"><span>R +30</span><button id="swing-reset" type="button">reset</button><span>D +30</span></div>
         </section>
 
         <section>

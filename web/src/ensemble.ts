@@ -19,6 +19,7 @@ export interface EnsembleStats {
   competitive: number[];
   pp_mean: number[];
   county_splits: number[];
+  swing_seats?: number[];
   lean: number[];
 }
 
@@ -55,7 +56,9 @@ async function fetchEnsemble(code: string, chamber: string): Promise<Ensemble | 
     throw new Error(`ensemble_${chamber}: expected ${stats.n_plans}x${stats.n_precincts} values, got ${plans.length}`);
   }
   const order = Int32Array.from({ length: stats.n_plans }, (_, i) => i).sort(
-    (a, b) => stats.dem_seats[a] - stats.dem_seats[b] || stats.lean[a] - stats.lean[b],
+    // seats at the 2024 result, then seats averaged over +-5-pt swings, then lean
+    (a, b) => stats.dem_seats[a] - stats.dem_seats[b] ||
+      (stats.swing_seats ? stats.swing_seats[a] - stats.swing_seats[b] : 0) || stats.lean[a] - stats.lean[b],
   );
   const rank = new Int32Array(stats.n_plans);
   order.forEach((k, r) => (rank[k] = r));
