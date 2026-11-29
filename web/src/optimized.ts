@@ -11,6 +11,8 @@ export interface OptEntry {
   pp_floor?: number;
   wins?: number;
   rank?: number; // 0/absent = best map for the setting; 1.. = near-optimal alternatives
+  author?: string; // drawn by a user (submitted from the Draw tab)
+  based_on?: string; // a polished version of a user's submitted map
   differs?: number; // share of residents in a different district than in the best map
   target_seats?: number;
   swing_range?: number;
@@ -63,6 +65,11 @@ export const OPT_KINDS: [OptKind | "gerry_rep" | "gerry_dem", string][] = [
 ];
 
 const cache = new Map<string, Promise<Optimized | null>>();
+
+/** Forget a cached file (it was just rewritten, e.g. by a merged submission). */
+export function forgetOptimized(code: string, chamber: string) {
+  cache.delete(`${code}/${chamber}`);
+}
 
 export function loadOptimized(code: string, chamber: string): Promise<Optimized | null> {
   const key = `${code}/${chamber}`;

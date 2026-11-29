@@ -29,6 +29,18 @@ COMPETITIVE_LO, COMPETITIVE_HI = 0.45, 0.55
 SWINGS = np.round(np.arange(-0.05, 0.05 + 1e-9, 0.005), 4)
 
 
+def water_edge_mask(precincts, n_edges):
+    """Boolean mask of graph edges whose boundary runs through water (web/public/data/<STATE>/water_edges.json,
+    written by build_state.py); all False if the state has none."""
+    from pathlib import Path
+    path = Path(__file__).resolve().parent.parent / "web/public/data" / precincts.get("state", "") / "water_edges.json"
+    mask = np.zeros(n_edges, dtype=bool)
+    if precincts.get("state") and path.exists():
+        idx = np.asarray(__import__("json").loads(path.read_text()), dtype=np.int64)
+        mask[idx[idx < n_edges]] = True
+    return mask
+
+
 class PlanContext:
     """Precomputed per-state arrays shared by all plans."""
 
@@ -43,6 +55,12 @@ class PlanContext:
         self.ea = e[:, 0].astype(np.int64)
         self.eb = e[:, 1].astype(np.int64)
         self.elen = e[:, 2]
+        # land edges: a shared boundary that is not through water (water-crossing count)
+        self.land = (self.elen > 0) & ~water_edge_mask(p, len(e))
+        # landmass of each precinct: its connected piece of land in the state (mainland, each island)
+        n = len(self.dem)
+        g = coo_matrix((np.ones(int(self.land.sum())), (self.ea[self.land], self.eb[self.land])), shape=(n, n))
+        self.landmass = connected_components(g, directed=False)[1]
         with np.errstate(invalid="ignore", divide="ignore"):
             share = np.where(self.tp > 0, self.dem / self.tp, 0.0)
         statewide = self.dem.sum() / self.tp.sum()
@@ -142,17 +160,19 @@ def plan_difference(a, b, pop, seats):
 
 
 def water_crossings(assign, seats, ctx):
-    """Minimum number of water crossings of a plan: sum over districts of (land pieces - 1), where pieces
-    are joined only through edges with a shared boundary (zero-length graph edges are water/synthetic)."""
+    """Detached pieces of a plan: over all districts, land pieces beyond one per landmass the district touches
+    (a district split into separate parts of the mainland, or of one island). Pieces join only over land
+    (zero-length graph edges are open-water or synthetic links); holding an island costs nothing."""
     a = np.asarray(assign, dtype=np.int64)
-    m = (ctx.elen > 0) & (a[ctx.ea] == a[ctx.eb])
+    m = ctx.land & (a[ctx.ea] == a[ctx.eb])
     n = len(a)
     g = coo_matrix((np.ones(int(m.sum())), (ctx.ea[m], ctx.eb[m])), shape=(n, n))
-    return int(connected_components(g, directed=False)[0]) - seats
+    pieces = int(connected_components(g, directed=False)[0])
+    return pieces - len(set(zip(a.tolist(), ctx.landmass.tolist())))
 
 
 def gerry_key(share, target, margin, pp, tidy, crossings=0):
-    """Ranking key for a gerrymander: (seats won by more than `margin`, tidy value).
+    """Ranking key for a gerrymander: (seats won by more than `margin`, total seats won, tidy value, safety).
 
     share: Dem two-party share per district; pp: Polsby-Popper per district; tidy: weights
     {"safety", "pp_min", "pp_mean"}. Safety is the mean over won seats of sqrt(margin above the
@@ -161,8 +181,11 @@ def gerry_key(share, target, margin, pp, tidy, crossings=0):
     t = share if target == "dem" else 1 - share
     thr = 0.5 + margin
     won = t > thr
-    safety = float(np.sqrt(np.minimum((t[won] - thr) / 0.10, 1)).mean()) if won.any() else 0.0
+    any_won = t > 0.5
+    # safety: every seat won, by its overall margin over 50% (capped at margin + 10 points), as in the Rust objective
+    safety = float(np.sqrt(np.minimum((t[any_won] - 0.5) / (margin + 0.10), 1)).mean()) if any_won.any() else 0.0
     value = tidy["safety"] * safety + tidy["pp_min"] * float(pp.min()) + tidy["pp_mean"] * float(pp.mean())
-    cap = max(1, round(tidy.get("water_cap", 1.0) * len(share)))  # fewer water crossings, as in the Rust objective
+    cap = max(1, round(tidy.get("water_cap", 1.0) * len(share)), tidy.get("water_cap_min", 0))  # as in the Rust objective
     value += tidy.get("water", 0.0) * (1 - min(crossings, cap) / cap)
-    return int(won.sum()), value, safety
+    # (seats won by the margin, total seats won, tie-breaker value, safety): compared in that order
+    return int(won.sum()), int(any_won.sum()), value, safety

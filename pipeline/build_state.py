@@ -179,14 +179,141 @@ def assign_blocks(blocks, prec, log):
     return j[["GEOID20", "POP20", "ALAND20", "pid"]]
 
 
-def shapes_from_blocks(prec, blocks, bl, log, fill_holes=False):
+def split_by_plans(prec, bl, files, st, log):
+    """Split reporting units that the enacted plans divide (e.g. Maine towns split between legislative
+    districts) into one unit per combination of districts, built from Census blocks. Population is exact;
+    the unit's votes are shared out by population (land area if it has none), rounded so totals are kept.
+    Returns the new precincts, the blocks with updated pids, and the pids whose votes are estimated."""
+    combo = np.zeros(len(bl), dtype=object)
+    cols = []
+    for ch, c in st["chambers"].items():
+        baf = read_baf(files[f"baf_{ch}"], c.get("baf_member")).set_index("block")["district"]
+        cols.append(bl.GEOID20.map(baf).fillna(-1).astype(int).values)
+    combo = np.array(["-".join(map(str, t)) for t in zip(*cols)], dtype=object)
+    landish = (bl.ALAND20.values > 0) | (bl.POP20.values > 0)
+    df = pd.DataFrame({"pid": bl.pid.values, "combo": combo, "pop": bl.POP20.values, "area": bl.ALAND20.values,
+                       "land": landish})
+    parts = df[df.land].groupby(["pid", "combo"]).agg(pop=("pop", "sum"), area=("area", "sum")).reset_index()
+    counts = parts.groupby("pid").size()
+    split_pids = set(counts[counts > 1].index.tolist())
+    rows, new_pid_of, estimated = [], {}, []
+    cols_out = ["geoid", "county", "dem", "rep", "total"]
+    for p in range(len(prec)):
+        r = prec.iloc[p]
+        if p not in split_pids:
+            new_pid_of[(p, None)] = len(rows)
+            rows.append({k: r[k] for k in cols_out} | {"geometry": r.geometry})
+            continue
+        sub = parts[parts.pid == p].sort_values("pop", ascending=False).reset_index(drop=True)
+        w = sub["pop"].values.astype(float)
+        if w.sum() == 0:
+            w = sub["area"].values.astype(float)
+        w = w / w.sum()
+        alloc = {}
+        for k in ("dem", "rep", "total"):  # largest-remainder rounding keeps each total exact
+            x = w * int(r[k])
+            base = np.floor(x).astype(int)
+            base[np.argsort(-(x - base))[: int(r[k]) - base.sum()]] += 1
+            alloc[k] = base
+        for i, c in enumerate(sub.combo):
+            new_pid_of[(p, c)] = len(rows)
+            estimated.append(len(rows))
+            rows.append({"geoid": f"{r.geoid}~{i + 1}", "county": r.county, "dem": int(alloc["dem"][i]),
+                         "rep": int(alloc["rep"][i]), "total": int(alloc["total"][i]), "geometry": r.geometry})
+    # blocks -> new units (water/zero-land blocks of a split unit go to its most populous part)
+    main_combo = parts.sort_values("pop", ascending=False).drop_duplicates("pid").set_index("pid")["combo"]
+    new = np.empty(len(bl), dtype=np.int64)
+    for i, (p, c, land) in enumerate(zip(df.pid.values, df.combo.values, df.land.values)):
+        if p not in split_pids:
+            new[i] = new_pid_of[(p, None)]
+        else:
+            new[i] = new_pid_of.get((p, c if land else None), new_pid_of[(p, main_combo[p])])
+    out = gpd.GeoDataFrame(rows, geometry="geometry", crs=prec.crs)
+    out.insert(0, "pid", np.arange(len(out)))
+    bl = bl.copy()
+    bl["pid"] = new
+    log(f"split {len(split_pids)} reporting units along enacted district lines into {len(estimated)} parts "
+        f"(population exact; votes estimated by population share)")
+    return out, bl, estimated
+
+
+def unit_names(geoms, geoids, crs, cousub_path, log):
+    """Display names for town-level reporting units (e.g. Maine): the Census county subdivision (town, city,
+    plantation, unorganized territory) holding most of each unit; split parts get " (part k)"."""
+    towns = gpd.read_file(f"zip://{cousub_path}").to_crs(crs)
+    pts = gpd.GeoDataFrame(geometry=gpd.GeoSeries(geoms, crs=crs).representative_point(), crs=crs)
+    j = gpd.sjoin(pts, towns[["NAMELSAD", "geometry"]], how="left", predicate="within")
+    j = j[~j.index.duplicated(keep="first")]
+    names = []
+    for gid, nm in zip(geoids, j.NAMELSAD.tolist()):
+        base = nm if isinstance(nm, str) else gid
+        part = gid.split("~")[1] if "~" in gid else None
+        names.append(f"{base} (part {part})" if part else base)
+    log(f"unit names from Census county subdivisions: {sum(isinstance(x, str) for x in j.NAMELSAD)} of {len(geoids)} matched")
+    return names
+
+
+def add_names_only(code):
+    """Add town names to an existing build (precincts.json) without rebuilding anything else."""
+    st = STATES[code]
+    web = ROOT / "web/public/data" / code
+    p = json.loads((web / "precincts.json").read_text())
+    g = gpd.read_file(ROOT / "data/build" / code / "tiles_precincts.geojsonl").set_index("pid").sort_index().to_crs(st["crs"])
+    cous = fetch(st["sources"]["cousub"], ROOT / "data/raw" / code / "cousub.zip")
+    p["names"] = unit_names(g.geometry.values, p["geoid"], st["crs"], cous, print)
+    p["unit_label"] = st.get("unit_label", "precinct")
+    (web / "precincts.json").write_text(json.dumps(p, separators=(",", ":")))
+    print(f"wrote names into {web / 'precincts.json'}")
+
+
+def assign_water_blocks(blocks, bl, max_area, log):
+    """Precinct for each inland water block (no land, area <= max_area m²): the precinct whose blocks it shares
+    the longest boundary with. Census blocks follow town lines, so a river between two towns is split along
+    the legal line. Water blocks touching only other water blocks are assigned in later passes (lakes)."""
+    geom = blocks.geometry.values
+    pid = bl.pid.values.astype(np.int64).copy()
+    water = (bl.ALAND20.values == 0) & (shapely.area(geom) <= max_area)
+    pid[(bl.ALAND20.values == 0)] = -1  # all water blocks start unassigned; only `water` ones get a precinct
+    todo = np.where(water)[0]
+    tree = shapely.STRtree(geom)
+    bnd = shapely.boundary(geom)
+    for _ in range(30):
+        if not len(todo):
+            break
+        a, b = tree.query(geom[todo], predicate="touches")
+        a = todo[a]
+        ok = pid[b] >= 0
+        a, b = a[ok], b[ok]
+        if not len(a):
+            break
+        shared = shapely.length(shapely.intersection(bnd[a], bnd[b]))
+        best = {}
+        for x, y, ln in zip(a.tolist(), b.tolist(), shared.tolist()):
+            tally = best.setdefault(x, {})
+            tally[pid[y]] = tally.get(pid[y], 0.0) + ln
+        newly = {x: max(t, key=t.get) for x, t in best.items()}
+        for x, q in newly.items():
+            pid[x] = q
+        todo = np.array([x for x in todo if pid[x] < 0], dtype=np.int64)
+    got = water & (pid >= 0)
+    log(f"inland water: {int(got.sum())} water blocks ({shapely.area(geom[got]).sum() / 1e6:,.0f} km²) given to the "
+        f"precincts they border; {int(len(todo))} left as open water")
+    return pid, got
+
+
+def shapes_from_blocks(prec, blocks, bl, log, fill_holes=False, water_max_km2=0.0):
     """Rebuild each precinct's shape as the union of the land blocks assigned to it (votes unchanged).
 
     Some precinct files (NYT New York City) leave gaps along streets, highways and parks, so true
     neighbors don't touch and the land between them belongs to no precinct. Census blocks tile all land
     exactly, so the rebuilt precincts do too: only open water separates them."""
     land = (bl.ALAND20 > 0).values
-    g = gpd.GeoDataFrame({"pid": bl.pid.values[land]}, geometry=blocks.geometry.values[land], crs=blocks.crs)
+    pids = bl.pid.values
+    water_used = np.zeros(len(bl), dtype=bool)
+    if water_max_km2:
+        pids, water_used = assign_water_blocks(blocks, bl, water_max_km2 * 1e6, log)
+        land = land | water_used  # the precinct shape includes its share of inland water
+    g = gpd.GeoDataFrame({"pid": pids[land]}, geometry=blocks.geometry.values[land], crs=blocks.crs)
     d = g.dissolve("pid")
     geoms = prec.geometry.values.copy()
     geoms[d.index.values] = d.geometry.values
@@ -230,10 +357,11 @@ def shapes_from_blocks(prec, blocks, bl, log, fill_holes=False):
         f"{len(keep)} precincts without land blocks keep their own shape")
     out = prec.copy()
     out["geometry"] = geoms
-    return out
+    water = shapely.union_all(blocks.geometry.values[water_used]) if water_used.any() else None
+    return out, water
 
 
-def build_adjacency(prec, log):
+def build_adjacency(prec, log, corner_fraction=0.0, corner_max_m=200.0):
     geoms = prec.geometry.values
     tree = shapely.STRtree(geoms)
     a, b = tree.query(geoms, predicate="dwithin", distance=SNAP_TOL)
@@ -245,6 +373,16 @@ def build_adjacency(prec, log):
     lba = shapely.length(shapely.intersection(bnd[b], buf[a]))
     shared = (lab + lba) / 2
     keep = shared >= MIN_SHARED
+    if corner_fraction:
+        # corner contacts: where four units meet, census boundaries rarely cross exactly, so diagonal neighbors
+        # share a sliver (tens of meters, up to ~1 km for big townships) that looks like a point on the map.
+        # A boundary shorter than both corner_fraction of the smaller unit's perimeter and corner_max_m is a corner
+        # contact; anything at least corner_max_m long is a real border, as are short borders of small units.
+        per = shapely.length(bnd)
+        corner = keep & (shared < np.minimum(corner_fraction * np.minimum(per[a], per[b]), corner_max_m))
+        log(f"adjacency: {int(corner.sum())} corner-like boundaries (< {corner_fraction:.0%} of the smaller unit's "
+            f"perimeter and < {corner_max_m:.0f} m) not counted as adjacency")
+        keep &= ~corner
     log(f"adjacency: {len(a)} candidate pairs within {SNAP_TOL} m; {int(keep.sum())} rook edges "
         f"(shared >= {MIN_SHARED} m); {int((~keep).sum())} corner/point contacts dropped")
     edges = list(zip(a[keep].tolist(), b[keep].tolist(), shared[keep].tolist()))
@@ -256,6 +394,25 @@ def build_adjacency(prec, log):
     np.add.at(shared_sum, b[keep], shared[keep])
     outer = np.clip(perim - shared_sum, 0, None)
     return edges, edge_geoms, outer
+
+
+def water_boundary_edges(edges, edge_geoms, water, log):
+    """Indices of graph edges whose shared boundary lies mostly in water (inland water given to precincts by
+    shapes_from_blocks): drawn like any boundary, but for the water-crossing count they don't join land."""
+    parts = shapely.get_parts(water)
+    tree = shapely.STRtree(parts)
+    out = []
+    for k, g in enumerate(edge_geoms):
+        if g is None or g.is_empty:
+            continue
+        total = shapely.length(g)
+        near = tree.query(g, predicate="intersects")
+        if total > 0 and len(near):
+            wet = sum(shapely.length(shapely.intersection(g, parts[t])) for t in near)
+            if wet > 0.5 * total:
+                out.append(k)
+    log(f"{len(out)} precinct boundaries run through water (counted as water crossings)")
+    return out
 
 
 LAND_CLOSE = 40.0  # m: gaps between precincts narrower than 80 m count as land (streets), not water
@@ -479,13 +636,23 @@ def main(code):
 
     blocks = load_blocks(files["blocks"], st["crs"], log)
     bl = assign_blocks(blocks, prec, log)
+    inland_water = None
+    estimated = []
+    if st.get("split_by_plans"):
+        prec, bl, estimated = split_by_plans(prec, bl, files, st, log)
+        n = len(prec)
     if st.get("precinct_shapes") == "blocks":
-        prec = shapes_from_blocks(prec, blocks, bl, log, fill_holes=st.get("fill_holes", False))
+        prec, inland_water = shapes_from_blocks(prec, blocks, bl, log, fill_holes=st.get("fill_holes", False),
+                                                water_max_km2=st.get("inland_water_km2", 0.0))
     pop = bl.groupby("pid").POP20.sum().reindex(range(n), fill_value=0).values.astype(int)
     prec["pop"] = pop
     prec["area"] = shapely.area(prec.geometry.values)
 
-    edges, edge_geoms, outer = build_adjacency(prec, log)
+    edges, edge_geoms, outer = build_adjacency(prec, log, st.get("corner_fraction", 0.0), st.get("corner_max_m", 200.0))
+    # boundaries through inland water (rivers, small lakes) count as land unless the state says otherwise: the
+    # water belongs to the precincts on each bank, so such districts look continuous on the map
+    water_ids = (water_boundary_edges(edges, edge_geoms, inland_water, log)
+                 if inland_water is not None and st.get("count_water_boundaries") else [])
     if st.get("water_contiguity_m"):
         # with block-based shapes the precincts tile all land, so anything outside them is water
         edges, _water = add_water_edges(prec, edges, st["water_contiguity_m"], log,
@@ -587,10 +754,19 @@ def main(code):
         "rep": prec.rep.astype(int).tolist(),
         "total": prec.total.astype(int).tolist(),
         "outer_len": r1(outer),
+        "estimated": estimated,  # pids whose votes are estimated (reporting unit split between districts)
+        "unit_label": st.get("unit_label", "precinct"),
         "area": r1(prec.area),
     }
+    if st["sources"].get("cousub"):  # town-level data: show town names
+        cous = fetch(st["sources"]["cousub"], raw / "cousub.zip")
+        precincts_json["names"] = unit_names(prec.geometry.values, prec.geoid.tolist(),
+                                             st["crs"], cous, log)
     (web / "precincts.json").write_text(json.dumps(precincts_json, separators=(",", ":")))
     (web / "graph.json").write_text(json.dumps([[a, b, round(l, 1)] for a, b, l in edges], separators=(",", ":")))
+    # boundaries through water (indices into graph.json): drawn as district lines, but a district joined only
+    # through them still counts as crossing water
+    (web / "water_edges.json").write_text(json.dumps(water_ids))
     enacted_json = {
         ch: {"label": c["label"], "seats": c["seats"], "plan": c["plan"], "enacted": c["enacted"],
              "source": c["source"], "district": enacted[ch].tolist()}
@@ -602,6 +778,9 @@ def main(code):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2 or sys.argv[1] not in STATES:
-        raise SystemExit(f"usage: build_state.py <{'|'.join(STATES)}>")
-    main(sys.argv[1])
+    if len(sys.argv) == 3 and sys.argv[2] == "--names-only" and sys.argv[1] in STATES:
+        add_names_only(sys.argv[1])
+    elif len(sys.argv) != 2 or sys.argv[1] not in STATES:
+        raise SystemExit(f"usage: build_state.py <{'|'.join(STATES)}> [--names-only]")
+    else:
+        main(sys.argv[1])

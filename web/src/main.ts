@@ -9,9 +9,9 @@ import { dataUrl, getJSON, loadState, precinctShares, statewideShare } from "./d
 import type { StateData } from "./data";
 import { histogramSvg, loadEnsemble, percentileOfPlan, planAssignment, planAtPercentile } from "./ensemble";
 import type { Ensemble, EnsembleStats } from "./ensemble";
-import { OPT_KINDS, choiceLabel, findPlan, findPlans, floorLevels, loadOptimized, optAssignment } from "./optimized";
+import { OPT_KINDS, choiceLabel, findPlan, findPlans, floorLevels, forgetOptimized, loadOptimized, optAssignment } from "./optimized";
 import type { OptChoice, OptEntry, Optimized } from "./optimized";
-import { COMPETITIVE_HI, COMPETITIVE_LO, evaluatePlan, makeContext, median, percentileOf } from "./metrics";
+import { COMPETITIVE_HI, COMPETITIVE_LO, DEFAULT_TIDY, compareKeys, detachedByDistrict, evaluatePlan, gerryKey, makeContext, median, percentileOf } from "./metrics";
 import type { PlanContext, PlanResult } from "./metrics";
 import { DISTRICT_PALETTE, Drawing, UNASSIGNED_COLOR, adjacency, colorDistricts, decodePlan, encodePlan } from "./draw";
 import type { Adjacency, PlanFile } from "./draw";
@@ -97,6 +97,26 @@ let pendingPlan: { state: string; chamber: string; code: string } | null = null;
 const optSettings = { target: "dem" as "dem" | "rep", margin: 0, floor: "start" as "start" | 0, seconds: 30 };
 let optWorker: Worker | null = null;
 let optOriginal: Uint16Array | null = null;
+let estimatedPids = new Set<number>(); // precincts whose votes are estimated
+
+/** Display name of a precinct: the part of its id after the county code ("~k": part k of a split unit). */
+function precinctName(pid: number): string {
+  if (data.precincts.names) return data.precincts.names[pid];
+  const id = data.precincts.geoid[pid];
+  const base = id.includes("-") ? id.split("-").slice(1).join("-") : id;
+  const [unit, part] = base.split("~");
+  return part ? `${unit} (part ${part})` : unit;
+}
+
+/** Tooltip title: "Rockland city · Knox County" for named towns, "County · precinct X" otherwise. */
+function unitTitle(_pid: number, county: string, name: string): string {
+  return data.precincts.names ? `${esc(name)} · ${esc(county)}` : `${esc(county)} · precinct ${esc(name)}`;
+}
+
+/** Tooltip note for precincts whose votes are estimated. */
+const estimatedNote = (pid: number) => estimatedPids.has(pid)
+  ? `<div class="muted tt-note">Votes estimated: this reporting unit is split between districts, so its votes are shared out by population.</div>`
+  : "";
 let viewGen = 0; // bumps on every setView, so retries for a previous view stop
 const RETRY_MS = 60_000;
 
@@ -136,6 +156,7 @@ async function main() {
     const want = new URLSearchParams(location.search).get("state")?.toUpperCase();
     if (want && stateByAbbr(want)) enterState(want, false);
     else showUS(false);
+    placeUserMapsButton();
   });
 }
 
@@ -355,8 +376,10 @@ function removeStateLayers() {
     $("brush-cursor").hidden = true;
     $("draw-chip").hidden = true;
     map.dragPan.enable();
+    placeUserMapsButton();
   }
   $("mode-tabs").hidden = true;
+
   if (map.getSource(SRC)) clearHover();
   for (const id of STATE_LAYERS) if (map.getLayer(id)) map.removeLayer(id);
   if (map.getSource(SRC)) map.removeSource(SRC);
@@ -422,7 +445,15 @@ function setupState(d: StateData) {
   data = d;
   STATE = d.code;
   const p = data.precincts;
-  $("subtitle").textContent = `2024 presidential results · ${p.n.toLocaleString()} precincts`;
+  const unit = p.unit_label ?? "precinct";
+  const est = p.estimated?.length ?? 0;
+  $("subtitle").innerHTML = `2024 presidential results · ${p.n.toLocaleString()} ${unit}s` + (est ? `<br>` +
+    `<span class="muted">Votes estimated in split ${unit}s ${info(
+      `${p.name} reports results by ${unit}. Where an enacted district line splits a ${unit} (e.g. Portland or ` +
+      `Lewiston), the ${unit}'s votes are divided between the parts in proportion to population, which assumes ` +
+      `the ${unit} votes the same way throughout. This affects ${est} parts; populations, statewide totals and every ` +
+      `${unit} that isn't split are exact. Hover a part on the map to see whether its votes are estimated.`,
+      "About estimated votes")}</span>` : "");
   shownValue = new Float64Array(p.n).fill(NaN);
   nTileEdges = data.graph.filter((e) => e[2] > 0).length; // tiles hold real (non-synthetic) edges
   edgeCut = new Uint8Array(nTileEdges);
@@ -435,6 +466,7 @@ function setupState(d: StateData) {
     optChoice[k] = { kind: "gerrymander", target: "rep", margin: 0, county: false, floorIndex: 0, alt: 0 };
   }
   if (import.meta.env.DEV) Object.assign(window, { __data: data });
+  estimatedPids = new Set(p.estimated ?? []);
   drawings.clear();
   adj = adjacency(data);
   incident = Array.from({ length: p.n }, () => [] as number[]);
@@ -450,7 +482,9 @@ function setupState(d: StateData) {
   for (const b of document.querySelectorAll<HTMLButtonElement>("#mode-tabs button")) {
     b.setAttribute("aria-selected", String(b.dataset.mode === "view"));
   }
-  void restoreDrawings().then(() => applyPendingPlan());
+  void restoreDrawings().then(() => applyPendingPlan()).then(() => {
+    if (pendingSubmission?.state === STATE) { const x = pendingSubmission; pendingSubmission = null; void openSubmission(x); }
+  });
 }
 
 function renderSwingLabel() {
@@ -649,6 +683,7 @@ function setView(v: View) {
       .then((o) => {
         if (!live()) return;
         if (!o) { setTimeout(() => live() && getOpt(), RETRY_MS); return; }
+        if (o.meta.n_precincts !== data.precincts.n) { staleData(); return; }
         optimized = o;
         refreshPlan();
       })
@@ -660,6 +695,7 @@ function setView(v: View) {
       .then((e) => {
         if (!live()) return;
         if (!e) { setTimeout(() => live() && getEns(), RETRY_MS); return; }
+        if (e.stats.n_precincts !== data.precincts.n) { staleData(); return; }
         ensemble = e;
         refreshPlan();
       })
@@ -670,6 +706,11 @@ function setView(v: View) {
     getOpt();
     getEns();
   } else ++viewGen;
+}
+
+/** The state's data was rebuilt while this page was open: plans no longer match the loaded precincts. */
+function staleData() {
+  $("plan-note").textContent = "This state's data was rebuilt since the page loaded. Reload the page to see the new plans.";
 }
 
 /** The assignment currently on the map (null in precinct view). */
@@ -774,7 +815,8 @@ function describeOpt(e: OptEntry): string {
   switch (e.kind) {
     case "gerrymander":
       return `most ${e.target === "rep" ? "Republican" : "Democratic"} seats found` +
-        `${e.margin ? `, maximizing seats won by more than ${Math.round(e.margin * 200)} points` : ""}` +
+        `${(e.margin ?? 0) > 0 ? `, maximizing seats won by more than ${Math.round((e.margin ?? 0) * 200)} points`
+          : (e.margin ?? 0) < 0 ? `, maximizing seats won or lost by fewer than ${Math.round(-(e.margin ?? 0) * 200)} points` : ""}` +
         `${e.pp_floor ? `, mean Polsby–Popper ≥ ${e.pp_floor.toFixed(3)}` : ", no compactness limit"}` +
         `${e.county ? ", keeping counties mostly whole" : ""}`;
     case "proportional":
@@ -920,6 +962,8 @@ function renderSeatHero(seats: number) {
     for (let k = 1; k <= seats; k++) if (result.votes[k] > 0 && !(result.share[k] > 0.5)) r++;
   }
   const empty = seats - d - r;
+  const shownOpt = !drawing && planMode[view] === "optimized" && optimized && optIndex >= 0 ? optimized.meta.plans[optIndex] : null;
+  const credit = shownOpt?.author ? ` · drawn by ${shownOpt.author}` : shownOpt?.based_on ? ` · based on a map by ${shownOpt.based_on}` : "";
   const which = drawing ? `Your plan${empty ? ` · ${empty} district${empty > 1 ? "s" : ""} not drawn yet` : ""}`
     : planMode[view] === "ensemble" && ensembleIndex >= 0 ? `Random plan #${ensembleIndex + 1}`
     : planMode[view] === "optimized" && optIndex >= 0 ? `Optimized: ${choiceLabel(optChoice[view])}` : "Enacted plan";
@@ -936,7 +980,7 @@ function renderSeatHero(seats: number) {
       ${r ? `<span style="width:${100 - dw}%;background:${REP}"></span>` : ""}
       <i class="majority" style="left:50%"></i>
     </div>
-    <div class="hero-caption">${esc(which)} · ${esc(at)}</div>`;
+    <div class="hero-caption">${esc(which)}${esc(credit)} · ${esc(at)}</div>`;
 }
 
 function renderOptimizedControls(show: boolean) {
@@ -960,10 +1004,23 @@ function renderOptimizedControls(show: boolean) {
   $("pp-floor-label").textContent = f > 0 ? `PP ≥ ${f.toFixed(3)} (${Math.round((f / best) * 100)}%)` : "no limit";
   $("pp-floor-max").textContent = `${Math.round((levels[levels.length - 1] / best) * 100)}% of most compact`;
   const margins = new Set(meta.plans.filter((e) => e.kind === "gerrymander").map((e) => e.margin));
-  if (!margins.has(c.margin)) c.margin = 0;
+  // margins at which no map wins this party a single seat at the current compactness floor and county setting
+  // (e.g. R +20 in Maine, or D +20 at the strictest floor): greyed out
+  const hopeless = new Set([...margins].filter((m) => !meta.plans.some((e) =>
+    e.kind === "gerrymander" && e.target === c.target && e.margin === m && e.county === c.county &&
+    Math.abs((e.pp_floor ?? 0) - f) < 1e-9 && (e.wins ?? 0) > 0)));
+  if (!margins.has(c.margin) || (gerry && hopeless.has(c.margin))) {
+    c.margin = 0;
+    c.alt = 0;
+    setTimeout(() => refreshPlan(), 0); // show the map for the margin we fell back to
+  }
   for (const b of document.querySelectorAll<HTMLButtonElement>("#margin-buttons button")) {
-    b.disabled = !margins.has(Number(b.dataset.margin));
-    b.setAttribute("aria-checked", String(Number(b.dataset.margin) === c.margin));
+    const m = Number(b.dataset.margin);
+    b.hidden = !margins.has(m); // small maps optimize fewer margins: show only those
+    b.disabled = hopeless.has(m);
+    b.title = b.disabled ? `No map found gives ${c.target === "rep" ? "Republicans" : "Democrats"} a seat${byMargin(m)} ` +
+      `points with these compactness and county settings` : "";
+    b.setAttribute("aria-checked", String(m === c.margin));
   }
   for (const b of document.querySelectorAll<HTMLButtonElement>("#county-buttons button")) {
     b.setAttribute("aria-checked", String((b.dataset.county === "1") === c.county));
@@ -972,7 +1029,7 @@ function renderOptimizedControls(show: boolean) {
   let line = "", tip = "";
   if (gerry && e) {
     const bound = Object.entries(meta.vote_bound[c.target]).find(([k]) => Math.abs(Number(k) - c.margin) < 1e-9)?.[1] ?? "?";
-    line = `${e.wins} ${c.target === "rep" ? "R" : "D"} seats${c.margin ? ` won by ${Math.round(c.margin * 200)}+` : ""}`;
+    line = `${e.wins} ${c.target === "rep" ? "R" : "D"} seats${byMargin(c.margin)}`;
     tip = `For scale: the statewide vote totals alone would allow at most ${bound} seats if voters could be ` +
       `spread perfectly evenly; real geography (Democratic voters concentrated in cities) makes that unreachable, ` +
       `so it is a loose ceiling, not a target. `;
@@ -990,7 +1047,10 @@ function renderOptimizedControls(show: boolean) {
     tip = `${alts.length} clearly different maps with ${gerry ? "the same number of seats and " : ""}nearly the best score (the first is ` +
       `the best found)${differs ? `; this one puts ${Math.round(differs * 100)}% of residents in a different district than the best` : ""}. ` + tip;
   }
-  $("opt-note").innerHTML = `${line} ${step} ${info(tip, "About optimized plans")}`;
+  const shown = optIndex >= 0 ? meta.plans[optIndex] : null;
+  const credit = shown?.author ? ` <span class="credit">· drawn by <b>${esc(shown.author)}</b></span>`
+    : shown?.based_on ? ` <span class="credit">· based on a map by <b>${esc(shown.based_on)}</b></span>` : "";
+  $("opt-note").innerHTML = `${line}${credit} ${step} ${info(tip, "About optimized plans")}`;
 }
 
 function voteRowsStatewide(state: number): string {
@@ -1034,6 +1094,10 @@ function renderSummary() {
 
 // ------------------------------------------------------------------ hover
 
+/** " won by 10+" (positive margin), " won or within 5 points" (negative margin: districts the party wins or loses by
+ *  less, i.e. that flip in a good year for it), "" for any margin. */
+const byMargin = (m: number) => m > 0 ? ` won by ${Math.round(m * 200)}+` : m < 0 ? ` won or within ${Math.round(-m * 200)} points` : "";
+
 /** Two candidate rows: votes and percentage of all votes cast (third parties included in the total).
  *  The leader is bold. `swung` labels swing estimates. */
 function voteRows(dem: number, rep: number, total: number, swung: boolean, note = true): string {
@@ -1062,7 +1126,7 @@ function onHover(e: MapLayerMouseEvent) {
     const p = data.precincts;
     const county = p.county_names[p.county[pid]] ?? p.county[pid];
     const d = assign[pid];
-    html = `<div class="tt-title">${esc(county)} · precinct ${esc(p.geoid[pid].split("-").slice(1).join("-"))}</div>
+    html = `<div class="tt-title">${unitTitle(pid, county, precinctName(pid))}</div>
       ${voteRows(p.dem[pid], p.rep[pid], p.total[pid], false)}
       <div class="tt-grid"><span>Population</span><span>${int(p.pop[pid])}</span>
         <span>District</span><span>${d ? d : "unassigned"}</span></div>` + (d ? (() => {
@@ -1096,14 +1160,14 @@ function onHover(e: MapLayerMouseEvent) {
     const share = shares[pid];
     const tp = p.dem[pid] + p.rep[pid];
     const county = p.county_names[p.county[pid]] ?? p.county[pid];
-    const name = p.geoid[pid].split("-").slice(1).join("-");
+    const name = precinctName(pid);
     html = `
-      <div class="tt-title">${esc(county)} · precinct ${esc(name)}</div>
+      <div class="tt-title">${unitTitle(pid, county, name)}</div>
       ${swing && tp > 0 ? voteRows(share * tp, (1 - share) * tp, p.total[pid], true) : voteRows(p.dem[pid], p.rep[pid], p.total[pid], false)}
       <div class="tt-grid">
         <span>All candidates</span><span>${int(p.total[pid])} votes</span>
         <span>Population</span><span>${int(p.pop[pid])}</span>
-      </div>`;
+      </div>${estimatedNote(pid)}`;
   }
   const box = $("map").getBoundingClientRect();
   showTooltip(html, box.left + e.point.x, box.top + e.point.y);
@@ -1180,6 +1244,7 @@ function setDrawMode(on: boolean) {
   }
   $("draw-section").hidden = !on;
   if (!on) $("draw-chip").hidden = true;
+  placeUserMapsButton();
   if (on) {
     const v = view === "precincts" ? Object.keys(data.enacted)[0] : view;
     ensureDrawing(v, startFrom);
@@ -1239,6 +1304,7 @@ function renderDrawPanel() {
   const ch = data.enacted[view];
   const n = dr.seats;
   pieces = dr.pieces(adj);
+  const detached = detachedByDistrict(ctx, dr.assign, n);
   const total = dr.pop.reduce((a, b) => a + b, 0);
   const ideal = total / n;
   const tol = ensemble?.stats.pop_tolerance ?? (view === "congress" ? 0.01 : 0.05);
@@ -1251,13 +1317,13 @@ function renderDrawPanel() {
     const sh = tp > 0 ? Math.min(1, Math.max(0, dr.dem[k] / tp + swing)) : NaN;
     const devBad = Math.abs(dev) > tol, split = pieces[k] > 1, empty = dr.count[k] === 0;
     if (devBad || split || empty) bad++;
-    const warn = empty ? "empty" : split ? `${pieces[k]} pieces` : "";
+    const warn = empty ? "empty" : split ? `⚠ ${pieces[k]} pieces` : detached[k] ? `${detached[k]} detached` : "";
     rows.push(`<tr class="row${k === selDistrict ? " sel" : ""}" data-d="${k}">
       <td><span class="sw" style="background:${swatch(k)}"></span>${k}</td>
       <td>${int(dr.pop[k])}</td>
       <td class="${devBad ? "warn" : ""}">${empty ? "" : signedPct(dev)}</td>
       <td style="color:${Number.isNaN(sh) ? "inherit" : sh > 0.5 ? DEM : REP}">${Number.isNaN(sh) ? "" : pct(sh)}</td>
-      <td class="${empty ? "empty" : "warn"}">${empty ? "empty" : warn ? "⚠ " + warn : ""}</td></tr>`);
+      <td class="${empty ? "empty" : split ? "warn" : "detached"}" title="${split ? "Not contiguous" : detached[k] ? "Parts of the same landmass joined only across open water" : ""}">${warn}</td></tr>`);
   }
   rows.push(`<tr class="row${selDistrict === 0 ? " sel" : ""}" data-d="0">
     <td><span class="sw" style="background:${UNASSIGNED_COLOR}"></span>Unassigned</td>
@@ -1271,11 +1337,13 @@ function renderDrawPanel() {
       `±${pct(tol, 0)} of the ideal population (${int(ideal)}).`) + " " +
     info(`Deviation is measured against the ideal population ${int(ideal)} (state population ÷ ${n}). Warnings: ` +
       `beyond ±${pct(tol, 0)} (the tolerance used for this chamber's random plans), split into pieces (contiguity follows ` +
-      `the precinct graph, which includes this state's water crossings), or empty. Harris share uses the current swing. ` +
+      `the precinct graph, including this state's open-water links), "detached" (parts of the same mainland or island ` +
+      `joined only across open water; rivers and small lakes count as land), or empty. Harris share uses the current swing. ` +
       `Your drawing is saved in this browser automatically (one per chamber) and restored next time.`,
       "About the district table");
   renderDrawAlternatives();
   renderDrawChip();
+  if (!optWorker) $("draw-compare").innerHTML = compareWithSite();
   ($("undo") as HTMLButtonElement).disabled = !dr.canUndo;
   ($("redo") as HTMLButtonElement).disabled = !dr.canRedo;
   $("brush-label").textContent = brushPx ? `${brushPx} px${wholeCounty ? " · counties" : ""}` : wholeCounty ? "counties" : "1 precinct";
@@ -1292,7 +1360,7 @@ function renderDrawAlternatives() {
   const key = `${view}|${alts.join(",")}`;
   if (sel.dataset.key === key) return;
   sel.dataset.key = key;
-  const head = `Optimized: ${choiceLabel({ ...c, alt: 0 })}${c.kind === "gerrymander" ? (c.margin ? `, won by ${Math.round(c.margin * 200)}+` : "") : ""}`;
+  const head = `Optimized: ${choiceLabel({ ...c, alt: 0 })}${c.kind === "gerrymander" ? byMargin(c.margin) : ""}`;
   sel.innerHTML = `<option value="">${esc(head)} (set on View tab)…</option>` + alts.map((k, i) => {
     const e = optimized!.meta.plans[k];
     const seats = e.kind === "gerrymander" ? `${e.wins} ${c.target === "rep" ? "R" : "D"} seats` : `${e.dem_seats} D seats`;
@@ -1493,6 +1561,155 @@ async function shareLink() {
   }
 }
 
+interface SubmissionRecord { id: string; state: string; author: string; chamber: string; submitted: string; plan: string;
+  best: UsedSetting[]; alternatives: number }
+let pendingSubmission: SubmissionRecord | null = null; // to open once its state's data is loaded
+
+const CHAMBER_NAMES: Record<string, string> = { congress: "U.S. House", senate: "State Senate", house: "State House", assembly: "State Assembly" };
+
+/** One line per category a submitted map beat. */
+function describeSetting(x: UsedSetting): string {
+  if (x.kind !== "gerrymander") return x.kind.replace("_", " ");
+  const floor = x.pp_floor ? `compactness floor ${x.pp_floor.toFixed(3)}` : "no compactness limit";
+  return `${x.target === "rep" ? "R" : "D"} gerrymander · ${x.margin ? byMargin(x.margin).trim() : "any margin"} · ` +
+    `${x.county ? "counties mostly whole" : "ignoring counties"} · ${floor} — ${x.wins} seat${x.wins === 1 ? "" : "s"}`;
+}
+
+/** The ★ User maps list: maps drawn by users (all states) that beat the site's best when submitted. */
+async function showUserMaps() {
+  const r = await fetch(new URL("data/submissions.json", document.baseURI).href, { cache: "no-store" }).catch(() => null);
+  const all = r && r.ok && (r.headers.get("content-type") ?? "").includes("json") ? (await r.json()) as SubmissionRecord[] : [];
+  // categories that matter: ones where the map wins seats (margins no map can win are greyed out on the site)
+  const winners = all.map((x) => ({ ...x, best: x.best.filter((b) => b.kind !== "gerrymander" || (b.wins ?? 0) > 0) }))
+    .filter((x) => x.best.length).reverse();
+  $("notice-title").textContent = "Maps drawn by users that beat the site's best";
+  const stateName = (abbr: string) => usStates.features.find((f) => f.properties.abbr === abbr)?.properties.name ?? abbr;
+  $("notice-body").innerHTML = winners.length
+    ? `<p>Click a map to open it on the Draw tab (your own drawing is kept: undo restores it).</p><ul>${winners.map((x, i) => {
+      const when = new Date(x.submitted).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+      return `<li><button type="button" data-i="${i}"><b>${esc(x.author)}</b> · ${esc(stateName(x.state))} ` +
+        `${esc(CHAMBER_NAMES[x.chamber] ?? x.chamber)} · ${esc(when)}</button>` +
+        `<div class="beat">Beat the best at the time in: ${x.best.map((b) => esc(describeSetting(b))).join("; ")}</div></li>`;
+    }).join("")}</ul>`
+    : "<p>No submitted map has beaten the site's best yet.</p>";
+  for (const b of $("notice-body").querySelectorAll<HTMLButtonElement>("button[data-i]")) {
+    b.addEventListener("click", () => {
+      closeNotice();
+      const x = winners[Number(b.dataset.i)];
+      if (x.state === STATE && mode === "state") void openSubmission(x);
+      else { pendingSubmission = x; void enterState(x.state); }
+    });
+  }
+  $("notice").hidden = false;
+  $("notice-close").focus();
+}
+
+async function openSubmission(x: SubmissionRecord) {
+  const r = await fetch(new URL(`data/${x.plan}`, document.baseURI).href);
+  if (!r.ok) return;
+  const j = (await r.json()) as PlanFile;
+  if (!data.enacted[x.chamber] || j.assignment.length !== data.precincts.n) return;
+  if (view !== x.chamber) setView(x.chamber);
+  setDrawMode(true);
+  if (view !== x.chamber) setView(x.chamber);
+  const dr = drawings.get(x.chamber);
+  if (dr && dr.load(j.assignment).length) afterDrawChange();
+  $("draw-status").textContent = `Showing the map ${x.author} submitted (undo to return to your drawing).`;
+}
+
+/** The ★ User maps button sits at the map's top-left in View mode (the district chip takes that spot in Draw mode). */
+function placeUserMapsButton() {
+  const b = $("user-maps");
+  b.hidden = drawing;
+  const box = $("map").getBoundingClientRect();
+  b.style.left = `${box.left + 12}px`;
+  b.style.top = `${box.top + 12}px`;
+}
+
+interface UsedSetting { kind: string; target?: "dem" | "rep"; margin?: number; county?: boolean; pp_floor?: number; wins?: number; rank: number }
+
+/** Dialog after a submission: the settings where the site now uses the submitted map. */
+function showSubmissionNotice(settings: UsedSetting[]) {
+  const best = settings.filter((x) => x.rank === 0), alts = settings.filter((x) => x.rank > 0);
+  $("notice-title").textContent = best.length
+    ? `Your map is now the site's best in ${best.length} setting${best.length > 1 ? "s" : ""}`
+    : alts.length ? "Your map is now a near-optimal alternative" : "Your map didn't top any setting";
+  const describe = (x: UsedSetting) => {
+    if (x.kind !== "gerrymander") return `${x.kind.replace("_", " ")}${x.rank ? ` (alternative ${x.rank + 1})` : ""}`;
+    const best = optimized ? (x.county ? optimized.meta.max_pp_county : Math.max(optimized.meta.max_pp, optimized.meta.max_pp_county)) : 1;
+    const floor = x.pp_floor ? `compactness ≥ ${Math.round((x.pp_floor / best) * 100)}% of most compact` : "no compactness limit";
+    return `${x.target === "rep" ? "R" : "D"} gerrymander · ${x.margin ? byMargin(x.margin).trim() : "any margin"} · ` +
+      `${x.county ? "counties mostly whole" : "ignoring counties"} · ${floor} — ${x.wins} seats${x.rank ? ` (alternative ${x.rank + 1})` : ""}`;
+  };
+  const items = [...best, ...alts].map((x, i) => `<li><button type="button" data-i="${i}">${esc(describe(x))}</button></li>`).join("");
+  $("notice-body").innerHTML = settings.length
+    ? `<p>Click a setting to see it on the View tab.</p><ul>${items}</ul>`
+    : `<p>It was saved and compared with every setting, but another map ranks higher everywhere. The comparison under ` +
+      `"Optimize this map" shows how close it is.</p>`;
+  $("notice-body").insertAdjacentHTML("beforeend", `<p class="muted">A quick optimization starting from your map is now ` +
+    `running in the background (a few minutes). Any setting where it finds a better map will show "based on" your name.</p>`);
+  const ordered = [...best, ...alts];
+  for (const b of $("notice-body").querySelectorAll<HTMLButtonElement>("button[data-i]")) {
+    b.addEventListener("click", () => { closeNotice(); openSetting(ordered[Number(b.dataset.i)]); });
+  }
+  $("notice").hidden = false;
+  $("notice-close").focus();
+}
+
+function closeNotice() { $("notice").hidden = true; }
+
+/** Show a served setting on the View tab. */
+function openSetting(x: UsedSetting) {
+  if (!optimized) return;
+  setDrawMode(false);
+  const c = optChoice[view];
+  c.kind = x.kind as OptChoice["kind"];
+  if (x.kind === "gerrymander") {
+    c.target = x.target!;
+    c.margin = x.margin ?? 0;
+    c.county = Boolean(x.county);
+    const levels = floorLevels(optimized, c.county);
+    c.floorIndex = Math.max(0, levels.findIndex((f) => Math.abs(f - (x.pp_floor ?? 0)) < 1e-9));
+  }
+  c.alt = x.rank;
+  planMode[view] = "optimized";
+  refreshPlan();
+}
+
+/** Dev server only: send the drawing to the site (saved to data/submissions/<STATE>/ and merged right away). */
+async function submitPlan() {
+  const dr = drawings.get(view);
+  if (!dr) return;
+  if (dr.count[0] > 0) { $("draw-status").textContent = "Assign every precinct before submitting."; return; }
+  let author = localStorage.getItem("mander:author") ?? "";
+  if (!author) {
+    author = (window.prompt("Name to credit you as on the site (shown with maps you submit):", "") ?? "").trim();
+    if (!author) { $("draw-status").textContent = "Submission cancelled (a name is needed for credit)."; return; }
+    localStorage.setItem("mander:author", author);
+  }
+  $("draw-status").textContent = "Submitting and merging…";
+  try {
+    const r = await fetch("/__submit-plan", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ...planFile(), author }) });
+    const j = await r.json();
+    if (!r.ok) {
+      $("draw-status").textContent = `Could not submit: ${j.error ?? "the merge failed"}`;
+      if (j.log) console.error(j.log);
+      return;
+    }
+    // reload this chamber's optimized maps so the View tab and the comparison show the result
+    const code = STATE, chamber = view;
+    forgetOptimized(code, chamber);
+    const o = await loadOptimized(code, chamber);
+    if (STATE === code && view === chamber && o) { optimized = o; refreshPlan(); }
+
+    $("draw-status").textContent = `Submitted and merged (${j.saved}).`;
+    showSubmissionNotice(j.settings ?? []);
+  } catch (err) {
+    $("draw-status").textContent = `Could not submit: ${err}`;
+  }
+}
+
 function saveFile() {
   const blob = new Blob([JSON.stringify(planFile())], { type: "application/json" });
   const a = document.createElement("a");
@@ -1565,6 +1782,15 @@ function wireDraw() {
   $("redo").addEventListener("click", () => undoRedo(true));
   $("share-link").addEventListener("click", () => void shareLink());
   $("save-json").addEventListener("click", saveFile);
+  $("notice-close").addEventListener("click", closeNotice);
+  $("user-maps").addEventListener("click", () => void showUserMaps());
+  window.addEventListener("resize", placeUserMapsButton);
+  $("notice").addEventListener("click", (e) => { if (e.target === $("notice")) closeNotice(); });
+  window.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("notice").hidden) closeNotice(); });
+  if (import.meta.env.DEV) {  // the local dev server stores submissions; the static site has no server
+    $("submit-plan").hidden = false;
+    $("submit-plan").addEventListener("click", () => void submitPlan());
+  }
   $("load-json").addEventListener("click", () => $<HTMLInputElement>("load-file").click());
   $<HTMLInputElement>("load-file").addEventListener("change", (e) => {
     const input = e.target as HTMLInputElement;
@@ -1614,6 +1840,7 @@ function renderOptControls() {
   on("#opt-margin", "margin", optSettings.margin);
   on("#opt-floor", "floor", optSettings.floor);
   on("#opt-time", "seconds", optSettings.seconds);
+  if (drawing && !optWorker && drawings.has(view)) $("draw-compare").innerHTML = compareWithSite();
   const run = $("opt-run");
   run.textContent = optWorker ? "Stop" : "Optimize";
   run.classList.toggle("running", Boolean(optWorker));
@@ -1640,22 +1867,45 @@ function finishOptimizing(final: ArrayLike<number> | null) {
   renderOptControls();
 }
 
-/** How a drawn plan compares with the site's best map for the same goal, at least as compact. */
-function compareWithSite(wins: number): string {
+/** How a drawn plan compares with the site's best map for the optimize goal (party, margin; ignoring counties)
+ *  among settings whose compactness floor the drawing meets: seats first, then the tie-breaker score. */
+function compareWithSite(): string {
   const dr = drawings.get(view);
-  if (!optimized || !dr) return "";
-  const pp = evaluatePlan(ctx, dr.assign, dr.seats, shares0).ppMean;
-  let site = -1;
-  for (const e of optimized.meta.plans) {
-    if (e.kind === "gerrymander" && !e.rank && e.target === optSettings.target && e.margin === optSettings.margin &&
-      !e.county && (e.pp_floor ?? 0) <= pp + 1e-9) site = Math.max(site, e.wins ?? -1);
-  }
-  if (site < 0) return "";
-  if (wins > site) {
-    return `This beats the site's best map with at least this compactness (${site} seats): use Save file, then ` +
-      `"optimize.py ${STATE} ${view} --merge web/public/data/${STATE} --add-plans <file>" to make it the site's map.`;
-  }
-  return `The site's best map with at least this compactness has ${site} seats.`;
+  if (!dr) return "";
+  if (!optimized) return "The site's optimized maps for this chamber aren't available yet (still being computed), so there is nothing to compare with.";
+  if (dr.count[0] > 0) return "Assign every precinct to compare your map with the site's best.";
+  const { target, margin } = optSettings;
+  const w = { ...DEFAULT_TIDY, ...((optimized.meta as unknown as { tidy_weights?: object }).tidy_weights ?? {}) };
+  const mine = gerryKey(ctx, dr.assign, dr.seats, target, margin, w);
+  let best: { k: ReturnType<typeof gerryKey>; floor: number } | null = null;
+  optimized.meta.plans.forEach((e, i) => {
+    if (e.kind !== "gerrymander" || e.rank || e.target !== target || e.margin !== margin || e.county) return;
+    if ((e.pp_floor ?? 0) > mine.ppMean + 1e-9) return;
+    const k = gerryKey(ctx, optAssignment(optimized!, i), dr.seats, target, margin, w);
+    if (!best || compareKeys(k, best.k) > 0) best = { k, floor: e.pp_floor ?? 0 };
+  });
+  if (!best) return "";
+  const b = (best as { k: ReturnType<typeof gerryKey> }).k;
+  const party = target === "rep" ? "R" : "D";
+  const parts = (k: ReturnType<typeof gerryKey>) =>
+    `safety ${k.safety.toFixed(3)}, compactness ${k.ppMean.toFixed(3)} (least ${k.ppMin.toFixed(3)}), ${k.crossings} detached pieces`;
+  const better = compareKeys(mine, b) > 0;
+  const by = byMargin(margin);
+  const verdict = mine.wins !== b.wins
+    ? (better ? `Your map wins more seats${by} than the site's best (${mine.wins} vs ${b.wins} ${party}).`
+      : `The site's best wins more seats${by} (${b.wins} vs ${mine.wins} ${party}).`)
+    : mine.winsAny !== b.winsAny
+      ? (better ? `Same seats${by} (${mine.wins}), and your map wins more seats overall (${mine.winsAny} vs ${b.winsAny} ${party}).`
+        : `Same seats${by} (${mine.wins}); the site's best wins more seats overall (${b.winsAny} vs ${mine.winsAny} ${party}).`)
+      : better ? `Same seats (${mine.wins}${by}, ${mine.winsAny} overall), and your map wins the tie-breaker (score ${mine.value.toFixed(4)} vs ${b.value.toFixed(4)}).`
+        : `Same seats (${mine.wins}${by}, ${mine.winsAny} overall); the site's best wins the tie-breaker (score ${b.value.toFixed(4)} vs ${mine.value.toFixed(4)}).`;
+  const tip = `Compared with the site's best ${party} gerrymander for this margin (ignoring counties) at a compactness floor ` +
+    `your map meets. Ranking: seats won by the margin, then total seats won, then a tie-breaker score that trades the ` +
+    `safety of every won seat (its overall margin over 50%) ` +
+    `against compactness (mean and least compact district) and detached pieces (parts of the same landmass joined only ` +
+    `across open water). Yours: ${parts(mine)}. Site's: ${parts(b)}.` +
+    (better ? ` To make it the site's map: Save file, then "optimize.py ${STATE} ${view} --merge web/public/data/${STATE} --add-plans <file>".` : "");
+  return `${verdict} ${info(tip, "About the comparison")}`;
 }
 
 function toggleOptimize() {
@@ -1685,12 +1935,11 @@ function toggleOptimize() {
     if (m.type === "progress") {
       if (m.assign) previewPlan(m.assign);
       $("opt-status").textContent = m.phase === "prepared" ? "Prepared the drawing (filled gaps, balanced population); optimizing…"
-        : `Optimizing… ${int(m.steps)} steps; best so far: ${m.wins} ${party} seats${optSettings.margin ? ` won by ${Math.round(optSettings.margin * 200)}+` : ""}.`;
+        : `Optimizing… ${int(m.steps)} steps; best so far: ${m.wins} ${party} seats${byMargin(optSettings.margin)}.`;
     } else if (m.type === "done") {
       finishOptimizing(m.assign);
-      $("opt-status").textContent = `Done: ${m.wins} ${party} seats${optSettings.margin ? ` won by ${Math.round(optSettings.margin * 200)}+` : ""} ` +
-        `(prepared drawing: ${m.startWins}) after ${int(m.steps)} steps.${m.note ? ` Preparation: ${m.note}.` : ""} Undo to go back. ` +
-        compareWithSite(m.wins);
+      $("opt-status").textContent = `Done: ${m.wins} ${party} seats${byMargin(optSettings.margin)} ` +
+        `(prepared drawing: ${m.startWins}) after ${int(m.steps)} steps.${m.note ? ` Preparation: ${m.note}.` : ""} Undo to go back.`;
     } else {
       finishOptimizing(null);
       $("opt-status").textContent = `Could not optimize: ${m.message}`;
@@ -1735,7 +1984,8 @@ function buildViewButtons() {
   box.innerHTML = "";
   // the first chamber (U.S. House) gets the full-width button on top; the rest share the row below
   const chambers = Object.entries(data.enacted).map(([k, c]) => [k, c.label] as [View, string]);
-  const views: [View, string][] = [chambers[0], ["precincts", "Precincts"], ...chambers.slice(1)];
+  const unit = data.precincts.unit_label ?? "precinct";
+  const views: [View, string][] = [chambers[0], ["precincts", `${unit[0].toUpperCase()}${unit.slice(1)}s`], ...chambers.slice(1)];
   for (const [key, label] of views) {
     const b = document.createElement("button");
     if (key === chambers[0][0]) b.classList.add("wide");

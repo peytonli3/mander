@@ -39,8 +39,9 @@
               <div class="range-ends"><span>no limit</span><span id="pp-floor-max"></span></div>
               <h2 class="sub-h"><span>Maximize seats won by
                 <span class="info" tabindex="0" role="button" aria-label="About seat safety"
-                  data-tip="Any: maximize seats won by any margin. +5 to +20: maximize the number of seats won by more than that margin (Harris minus Trump, or the reverse). Other seats may still be won by less; they just don&#39;t count toward the goal. Ties are broken toward safer seats."></span></span></h2>
+                  data-tip="Any: maximize seats won by any margin. +5 to +20: maximize the number of seats won by more than that margin (Harris minus Trump, or the reverse); other seats may still be won by less, they just don&#39;t count toward the goal. −5: maximize seats won or lost by fewer than 5 points, the districts that would flip in a 5-point better year for the party. Then: actual seats won, then safer seats, compactness and fewer detached pieces."></span></span></h2>
               <div class="seg small" id="margin-buttons" role="radiogroup" aria-label="Seat safety">
+                <button type="button" role="radio" data-margin="-0.025">−5</button>
                 <button type="button" role="radio" data-margin="0">Any</button>
                 <button type="button" role="radio" data-margin="0.025">+5</button>
                 <button type="button" role="radio" data-margin="0.05">+10</button>
@@ -98,6 +99,7 @@
             <button type="button" id="share-link">Copy link</button>
             <button type="button" id="save-json">Save file</button>
             <button type="button" id="load-json">Load file</button>
+            <button type="button" id="submit-plan" hidden>Submit to site</button>
             <input type="file" id="load-file" accept=".json,application/json" hidden />
           </div>
           <p class="planline" id="draw-status"></p>
@@ -109,6 +111,7 @@
             <button type="button" role="radio" data-target="rep">Most R seats</button>
           </div>
           <div class="seg small" id="opt-margin">
+            <button type="button" role="radio" data-margin="-0.025">−5</button>
             <button type="button" role="radio" data-margin="0">Any</button>
             <button type="button" role="radio" data-margin="0.025">+5</button>
             <button type="button" role="radio" data-margin="0.05">+10</button>
@@ -126,6 +129,7 @@
             <button type="button" id="opt-run" class="primary">Optimize</button>
           </div>
           <p class="planline" id="opt-status"></p>
+          <p class="planline" id="draw-compare"></p>
         </section>
 
         <section id="metrics-section" hidden>
@@ -163,6 +167,14 @@
       <div id="tooltip" role="status" hidden></div>
       <div id="brush-cursor" hidden></div>
       <div id="draw-chip" hidden></div>
+      <button type="button" id="user-maps" title="Maps drawn by users that beat the site's best">★ User maps</button>
+      <div id="notice" role="dialog" aria-modal="true" aria-labelledby="notice-title" hidden>
+        <div class="notice-box">
+          <h2 id="notice-title"></h2>
+          <div id="notice-body"></div>
+          <button type="button" id="notice-close">Close</button>
+        </div>
+      </div>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

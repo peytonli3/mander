@@ -40,9 +40,7 @@ def refine_one(job):
     """Anneal one plan. Returns (index, best plan, [(seconds, wins, safety)], moves tried, moves accepted)."""
     (idx, plan, target, margin, floor, cap, seats, tol, seconds, weights, tidy, seed, data, tidy_only) = job
     tidy = {**tidy, "water": 0.0}  # crossings can only fall here (moves never add one); not scored per move
-    nbrs, elen_of, area, outer, pop, dem, tp, county, n_counties = data
-    # land neighbors (shared boundary > 0); zero-length edges are water/synthetic links
-    land = [[v for v, ln in zip(nbrs[u], elen_of[u]) if ln > 0] for u in range(len(nbrs))]
+    nbrs, elen_of, area, outer, pop, dem, tp, county, n_counties, land = data  # land: neighbors over land
     rng = random.Random(seed)
     n = len(plan)
     a = np.array(plan, dtype=np.int64)
@@ -65,18 +63,23 @@ def refine_one(job):
     edges = [(u, v) for u in range(n) for v in nbrs[u] if u < v]
 
     def score(Dv, Vv, Av, Pv, w):
+        # levels: (seats won by the margin, total seats won); the score orders them above the tie-breaker
+        def total(levels, frac):
+            wins, any_ = levels
+            return wins + (any_ + frac) / (k + 1) if margin != 0 else wins + frac
         if w is None:  # tidy: seats, then safety traded against compactness
-            wins, value, safety = gerry_key(Dv[1:] / Vv[1:], target, margin, 4 * math.pi * Av[1:] / Pv[1:] ** 2, tidy)
-            return wins + value, wins, value
+            wins, any_, value, safety = gerry_key(Dv[1:] / Vv[1:], target, margin, 4 * math.pi * Av[1:] / Pv[1:] ** 2, tidy)
+            return total((wins, any_), value), (wins, any_), value
         s = Dv[1:] / Vv[1:]
         t = s if target == "dem" else 1 - s
         won = t > thr
-        wins = int(won.sum())
-        safety = float(np.sqrt(np.minimum((t[won] - thr) / 0.10, 1)).mean()) if wins else 0.0
+        any_won = t > 0.5
+        levels = (int(won.sum()), int(any_won.sum()))
+        safety = float(np.sqrt(np.minimum((t[any_won] - 0.5) / (margin + 0.10), 1)).mean()) if any_won.any() else 0.0
         lost = ~won
         progress = float(t[lost].max() / thr) if lost.any() else 0.0
         packing = float(np.clip(((1 - t[lost]) - 0.5) / 0.30, 0, 1).mean()) if lost.any() else 1.0
-        return wins + w[0] * progress + w[1] * safety + w[2] * packing, wins, safety
+        return total(levels, w[0] * progress + w[1] * safety + w[2] * packing), levels, safety
 
     def pp_mean(Av, Pv):
         return float((4 * math.pi * Av[1:] / Pv[1:] ** 2).mean())
@@ -121,7 +124,7 @@ def refine_one(job):
     cur = score(D, V, A, per, full_w)[0]
     _, wins, safety = score(D, V, A, per, tidy_w)
     best = (wins, safety, a.copy())
-    history, tried, accepted = [(0, wins, round(safety, 4))], 0, 0
+    history, tried, accepted = [(0, wins[0], round(safety, 4))], 0, 0
     t0 = time.time()
     cp = list(c for c in CHECKPOINTS if c <= seconds) + [seconds]
     T0, T1 = 0.02, 0.0002
@@ -134,7 +137,7 @@ def refine_one(job):
         if el >= seconds:
             break
         while cp and el >= cp[0]:
-            history.append((cp.pop(0), best[0], round(best[1], 4)))
+            history.append((cp.pop(0), best[0][0], round(best[1], 4)))
         if w is full_w and el >= phase_switch:
             w = tidy_w
             cur = score(D, V, A, per, w)[0]
@@ -194,7 +197,7 @@ def refine_one(job):
                 A[src] += area[u]; A[dst] -= area[u]
                 per[src] -= dper_src; per[dst] -= dper_dst
     while cp:
-        history.append((cp.pop(0), best[0], round(best[1], 4)))
+        history.append((cp.pop(0), best[0][0], round(best[1], 4)))
     return idx, best[2].astype(np.uint8), history, tried, accepted
 
 
@@ -224,19 +227,27 @@ def main():
     for u, v, ln in edges:
         nbrs[u].append(v); elen_of[u].append(ln)
         nbrs[v].append(u); elen_of[v].append(ln)
-    data = (nbrs, elen_of, ctx.area, ctx.outer, np.array(p["pop"], float), ctx.dem, ctx.tp, ctx.county, ctx.n_counties)
+    land = [[] for _ in range(n)]  # neighbors over land (not through water, not a water/synthetic link)
+    for k, (u, v, ln) in enumerate(edges):
+        if ctx.land[k]:
+            land[u].append(v)
+            land[v].append(u)
+    data = (nbrs, elen_of, ctx.area, ctx.outer, np.array(p["pop"], float), ctx.dem, ctx.tp, ctx.county, ctx.n_counties, land)
     src = a.src or web
     meta = json.loads((src / f"optimized_{a.chamber}.json").read_text())
     with gzip.open(src / f"optimized_{a.chamber}.bin.gz") as f:
         plans = np.frombuffer(f.read(), dtype=np.uint8).reshape(len(meta["plans"]), n).copy()
+    # time per plan scales with the map's complexity, like the optimizer's budgets (at least 15 s)
+    sc = st["optimize"].get("scale", {"reference_seats": seats, "min_factor": 1.0})
+    seconds = max(15.0, a.seconds * min(1.0, max(sc["min_factor"], seats / sc["reference_seats"])))
     jobs = []
     for i, e in enumerate(meta["plans"]):
         if e["kind"] != "gerrymander" or (e.get("rank") and not a.all_ranks):  # alternatives only with --all-ranks
             continue
         cap = meta["county_split_cap"] if e["county"] else -1
-        jobs.append((i, plans[i], e["target"], e["margin"], e["pp_floor"], cap, seats, tol, a.seconds,
+        jobs.append((i, plans[i], e["target"], e["margin"], e["pp_floor"], cap, seats, tol, seconds,
                      weights, st["optimize"]["tidy_weights"], 1000 + i, data, a.tidy_only))
-    print(f"refining {len(jobs)} gerrymanders for {a.seconds:.0f} s each on {os.cpu_count()} threads", flush=True)
+    print(f"refining {len(jobs)} gerrymanders for {seconds:.0f} s each on {os.cpu_count()} threads", flush=True)
     t0 = time.time()
     report = []
     with mp.get_context("fork").Pool(os.cpu_count() or 1) as pool:

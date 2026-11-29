@@ -1,0 +1,89 @@
+[
+ {
+  "id": "congress-20261128-200900",
+  "author": "peytonli",
+  "chamber": "congress",
+  "submitted": "2026-11-28T20:09:00Z",
+  "plan": "NC/submissions/congress-20261128-200900.json",
+  "best": [
+   {
+    "kind": "gerrymander",
+    "target": "dem",
+    "margin": 0.0,
+    "county": false,
+    "pp_floor": 0.0,
+    "wins": 11,
+    "rank": 0
+   }
+  ],
+  "alternatives": 0,
+  "state": "NC"
+ },
+ {
+  "id": "congress-20261128-235313",
+  "author": "peytonli",
+  "chamber": "congress",
+  "submitted": "2026-11-28T23:53:13Z",
+  "plan": "ME/submissions/congress-20261128-235313.json",
+  "best": [
+   {
+    "kind": "gerrymander",
+    "target": "rep",
+    "margin": 0.05,
+    "county": false,
+    "pp_floor": 0.0,
+    "wins": 1,
+    "rank": 0
+   }
+  ],
+  "alternatives": 0,
+  "state": "ME"
+ },
+ {
+  "id": "congress-20261129-024458",
+  "state": "MA",
+  "author": "peytonli",
+  "chamber": "congress",
+  "submitted": "2026-11-29T02:44:58Z",
+  "plan": "MA/submissions/congress-20261129-024458.json",
+  "best": [
+   {
+    "kind": "gerrymander",
+    "target": "rep",
+    "margin": 0.0,
+    "county": false,
+    "pp_floor": 0.0,
+    "wins": 2,
+    "rank": 0
+   },
+   {
+    "kind": "gerrymander",
+    "target": "rep",
+    "margin": 0.05,
+    "county": false,
+    "pp_floor": 0.0,
+    "wins": 0,
+    "rank": 0
+   },
+   {
+    "kind": "gerrymander",
+    "target": "rep",
+    "margin": 0.075,
+    "county": false,
+    "pp_floor": 0.0,
+    "wins": 0,
+    "rank": 0
+   },
+   {
+    "kind": "gerrymander",
+    "target": "rep",
+    "margin": 0.1,
+    "county": false,
+    "pp_floor": 0.0,
+    "wins": 0,
+    "rank": 0
+   }
+  ],
+  "alternatives": 0
+ }
+]

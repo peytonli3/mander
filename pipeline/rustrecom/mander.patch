@@ -69,10 +69,10 @@ index a634c0f..a0ddacd 100644
  }
 diff --git a/src/objectives/mander.rs b/src/objectives/mander.rs
 new file mode 100644
-index 0000000..da77373
+index 0000000..99dd446
 --- /dev/null
 +++ b/src/objectives/mander.rs
-@@ -0,0 +1,562 @@
+@@ -0,0 +1,622 @@
 +//! `mander` objective: goal-seeking redistricting scores for the `mander` simulator
 +//! (seats with a durability margin, competitiveness, proportionality, compactness),
 +//! with an optional Polsby-Popper floor and county-split penalty / cap.
@@ -89,6 +89,8 @@ index 0000000..da77373
 +//!   "progress_weight": 0.6,             // seats goal: weight of progress toward the next seat
 +//!   "safety_weight": 0.39,              // seats goal: weight of the safety of won seats
 +//!   "packing_weight": 0.0,              // seats goal: weight of packing in conceded districts
++//!   "unpack_weight": 0.0,               // seats goal: weight of NOT wasting own votes: 1 - mean over won seats of
++//!                                       //   min(surplus beyond threshold + safety_cap, 0.3) / 0.3
 +//!   "packing_cap": 0.30,                //   (opponent share above 50%, counted up to this)
 +//!                                       // (progress + safety + packing weights must be < 1)
 +//!   "band": [0.45, 0.55],               // competitive goal: Dem two-party share band
@@ -102,11 +104,17 @@ index 0000000..da77373
 +//!   "pp_weight": 0.0,                   // adds pp_weight * mean PP to the score
 +//!   "pp_min_weight": 0.0,               // adds pp_min_weight * PP of the least compact district
 +//!   "water_weight": 0.0,                // adds water_weight * (1 - min(crossings, cap) / cap), where
-+//!   "water_cap": 1.0,                   //   cap = water_cap * k (k = districts), at least 1, and
++//!   "water_cap": 1.0,                   //   cap = max(water_cap * k, water_cap_min) (k = districts), at least 1;
++//!   "water_cap_min": 0.0,               //   a floor so maps with few districts still feel the term, and
 +//!                                       // crossings = sum over districts of (land pieces - 1); pieces are
 +//!                                       // connected through edges with shared_perim > 0 only (edges of
 +//!                                       // length 0 are water/synthetic links). 0 = off (no extra work)
 +//!   "county_col": "county",             // optional: integer county id per node (0-based)
++//!   "landmass_col": "landmass",         // optional node attribute: id of the node's landmass (connected land of
++//!                                       // the state); then a district's count is pieces - landmasses it touches,
++//!                                       // i.e. detached pieces on the same landmass (islands cost nothing)
++//!   "water_col": "water",               // optional edge attribute: 1 = boundary through water (a district
++//!                                       // joined only through such edges still counts as crossing water)
 +//!   "split_penalty": 0.0,               // subtracts split_penalty * county splits
 +//!   "max_splits": -1                    // county splits must be <= this (-1 = off)
 +//! }
@@ -150,6 +158,7 @@ index 0000000..da77373
 +    pub safety_weight: f64,
 +    pub packing_weight: f64,
 +    pub packing_cap: f64,
++    pub unpack_weight: f64,
 +    pub band_lo: f64,
 +    pub band_hi: f64,
 +    pub edge_weight: f64,
@@ -164,7 +173,10 @@ index 0000000..da77373
 +    pub pp_min_weight: f64,
 +    pub water_weight: f64,
 +    pub water_cap: f64,
++    pub water_cap_min: f64,
 +    pub county_col: Option<&'static str>,
++    pub water_col: Option<&'static str>,
++    pub landmass_col: Option<&'static str>,
 +    pub split_penalty: f64,
 +    pub max_splits: i64,
 +}
@@ -215,6 +227,7 @@ index 0000000..da77373
 +        safety_weight: f("safety_weight", 0.39),
 +        packing_weight: f("packing_weight", 0.0),
 +        packing_cap: f("packing_cap", 0.30),
++        unpack_weight: f("unpack_weight", 0.0),
 +        band_lo,
 +        band_hi,
 +        edge_weight: f("edge_weight", 0.5),
@@ -229,7 +242,10 @@ index 0000000..da77373
 +        pp_min_weight: f("pp_min_weight", 0.0),
 +        water_weight: f("water_weight", 0.0),
 +        water_cap: f("water_cap", 1.0),
++        water_cap_min: f("water_cap_min", 0.0),
 +        county_col: data.get("county_col").and_then(|v| v.as_str()).map(leak),
++        water_col: data.get("water_col").and_then(|v| v.as_str()).map(leak),
++        landmass_col: data.get("landmass_col").and_then(|v| v.as_str()).map(leak),
 +        split_penalty: f("split_penalty", 0.0),
 +        max_splits: data.get("max_splits").and_then(|v| v.as_i64()).unwrap_or(-1),
 +    })
@@ -244,15 +260,22 @@ index 0000000..da77373
 +    if let Some(c) = data.get("county_col").and_then(|v| v.as_str()) {
 +        cols.push(c.to_string());
 +    }
++    if let Some(c) = data.get("landmass_col").and_then(|v| v.as_str()) {
++        cols.push(c.to_string());
++    }
 +    cols
 +}
 +
 +pub(super) fn required_edge_cols(data: &Value) -> Vec<String> {
-+    vec![data
++    let mut cols = vec![data
 +        .get("shared_perim_col")
 +        .and_then(|v| v.as_str())
 +        .unwrap_or("shared_perim")
-+        .to_string()]
++        .to_string()];
++    if let Some(c) = data.get("water_col").and_then(|v| v.as_str()) {
++        cols.push(c.to_string());
++    }
++    cols
 +}
 +
 +/// Parse columns once and derive each node's total perimeter (outer + incident shared edges).
@@ -261,6 +284,9 @@ index 0000000..da77373
 +        graph.cache_float_col(col);
 +    }
 +    if let Some(c) = p.county_col {
++        graph.cache_int_col(c);
++    }
++    if let Some(c) = p.landmass_col {
 +        graph.cache_int_col(c);
 +    }
 +    let shared = graph
@@ -288,7 +314,8 @@ index 0000000..da77373
 +
 +/// Number of pieces of the district whose nodes carry STAMP id `id`, joined only through edges with a
 +/// shared boundary (shared > 0): its minimum number of water crossings is pieces - 1.
-+fn land_pieces(graph: &Graph, nodes: &[usize], id: u32, shared: &[f64]) -> i64 {
++fn land_pieces(graph: &Graph, nodes: &[usize], id: u32, shared: &[f64], water: Option<&[f64]>,
++               landmass: Option<&Vec<i32>>) -> i64 {
 +    let n_graph = graph.edges_start.len();
 +    STAMP.with(|sc| {
 +        let st = sc.borrow();
@@ -317,14 +344,24 @@ index 0000000..da77373
 +                    let end = if u + 1 < n_graph { graph.edges_start[u + 1] } else { graph.edges.len() };
 +                    for e_idx in start..end {
 +                        let v = graph.edges[e_idx].1;
-+                        if shared[e_idx] > 0.0 && st.0[v] == id && vis.0[v] != vid {
++                        let land = shared[e_idx] > 0.0 && water.map_or(true, |w| w[e_idx] == 0.0);
++                        if land && st.0[v] == id && vis.0[v] != vid {
 +                            vis.0[v] = vid;
 +                            stack.push(v);
 +                        }
 +                    }
 +                }
 +            }
-+            pieces
++            match landmass {
++                // detached pieces only: subtract one piece per landmass the district touches
++                Some(lm) => {
++                    let mut seen: Vec<i32> = nodes.iter().map(|&v| lm[v]).collect();
++                    seen.sort_unstable();
++                    seen.dedup();
++                    pieces - seen.len() as i64 + 1
++                }
++                None => pieces,
++            }
 +        })
 +    })
 +}
@@ -382,7 +419,9 @@ index 0000000..da77373
 +            }
 +        });
 +    }
-+    let pieces = if p.water_weight != 0.0 { land_pieces(graph, nodes, id, shared) } else { 1 };
++    let water = p.water_col.map(|c| graph.edge_attr[c].as_slice());
++    let landmass = p.landmass_col.map(|c| &graph.int_attr[c]);
++    let pieces = if p.water_weight != 0.0 { land_pieces(graph, nodes, id, shared, water, landmass) } else { 1 };
 +    (d, r, a, pr, counts, pieces)
 +}
 +
@@ -554,6 +593,8 @@ index 0000000..da77373
 +        .iter()
 +        .map(|v| if v.0 + v.1 > 0.0 { v.0 / (v.0 + v.1) } else { 0.5 })
 +        .collect();
++    // seats goal: (seats won by the margin, total seats won) are lexicographic levels above the tie-breakers
++    let mut lex: Option<(f64, f64)> = None;
 +    let primary = match p.goal {
 +        ManderGoal::Seats => {
 +            // Wins by the target party with share > 0.5 + margin. Below one seat, two
@@ -566,21 +607,32 @@ index 0000000..da77373
 +            let mut best_loser: f64 = 0.0;
 +            let mut safety_sum = 0.0;
 +            let mut packing_sum = 0.0;
++            let mut won_any = 0.0;
++            let mut surplus_sum = 0.0;
 +            for &s in &shares {
 +                let t = if p.target_rep { 1.0 - s } else { s };
++                if t > 0.5 {
++                    // safety: every seat won, by its overall margin over 50% (capped at margin + safety_cap)
++                    won_any += 1.0;
++                    safety_sum += ((t - 0.5) / (p.margin + p.safety_cap)).min(1.0).sqrt();
++                }
 +                if t > thr {
 +                    wins += 1.0;
-+                    safety_sum += ((t - thr) / p.safety_cap).min(1.0).sqrt();
++                    surplus_sum += ((t - thr - p.safety_cap) / 0.3).clamp(0.0, 1.0);
 +                } else {
 +                    best_loser = best_loser.max(t);
 +                    // packing: how lopsided the conceded district is (opponent share above 50%)
 +                    packing_sum += (((1.0 - t) - 0.5) / p.packing_cap).clamp(0.0, 1.0);
 +                }
 +            }
-+            let safety = if wins > 0.0 { safety_sum / wins } else { 0.0 };
++            let safety = if won_any > 0.0 { safety_sum / won_any } else { 0.0 };
 +            let lost = k as f64 - wins;
 +            let packing = if lost > 0.0 { packing_sum / lost } else { 1.0 };
-+            wins + p.progress_weight * (best_loser / thr) + p.safety_weight * safety + p.packing_weight * packing
++            let unpack = if wins > 0.0 { 1.0 - surplus_sum / wins } else { 1.0 };
++            let any = shares.iter().filter(|&&s| (if p.target_rep { 1.0 - s } else { s }) > 0.5).count() as f64;
++            lex = Some((wins, any));
++            p.progress_weight * (best_loser / thr) + p.safety_weight * safety + p.packing_weight * packing
++                + p.unpack_weight * unpack
 +        }
 +        ManderGoal::Competitive => {
 +            // Each district inside the band is worth between edge_weight (at the band edge) and 1
@@ -631,9 +683,17 @@ index 0000000..da77373
 +        }
 +        ManderGoal::Compact => pp_mean,
 +    };
-+    let cap = (p.water_cap * k as f64).round().max(1.0);
++    let cap = (p.water_cap * k as f64).round().max(p.water_cap_min).max(1.0);
 +    let water = p.water_weight * (1.0 - (crossings as f64).min(cap) / cap);
-+    primary + p.pp_weight * pp_mean + p.pp_min_weight * pp_min + water - p.split_penalty * splits as f64
++    let rest = primary + p.pp_weight * pp_mean + p.pp_min_weight * pp_min + water - p.split_penalty * splits as f64;
++    match lex {
++        // margin > 0: seats won by the margin, then total seats won, then the tie-breakers (all < 1 seat)
++        // margin != 0 (e.g. +10, or -5 = "won or lost by under 5 points"): seats counted at the margin, then actual
++        // seats won, then the tie-breakers (all < 1 seat)
++        Some((wins, any)) if p.margin != 0.0 => wins + (any + rest) / (k as f64 + 1.0),
++        Some((wins, _)) => wins + rest,
++        None => rest,
++    }
 +}
 diff --git a/src/objectives/mod.rs b/src/objectives/mod.rs
 index b172266..87cc4bf 100644

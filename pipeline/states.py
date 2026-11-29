@@ -57,18 +57,25 @@ STATES = {
             # tidy_weights). The cap must exceed typical random plans' crossings (NY U.S. House: ~38 for 26
             # districts), or the term gives no pull. All fractional terms together stay below 1, so a seat is
             # never traded away.
-            "seat_weights": {"progress": 0.35, "safety": 0.25, "packing": 0.14, "water": 0.25, "water_cap": 2.0},
+            "seat_weights": {"progress": 0.35, "safety": 0.25, "packing": 0.14, "water": 0.25, "water_cap": 2.0,
+                             "water_cap_min": 30},
             # final tidy-up of every selected gerrymander (and the tie-breaker when selecting): seats
             # first, then safety of won seats traded against compactness -- mean PP and the PP of the
             # least compact district -- so a map well above its floor isn't left needlessly ragged.
             # The weights keep the fractional part below 1, so a seat is never traded away.
-            "tidy_weights": {"safety": 0.4, "pp_min": 0.3, "pp_mean": 0.25, "water": 0.25, "water_cap": 2.0},
+            # water_cap_min: the crossing cap never drops below this, so maps with few districts (Maine: 2) still
+            # feel each crossing (a cap of 2 x districts = 4 would let 13 crossings go unpenalized)
+            "tidy_weights": {"safety": 0.4, "pp_min": 0.3, "pp_mean": 0.25, "water": 0.25, "water_cap": 2.0,
+                             "water_cap_min": 30},
             # near-optimal alternatives kept per gerrymander setting (the viewer's "1 of N" arrows): same seats,
             # tidy value within value_slack of the best, and at least min_difference of residents in a
             # different district from every map already kept; at most `max` maps including the best
             # base_slack: how close other map kinds must be to their best -- compact: mean PP within 2%
             # (county-following: same number of splits too); competitive: score within 0.5 (about half a
             # fully competitive district); proportional: within 0.1 seats of mean gap
+            # quick run after a user submission: settings within these thresholds of the site's best (see
+            # optimize.closest_settings): at most `seats` margin seats short, or tied with a tie-breaker gap <= `value`
+            "submission_followup": {"seats": 1, "value": 0.05},
             # min_pp_ratio: an alternative's mean PP must be at least this fraction of the best map's
             "alternatives": {"max": 5, "value_slack": 0.05, "min_difference": 0.15, "min_pp_ratio": 0.85,
                              "base_slack": {"compact": 0.02, "competitive": 0.5, "proportional": 0.1}},
@@ -84,7 +91,13 @@ STATES = {
             "gerry_restarts": 4,  # sweeps per gerrymander setting (partisan random starts; see optimize.py)
             # durability margins for gerrymanders, in two-party share above 50% (0 = maximize seats;
             # 0.025 / 0.05 / 0.075 / 0.10 = seats won by a margin of 5 / 10 / 15 / 20+ points)
-            "margins": [0.0, 0.025, 0.05, 0.075, 0.10],
+            # -0.025 ("-5"): districts the party wins or loses by under 5 points (they flip in a good year for it);
+            # then actual seats won, then the tie-breakers
+            "margins": [-0.025, 0.0, 0.025, 0.05, 0.075, 0.10],
+            # maps with few districts: fewer margin settings (+15 / +20 rarely differ from +10 there)
+            "small_margins": {"max_seats": 4, "margins": [-0.025, 0.0, 0.05, 0.10]},
+            # the water-crossing term only where the precinct graph has water links (else it is pure overhead)
+            "water_min_links": 10,
             # compactness floors: none, plus these fractions of the most compact map found
             "pp_floor_fractions": [0.5, 0.7, 0.9],
             "county_region_weight": 1.0,  # region-aware ReCom surcharge for county lines
@@ -157,6 +170,12 @@ STATES["NY"] = {
     # NYT's New York City precincts leave gaps along streets, highways and parks (neighbors don't touch),
     # so precinct shapes are rebuilt from the Census land blocks assigned to them (votes unchanged).
     "precinct_shapes": "blocks",
+    # lakes inside precincts are filled, and inland water blocks (up to 5 km²: rivers, channels, lakes, coves)
+    # go to the precinct they border most, so district lines show on rivers (as on official maps)
+    "fill_holes": True,
+    "inland_water_km2": 5,
+    # boundaries shorter than 1% of the smaller unit's perimeter are corner contacts, not adjacency
+    "corner_fraction": 0.01,
     "water_contiguity_m": 2_000,
     # and every connection the enacted plans themselves rely on (they are legally contiguous)
     "enacted_contiguity": True,
@@ -229,7 +248,8 @@ def _state(name, fips, abbr, crs, pop, chambers, ensemble, **extra):
         },
         "official_parser": "fec",
         "official_results_source": "FEC, Official 2024 Presidential General Election Results",
-        "precinct_shapes": "blocks", "fill_holes": True, "water_contiguity_m": 2_000, "enacted_contiguity": True,
+        "precinct_shapes": "blocks", "fill_holes": True, "inland_water_km2": 5, "corner_fraction": 0.01,
+        "water_contiguity_m": 2_000, "enacted_contiguity": True,
         "ensemble": {"n_plans": 1000, "engine": "rust", "chains": 16, **ensemble},
         "optimize": {**STATES["NC"]["optimize"], "steps": {ch: 200_000 for ch in chambers}},
         "chambers": chambers, **extra,
@@ -244,16 +264,23 @@ def _chamber(label, seats, plan, enacted, source, baf, member, tol, strict=False
 _BEF118 = "Census Bureau block equivalency file, 118th Congress (plans as submitted by the state)"
 _BEF22 = "Census Bureau block equivalency file, 2022 state legislative districts (as submitted by the state)"
 
-# Maine (U.S. House only, see below): NYT results are by town (AP township results). Contiguity: congressional districts "compact and
+# Maine: NYT results are by town (AP township results). Contiguity: congressional districts "compact and
 # contiguous" (21-A MRSA sec. 1206); legislative districts "functionally contiguous" (sec. 1206-A);
 # contiguity by water is accepted (island towns).
 STATES["ME"] = _state("Maine", "23", "ME", "EPSG:26919", 1_362_359, {
     "congress": _chamber("U.S. House", 2, "2021 congressional plan (first used 2022)", "2021-09-29", _BEF118, _CD118,
                          r"23_ME_CD118\.txt$", 0.01, strict=True),
-    # Legislature left out: NYT's Maine data is by town (493 units), and legislative districts split cities
-    # such as Portland and Lewiston, so whole-town districts can't represent them (34 of 35 Senate districts
-    # survive). Needs precinct-level data for the split cities.
-}, {"congress": {"burn_in": 2_000, "thin": 200, "seed": 21}})
+    "senate": _chamber("ME Senate", 35, "2021 Senate plan (first used 2022)", "2021-09-29", _BEF22, _SLDU22,
+                       r"23_ME_SLDU22\.txt$", 0.05),
+    "house": _chamber("ME House", 151, "2021 House plan (first used 2022)", "2021-09-29", _BEF22, _SLDL22,
+                      r"23_ME_SLDL22\.txt$", 0.05),
+}, {"congress": {"burn_in": 2_000, "thin": 200, "seed": 21}, "senate": {"burn_in": 9_600, "thin": 1_600, "seed": 22},
+    "house": {"burn_in": 25_000, "thin": 5_000, "seed": 23}},
+    # NYT's Maine data is by town (493 units), and legislative districts split cities such as Portland and
+    # Lewiston: towns the enacted plans divide are split along district lines (Census blocks), with their votes
+    # estimated by population share (marked in the viewer). Units are named after Census county subdivisions.
+    split_by_plans=True, unit_label="town")
+STATES["ME"]["sources"]["cousub"] = "https://www2.census.gov/geo/tiger/TIGER2020/COUSUB/tl_2020_23_cousub.zip"
 
 # Massachusetts: plans join Martha's Vineyard and Nantucket to Cape Cod (water contiguity in practice).
 STATES["MA"] = _state("Massachusetts", "25", "MA", "EPSG:26986", 7_029_917, {

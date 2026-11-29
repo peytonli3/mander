@@ -208,4 +208,5 @@ export interface PlanFile {
   seats: number;
   n_precincts: number;
   assignment: number[]; // per precinct, in precincts.json order; 0 = unassigned
+  author?: string; // display name, for submissions
 }

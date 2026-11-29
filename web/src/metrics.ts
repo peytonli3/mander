@@ -37,6 +37,8 @@ export interface PlanContext {
   elen: Float64Array;
   county: Int32Array; // county index per precinct
   nCounties: number;
+  land: Uint8Array; // 1 = edge joins land pieces (a shared boundary not through water)
+  landmass: Int32Array; // connected land of each precinct (mainland, each island)
 }
 
 export function makeContext(d: StateData): PlanContext {
@@ -68,8 +70,13 @@ export function makeContext(d: StateData): PlanContext {
   const counties = [...new Set(p.county)].sort();
   const index = new Map(counties.map((c, i) => [c, i]));
   const county = Int32Array.from(p.county, (c) => index.get(c)!);
+  const land = Uint8Array.from(d.graph, ([, , l], k) => (l > 0 && !d.water.has(k) ? 1 : 0));
+  const lp = Int32Array.from({ length: p.n }, (_, i) => i);
+  const lf = (x: number): number => { while (lp[x] !== x) { lp[x] = lp[lp[x]]; x = lp[x]; } return x; };
+  d.graph.forEach(([a, b], k) => { if (land[k]) { const x = lf(a), y = lf(b); if (x !== y) lp[x] = y; } });
+  const landmass = Int32Array.from({ length: p.n }, (_, i) => lf(i));
   return { n: p.n, pop: p.pop, dem: p.dem, rep: p.rep, total: p.total, tp, dem50, demSw, area: p.area, outer: p.outer_len, ea, eb, elen,
-    county, nCounties: counties.length };
+    county, nCounties: counties.length, land, landmass };
 }
 
 export interface PlanResult {
@@ -193,4 +200,75 @@ export function median(values: ArrayLike<number>): number {
   const s = Array.from(values).sort((a, b) => a - b);
   const m = s.length;
   return m % 2 ? s[(m - 1) / 2] : (s[m / 2 - 1] + s[m / 2]) / 2;
+}
+
+/** Weights of the tie-breaker among gerrymanders with the same seats (pipeline/states.py "tidy_weights"). */
+export interface TidyWeights { safety: number; pp_min: number; pp_mean: number; water: number; water_cap: number; water_cap_min: number }
+export const DEFAULT_TIDY: TidyWeights = { safety: 0.4, pp_min: 0.3, pp_mean: 0.25, water: 0.25, water_cap: 2, water_cap_min: 30 };
+
+/** Detached pieces per district (index = district): land pieces beyond one per landmass the district touches,
+ *  i.e. parts of the same mainland or island joined only across open water. Islands cost nothing. */
+export function detachedByDistrict(ctx: PlanContext, assign: ArrayLike<number>, seats: number): Int32Array {
+  const parent = Int32Array.from({ length: ctx.n }, (_, i) => i);
+  const find = (x: number): number => { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
+  for (let k = 0; k < ctx.ea.length; k++) {
+    const a = ctx.ea[k], b = ctx.eb[k];
+    if (ctx.land[k] && assign[a] && assign[a] === assign[b]) { const x = find(a), y = find(b); if (x !== y) parent[x] = y; }
+  }
+  const pieces = Array.from({ length: seats + 1 }, () => new Set<number>());
+  const masses = Array.from({ length: seats + 1 }, () => new Set<number>());
+  for (let i = 0; i < ctx.n; i++) {
+    const d = assign[i];
+    if (!d) continue;
+    pieces[d].add(find(i));
+    masses[d].add(ctx.landmass[i]);
+  }
+  return Int32Array.from(pieces, (s, d) => s.size - masses[d].size);
+}
+
+/** Total detached pieces of a plan (see detachedByDistrict). */
+export function waterCrossings(ctx: PlanContext, assign: ArrayLike<number>): number {
+  let seats = 0;
+  for (let i = 0; i < ctx.n; i++) seats = Math.max(seats, assign[i]);
+  return detachedByDistrict(ctx, assign, seats).reduce((a, b) => a + b, 0);
+}
+
+export interface GerryKey { wins: number; winsAny: number; value: number; safety: number; ppMin: number; ppMean: number; crossings: number }
+
+/** Compare two gerrymander keys: seats won by the margin, then total seats won, then the tie-breaker. > 0: a is better. */
+export function compareKeys(a: GerryKey, b: GerryKey): number {
+  return a.wins - b.wins || a.winsAny - b.winsAny || (Math.abs(a.value - b.value) < 1e-9 ? 0 : a.value - b.value);
+}
+
+/** Ranking key of a gerrymander, as in pipeline/metrics.py gerry_key: seats won by more than `margin`, then the
+ *  tie-breaker value (safety of won seats, least-compact and mean Polsby-Popper, water crossings). 2024 result. */
+export function gerryKey(ctx: PlanContext, assign: ArrayLike<number>, seats: number, target: "dem" | "rep",
+  margin: number, w: TidyWeights = DEFAULT_TIDY): GerryKey {
+  const r = evaluatePlan(ctx, assign, seats, makeShares0(ctx));
+  const thr = 0.5 + margin;
+  let wins = 0, winsAny = 0, safe = 0, ppMin = Infinity, ppSum = 0;
+  for (let d = 1; d <= seats; d++) {
+    const s = r.share[d];
+    const t = target === "dem" ? s : 1 - s;
+    if (t > thr) wins++;
+    // safety: every seat won, by its overall margin over 50% (capped at margin + 10 points)
+    if (t > 0.5) { winsAny++; safe += Math.sqrt(Math.min((t - 0.5) / (margin + 0.1), 1)); }
+    ppMin = Math.min(ppMin, r.pp[d]);
+    ppSum += r.pp[d];
+  }
+  const safety = winsAny ? safe / winsAny : 0;
+  const ppMean = ppSum / seats;
+  const crossings = waterCrossings(ctx, assign);
+  const cap = Math.max(1, Math.round(w.water_cap * seats), w.water_cap_min);
+  const value = w.safety * safety + w.pp_min * ppMin + w.pp_mean * ppMean + w.water * (1 - Math.min(crossings, cap) / cap);
+  return { wins, winsAny, value, safety, ppMin, ppMean, crossings };
+}
+
+let shares0Cache: { ctx: PlanContext; shares: Float64Array } | null = null;
+function makeShares0(ctx: PlanContext): Float64Array {
+  if (shares0Cache?.ctx === ctx) return shares0Cache.shares;
+  const shares = new Float64Array(ctx.n);
+  for (let i = 0; i < ctx.n; i++) shares[i] = ctx.tp[i] > 0 ? ctx.dem[i] / ctx.tp[i] : NaN;
+  shares0Cache = { ctx, shares };
+  return shares;
 }

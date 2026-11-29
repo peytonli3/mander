@@ -15,6 +15,9 @@ export interface Precincts {
   total: number[];
   outer_len: number[];
   area: number[];
+  estimated?: number[]; // pids whose votes are estimated (a reporting unit split between districts)
+  names?: string[]; // display names (town-level data, e.g. Maine)
+  unit_label?: string; // "precinct" (default) or "town"
 }
 
 export interface Chamber {
@@ -33,6 +36,7 @@ export interface StateData {
   precincts: Precincts;
   enacted: Record<string, Chamber>;
   graph: Edge[];
+  water: Set<number>; // graph edge indices whose boundary runs through water (water_edges.json)
 }
 
 export async function getJSON<T>(url: string): Promise<T> {
@@ -46,12 +50,14 @@ export function dataUrl(code: string, file: string): string {
 }
 
 export async function loadState(code: string): Promise<StateData> {
-  const [precincts, enacted, graph] = await Promise.all([
+  const [precincts, enacted, graph, water] = await Promise.all([
     getJSON<Precincts>(dataUrl(code, "precincts.json")),
     getJSON<Record<string, Chamber>>(dataUrl(code, "enacted.json")),
     getJSON<Edge[]>(dataUrl(code, "graph.json")),
+    fetch(dataUrl(code, "water_edges.json")).then((r) =>
+      r.ok && (r.headers.get("content-type") ?? "").includes("json") ? (r.json() as Promise<number[]>) : []),
   ]);
-  return { code, precincts, enacted, graph };
+  return { code, precincts, enacted, graph, water: new Set(water) };
 }
 
 /** Two-party Dem share per precinct after a uniform swing (fraction, e.g. 0.02). NaN if no votes. */
