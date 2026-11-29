@@ -89,3 +89,180 @@ so the precinct graph adds (1) edges between precincts facing each other across 
 Lower Manhattan and Staten Island), and (3) one synthetic edge for an isolated precinct (Suffolk).
 Corner/point contacts do not count. These edges have no shared boundary, so they add nothing to
 district perimeters.
+
+## Rules shared by states built from Census blocks (all states after North Carolina)
+
+- **Precinct shapes** are rebuilt as the union of the Census 2020 land blocks assigned to each NYT precinct
+  (votes unchanged), so precincts tile all land and only open water separates them. Holes inside a precinct
+  (lakes, unassigned slivers) are filled.
+- **Inland water:** Census water blocks of up to 5 km² (rivers, ponds, small lakes) join the precinct they share
+  the longest boundary with, so a river between two towns is split along its course and counts as land for
+  adjacency and perimeter. Larger water stays open water.
+- **Corner contact:** a shared border shorter than both 1% of the smaller unit's perimeter and 200 m is treated
+  as a corner (point) contact and does not make two precincts neighbors; Census lines rarely meet exactly where
+  four units touch.
+- **Water contiguity:** precincts facing each other across open water within 2 km, with no other precinct
+  between, are neighbors (no shared boundary, so nothing is added to district perimeters). Every connection an
+  enacted plan relies on is added too (a detached piece of an enacted district is linked to the rest at the
+  closest pair of precincts), plus one synthetic edge for any otherwise isolated precinct.
+- **Detached pieces:** a district whose land parts connect only across open water counts one "detached piece"
+  per extra part; the optimizer's tie-breaker discourages them (rivers and small lakes count as land).
+- **Plans:** Census block equivalency files as submitted by the states; districts are rebuilt from whole
+  precincts (each precinct goes to the district holding most of its population), except where noted.
+- **Statewide totals** are checked against the FEC's certified 2024 presidential results.
+
+## Maine (ME)
+
+| what | URL | notes |
+|---|---|---|
+| town results + 2024 votes | https://int.nyt.com/newsgraphics/elections/map-data/2024/national/ME-precincts-with-results.geojson.gz | NYT data is by town (AP township results), 493 towns and unorganized territories. |
+| town names | https://www2.census.gov/geo/tiger/TIGER2020/COUSUB/tl_2020_23_cousub.zip | Census county subdivisions, for display names. |
+| U.S. House plan | `cd118.zip` (member `23_ME_CD118.txt`) | 2021 plan (first used 2022). |
+| ME Senate, ME House plans | `sldu_2022.zip`, `sldl_2022.zip` (members `23_ME_SLDU22.txt`, `23_ME_SLDL22.txt`) | 2021 plans (first used 2022). |
+
+Contiguity: congressional districts "compact and contiguous" (21-A MRSA sec. 1206); legislative districts
+"functionally contiguous" (sec. 1206-A); island towns join across water. Towns that an enacted plan divides
+(Portland, Lewiston, Auburn and others) are split along the district lines using Census blocks, giving 638 units;
+each part's votes are estimated from the town's by population share and marked as estimated in the viewer.
+Ward-level results would replace the estimates (see TODO.md).
+
+## Massachusetts (MA)
+
+| what | URL | notes |
+|---|---|---|
+| precincts + 2024 votes | https://int.nyt.com/newsgraphics/elections/map-data/2024/national/MA-precincts-with-results.geojson.gz | 2,374 precincts. |
+| U.S. House plan | `cd118.zip` (member `25_MA_CD118.txt`) | 2021 plan (Ch. 83, Acts of 2021). |
+| MA Senate, MA House plans | `sldu_2022.zip`, `sldl_2022.zip` | 2021 plans (Ch. 82, Acts of 2021). |
+
+Contiguity: the enacted plans join Martha's Vineyard and Nantucket to Cape Cod across water; the 2 km water rule
+plus the enacted-plan links cover this.
+
+## Pennsylvania (PA)
+
+| what | URL | notes |
+|---|---|---|
+| precincts + 2024 votes | https://int.nyt.com/newsgraphics/elections/map-data/2024/national/PA-precincts-with-results.geojson.gz | 9,144 precincts. |
+| U.S. House plan | `cd118.zip` (member `42_PA_CD118.txt`) | 2022 plan chosen by the Pennsylvania Supreme Court (*Carter v. Chapman*). |
+| PA Senate, PA House plans | `sldu_2022.zip`, `sldl_2022.zip` | 2022 plans of the Legislative Reapportionment Commission. |
+
+Contiguity: "compact and contiguous territory" (*League of Women Voters v. Commonwealth*, 2018; Pa. Const. art. II
+sec. 16 for the legislature).
+
+## States set up, enacted maps pending build (MI, WI, TX, CT, HI, AK, WA)
+
+Configured in `pipeline/states.py`; each gets a full section here once built and checked.
+- **Michigan:** U.S. House 2021 plan (cd118); Senate is the 2024 remedial "Crane A1" plan (first used 2026),
+  made into a block file by `pipeline/prep/prep_mi_senate.py` from the commission's shapefile (saved by hand from
+  michigan.gov/micrc; blocks outside the five redrawn counties keep their 2022 district); House 2024 plan
+  (sldl24). Islands join their own county; the Mackinac Bridge is an explicit link.
+- **Texas:** U.S. House PLANC2333 (2025); the block file must be downloaded by hand (the server cuts automated
+  downloads short).
+- **Connecticut:** results by town; counties replaced by the nine planning regions (Census 2022 county
+  equivalents) for county-split counts; towns split by enacted plans as in Maine.
+- **Alaska:** precinct results from the Division of Elections (`ENRbyPrecinct.csv`, saved by hand), with absentee,
+  early and questioned ballots reported per House district allocated to precincts by
+  `pipeline/prep/prep_ak.py` (each precinct's reported share plus one uniform shift per district; statewide totals
+  exact: Harris 140,026, Trump 184,458); precinct shapes from the Division's 2022 precinct layer
+  (maps.commerce.alaska.gov). Senate districts are lettered A-T (read as 1-20). Water contiguity 20 km.
+- **Washington:** "legislature" plan (sldu24, 49 districts, two House members each nested); 12 ferry links
+  (RCW 44.05.090 allows ferry contiguity).
+- **Wisconsin, Hawaii:** standard sources (cd118; Wisconsin legislature sldu24/sldl24, Hawaii 2022 files).
+
+## States not yet built: plans in force for 2026 (research 2026-11-29)
+
+Planning notes for the states after Washington, alphabetically. Each state still gets its contiguity law and
+plan files checked against primary sources when it is built; entries marked **verify** rest on news reports
+only. Defaults unless noted: precincts and votes from the NYT file (all states covered; New England by town);
+U.S. House plan from the Census 118th Congress block equivalency file (`cd118`, plans first used 2022), or
+`cd119` for states that redrew before 2024; legislative plans from the Census 2024 files (`sldu24`/`sldl24`)
+where the state changed them for 2024, otherwise the 2022 files. Corner contact never counts; water
+contiguity follows the New York rule (open water within 2 km, plus every connection an enacted plan uses).
+
+### U.S. House: maps redrawn since 2024 (not in any Census file)
+
+| state | plan used Nov. 2026 | file | notes |
+|---|---|---|---|
+| California (52) | AB 604, Proposition 50 (approved 2025-11-04) | AB 604 block equivalency file: Statewide Database (statewidedatabase.org) or sdmg.senate.ca.gov | Federal court denied a preliminary injunction; used for 2026 (districts seated Jan. 2027). |
+| Florida (28) | 2026 plan EOGPCRP2026 (SB 8-D, Special Session D, passed 2026-04-29) | `EOGPCRP2026.txt` block equivalency file, edr.state.fl.us 2026 redistricting page | Leon County court (May 26) and Florida Supreme Court (June 10, 6-1) declined to block; Fair Districts merits case pending. |
+| Louisiana (6) | SB 121 (signed after 2026-05-29), after *Louisiana v. Callais* (2026-04-29) | legislature's block file (**find**) | One majority-Black district instead of two. **Verify** it was used in November (the spring primary was suspended for the redraw). |
+| Ohio (15) | Ohio Redistricting Commission plan, 2025-10-31 | "October 31 2025 CD BAF.xlsx" (Commission maps page; also Secretary of State Directive 2025-55) | Bipartisan commission vote; no live challenge. |
+| Tennessee (9) | 2026 plan (special session, signed 2026-05-07) | legislature's block file (**find**) | Splits Shelby County (Memphis) three ways; federal panel allowed it (July 2026); used from the Aug. 6 primary. |
+| Texas (38) | PLANC2333 (H.B. 4, 2025) | `planc2333_blk.zip` (manual download still needed) | Supreme Court stayed (Dec. 2025) and later reversed the injunction; used for 2026. |
+| Utah (4) | Court-ordered plaintiffs' Map 1 (Judge Gibson, 2025-11-10, with a Nov. 24 tweak) | court/Lt. Governor's block file (**find**) | Utah Supreme Court dismissed the appeal (Feb. 2026); federal panel declined to block. Creates a Salt Lake County Democratic seat. |
+| Alabama (7) | **2023 legislative plan** (Livingston 3), reinstated by the Supreme Court stay of 2026-06-02 | Alabama Reapportionment Office block file (**find**); not the Census files (they hold the court's remedial plan) | The court's 2024 remedial plan with two Black-opportunity districts was vacated after *Callais*; retrial set for 2027. |
+
+### U.S. House: redraws that did not take effect for 2026
+- **Missouri:** the 2025 map (HB 1) was barred by the Missouri Supreme Court pending referendum (Sept. 2026;
+  the U.S. Supreme Court declined three times to intervene) and rejected by voters on 2026-11-03 (Proposition A,
+  about 62% no). The **2022 map** (cd118) stays.
+- **Virginia:** voters approved the redistricting amendment on 2026-04-21, but the Virginia Supreme Court struck it
+  down on 2026-05-08 (4-3). The **2021 court-drawn map** (cd118) stays.
+- **Indiana** (Senate rejected a redraw, Dec. 2025), **Georgia** (no redraw for 2026; Governor says Callais
+  requires new maps before 2028), **Colorado** (ballot measures struck by the state supreme court), **Maryland**
+  (ballot measure for 2028 maps): no change for 2026.
+
+### Legislatures: changes since the Census 2024 files
+- **Alabama Senate:** the 2021 legislative plan, reinstated by the Eleventh Circuit (2026-05-28) after a court
+  remedial plan (Nov. 2025) had changed Districts 25 and 26 (Montgomery). Check which plan the Census 2024 file
+  holds (2021 plan expected).
+- **Mississippi:** court-ordered 2025 changes (two Senate, one House majority-Black district; DeSoto, Hattiesburg,
+  Chickasaw areas) used in the Nov. 2025 special elections; the Supreme Court later vacated the order (May 2026,
+  **verify**). No legislative election in 2026; show the plan currently in force (2025 remedial) and get its block
+  file from the Mississippi Standing Joint Legislative Committee on Reapportionment (**find**).
+- **North Dakota, Louisiana:** Voting Rights Act cases remanded after *Callais*; no changes found for 2026.
+- **Odd-year legislatures** (no 2026 legislative election; show the current plan): Louisiana, Mississippi,
+  New Jersey, Virginia.
+
+### Data quirks to expect
+- **Single-district U.S. House** (optimizer skips; legislature only): Delaware, North Dakota, South Dakota,
+  Vermont, Wyoming (Alaska already built).
+- **Multi-member or nested legislative districts:** Arizona (2 House members per district), Idaho (seats A/B),
+  Maryland (3-member House districts and subdistricts), New Jersey (2 Assembly members per district), North Dakota
+  and South Dakota (2 House members, some subdistricts), Vermont (multi-member Senate and House), New Hampshire
+  (400-seat House with multi-member and floterial districts: uint16 path and floterials need design work),
+  West Virginia (2-member Senate districts). Shown as enacted districts; seat counts per district differ.
+- **Nebraska:** unicameral, 49 seats.
+- **Water and islands to check at build time:** Florida (Keys, barrier islands), Louisiana (coast and marsh),
+  Maryland and Virginia (Chesapeake Bay, Eastern Shore), Delaware, New Jersey, Rhode Island (Block Island,
+  Aquidneck), South Carolina and Georgia (sea islands), Mississippi and Alabama (Gulf islands), Ohio (Lake Erie
+  islands), Minnesota (Lake of the Woods Northwest Angle), Vermont (Lake Champlain islands), California (Channel
+  Islands), Oregon (Columbia River).
+- **Explicit point-contiguity bans** to cite where found (Iowa Code 42.4: "areas which meet only at the points of
+  adjoining corners are not contiguous"); our corner rule already treats corners as not contiguous everywhere.
+
+Sources: [NCSL mid-decade tracker](https://www.ncsl.org/redistricting-and-census/changing-the-maps-tracking-mid-decade-redistricting),
+[Ballotpedia, Redistricting ahead of the 2026 elections](https://ballotpedia.org/Redistricting_ahead_of_the_2026_elections),
+[Votebeat on *Callais*](https://www.votebeat.org/national/2026/04/29/louisiana-v-callais-redistricting-voting-rights-act-racial-partisan-gerrymandering/),
+[Roll Call, Alabama stay](https://rollcall.com/2026/06/02/supreme-court-allows-alabama-to-use-new-congressional-map/),
+[Utah News Dispatch](https://utahnewsdispatch.com/2025/11/24/judge-orders-tweak-utah-congressional-map-lawmakers-argue-for-stay/),
+[KUER, Utah Supreme Court](https://www.kuer.org/politics-government/2026-02-20/utah-supreme-court-redistricting-new-utah-map),
+[Jurist, Texas](https://www.jurist.org/news/2026/04/supreme-court-reinstates-texas-congressional-map-previously-rejected-over-racial-gerrymandering/),
+[Florida EDR 2026 redistricting](https://www.edr.state.fl.us/Content/redistricting/2026redistricting/index.cfm),
+[WUSF, Florida Supreme Court](https://www.wusf.org/politics-issues/2026-06-11/florida-supreme-court-rejects-challenge-new-redistricting-map),
+[Louisiana Illuminator](https://lailluminator.com/2026/05/29/litigation-looms-as-louisiana-legislature-approves-new-congressional-map/),
+[AP via WTOP, Tennessee](https://wtop.com/national/2026/05/tennessee-redistricting-plan-splits-memphis-neighbors-and-reshapes-midterms-as-other-states-follow/),
+[St. Louis Public Radio, Missouri Prop A](https://stlpr.org/government-politics-issues/2026-11-03/missouri-voters-reject-proposition-a-congressional-redistricting-map),
+[CNBC, Virginia](https://www.cnbc.com/2026/04/22/virginia-election-results-redistricting-congress-democrats.html),
+[Statewide Database (California)](https://statewidedatabase.org/),
+[Redistricting Data Hub, Ohio 2025](https://redistrictingdatahub.org/wp-content/uploads/2025/11/readme_oh_cong_adopted_2025.txt),
+[Alabama Governor, Senate special primary](https://governor.alabama.gov/newsroom/2026/05/governor-ivey-celebrates-another-court-victory-in-states-redistricting-battle-calls-special-primary-election-for-alabama-drawn-state-senate-map/),
+[Mississippi Today, 2025 remedial maps](https://mississippitoday.org/2025/05/09/federal-court-approves-mississippi-legislative-redistricting-special-elections-will-proceed/).
+
+## Extra elections (data views only)
+
+Shown with the viewer's "Votes shown" selector; the optimizer, ensembles and metrics table always use the 2024
+presidential results. Built by `pipeline/elections.py <STATE> <id>`, which writes
+`web/public/data/<STATE>/election_<id>.json` and lists the race in `elections.json`.
+
+| state | race | source | method |
+|---|---|---|---|
+| NC | U.S. Senate 2026 (Cooper–Whatley) | NC State Board of Elections, `results_pct_20261103.zip` (https://s3.amazonaws.com/dl.ncsbe.gov/ENRS/2026_11_03/results_pct_20261103.zip; file dated 2026-11-13); precinct polygons `SBE_PRECINCTS_20260824.zip` (https://s3.amazonaws.com/dl.ncsbe.gov/ShapeFiles/Precinct/) | 34 counties report early votes (and some mail and provisional ballots) by early-voting site: 1,178,342 of 4,222,304 votes, allocated to their county's precincts (reported share plus a uniform shift, exact county totals). Votes then split over Census blocks by population and summed into the map's 2024 precincts. One precinct without a polygon (Henderson "CV", 440 votes) is shared over its county. Totals match the certified statewide counts (Cooper 2,480,640, Whatley 1,648,870). Replace with the precinct-sorted file (`results_precinct_sort`) when the Board publishes it. |
+| MA | U.S. Senate 2026 (Markey–Deaton) | Secretary of the Commonwealth, https://electionstats.state.ma.us/elections/view/173531/ (precinct CSV) | Massachusetts counts every ballot in its home precinct; precincts join the map's by town, ward and precinct. Sub-precincts ("13A", Chicopee "6AN") fold into their precinct; Boston 1-15 (new) is shared over Ward 1, Newburyport 1-P over its ward. Total excludes blanks (2,698,238). |
+| ME | U.S. Senate 2026 (Jackson–Collins) | Maine Secretary of State, "US Senate - FINAL.xlsx" (town tabulation, saved by hand to `data/raw/ME/2026/us_senate_2026.xlsx`; the site refuses automated downloads) | First-choice votes (the race ended in round one). The map's units are AP reporting units (towns with the townships that vote in them), so each row joins the unit of its lead town ("Ashland/T11 R4 WELS" → Ashland) by name within its county; 17 townships, plantations and tribal voting districts that AP files under another code are paired by hand (`me_sen2026`). Towns split by district lines share their votes over their parts by 2024 votes. Overseas ballots (4,823, statewide only) and two rows with no unit (T22 MD, Moxie Gore: 12 votes) are allocated statewide. Totals match the state's (Jackson 379,629, Collins 338,596). |
+
+Not yet available (checked 2026-11-29):
+- **Pennsylvania governor 2026 (Shapiro–Garrity):** no statewide precinct file; the Department of State publishes
+  county totals, and precinct results are in 67 county reports in different formats. Wait for a compiled source
+  (e.g. OpenElections or the Redistricting Data Hub).
+- **New York governor 2026 (Hochul–Blakeman):** New York has no 2026 U.S. Senate race. Election-district results
+  come from the county boards (NYC Board of Elections after certification); no statewide file yet.

@@ -30,6 +30,22 @@ export interface Chamber {
   district: number[]; // pid -> district number (1-based)
 }
 
+/** An extra election offered as a data view (elections.json); the optimizer and ensembles use 2024 only. */
+export interface ElectionMeta {
+  id: string;
+  label: string; // e.g. "U.S. Senate 2026"
+  dem_name: string;
+  rep_name: string;
+  file: string;
+}
+
+export interface ElectionVotes {
+  dem: number[];
+  rep: number[];
+  total: number[];
+  note?: string;
+}
+
 export type Edge = [number, number, number]; // pid_a, pid_b, shared length (m); 0 = synthetic
 
 export interface StateData {

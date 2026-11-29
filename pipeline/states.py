@@ -59,14 +59,16 @@ STATES = {
             # never traded away.
             "seat_weights": {"progress": 0.35, "safety": 0.25, "packing": 0.14, "water": 0.25, "water_cap": 2.0,
                              "water_cap_min": 30},
-            # final tidy-up of every selected gerrymander (and the tie-breaker when selecting): seats
-            # first, then safety of won seats traded against compactness -- mean PP and the PP of the
-            # least compact district -- so a map well above its floor isn't left needlessly ragged.
-            # The weights keep the fractional part below 1, so a seat is never traded away.
+            # final tidy-up of every selected gerrymander (and the tie-breaker when selecting): seats first, then
+            # safety of won seats traded against compactness, scored as a share of the most compact map's ("relative",
+            # see metrics.absolute_tidy), so it is on the same 0-1 scale as safety: the least compact quarter of
+            # districts and the least compact district first, then all districts (cheap smoothing elsewhere, e.g.
+            # borders between packed city districts), then detached pieces. The weights keep the fractional part
+            # below 1, so a seat is never traded away.
             # water_cap_min: the crossing cap never drops below this, so maps with few districts (Maine: 2) still
             # feel each crossing (a cap of 2 x districts = 4 would let 13 crossings go unpenalized)
-            "tidy_weights": {"safety": 0.4, "pp_min": 0.3, "pp_mean": 0.25, "water": 0.25, "water_cap": 2.0,
-                             "water_cap_min": 30},
+            "tidy_weights": {"relative": True, "safety": 0.2, "pp_mean": 0.25, "pp_min": 0.15, "pp_all": 0.10,
+                             "water": 0.2, "water_cap": 2.0, "water_cap_min": 30},
             # near-optimal alternatives kept per gerrymander setting (the viewer's "1 of N" arrows): same seats,
             # tidy value within value_slack of the best, and at least min_difference of residents in a
             # different district from every map already kept; at most `max` maps including the best
@@ -328,14 +330,14 @@ def _ens(seats, seed):
 # the Independent Citizens Redistricting Commission: U.S. House "Chestnut" (2021); House "Motown Sound FC E1"
 # (2024 remedial plan for the Detroit area, Agee v. Benson); Senate "Crane A1" (2024 remedial plan, first used
 # 2026): not in the Census files, so its block file is made from the commission's shapefile by
-# pipeline/prep_mi_senate.py (data/raw/MI/baf_senate.zip; the shapefile was downloaded by hand).
+# pipeline/prep/prep_mi_senate.py (data/raw/MI/baf_senate.zip; the shapefile was downloaded by hand).
 STATES["MI"] = _state("Michigan", "26", "MI", "EPSG:3078", 10_077_331, {
     "congress": _chamber("U.S. House", 13, "2021 congressional plan (\"Chestnut\", MICRC)", "2021-12-28", _BEF118, _CD118,
                          r"26_MI_CD118\.txt$", 0.01, strict=True),
     "senate": _chamber("MI Senate", 38, "2024 Senate plan (\"Crane A1\", MICRC remedial plan)", "2024-06-26",
                        "Michigan Independent Citizens Redistricting Commission, remedial State Senate shapefile "
                        "(blocks by representative point; unchanged districts from the 2022 Census file)",
-                       "local:prep_mi_senate.py", None, 0.05),
+                       "local:prep/prep_mi_senate.py", None, 0.05),
     "house": _chamber("MI House", 110, "2024 House plan (\"Motown Sound FC E1\", MICRC remedial plan)", "2024-03-27",
                       _BEF24, _SLDL24, r"26_MI_SLDL24\.txt$", 0.05),
 }, _ens(13, 51), island_same_county=True,
@@ -433,7 +435,7 @@ STATES["WA"] = _state("Washington", "53", "WA", "EPSG:26910", 7_705_281, {
 # water (Hickel v. Southeast Conference, 1992), so water contiguity reaches 20 km here, plus the enacted plans'
 # own links. Each Senate district is two House districts (sec. 6); Senate letters A-T are numbered 1-20. The U.S.
 # House seat is at-large (no ensembles or optimization). No NYT file: results from the Division of Elections, with
-# district-level absentee, early and questioned ballots allocated to precincts (pipeline/prep_ak.py).
+# district-level absentee, early and questioned ballots allocated to precincts (pipeline/prep/prep_ak.py).
 STATES["AK"] = _state("Alaska", "02", "AK", "EPSG:3338", 733_391, {
     "congress": _chamber("U.S. House", 1, "At-large district", "1959-01-03", _BEF118, _CD118, r"02_AK_CD118\.txt$",
                          0.01, strict=True),
@@ -453,4 +455,19 @@ STATES["AK"] = _state("Alaska", "02", "AK", "EPSG:3338", 733_391, {
                 "ballots are shared statewide the same way. District and statewide totals are exact; precinct "
                 "figures are estimates.",
         "tooltip": "Votes estimated: includes a share of its House district's absentee, early and questioned ballots."})
-STATES["AK"]["sources"]["precincts"] = "local:prep_ak.py"
+STATES["AK"]["sources"]["precincts"] = "local:prep/prep_ak.py"
+
+# Florida: legislative districts of "contiguous, overlapping or identical territory" (Fla. Const. art. III sec. 16);
+# the Florida Supreme Court reads contiguity as no part isolated from the rest by another district, with point
+# (corner) contact not enough and water allowed (islands, the Keys) (In re Senate Joint Resolution 1176, 2012), so
+# rook adjacency with the corner rule, 2 km water contiguity plus the enacted plans' links. U.S. House: the 2026
+# mid-decade plan EOGPCRP2026 (SB 8-D, Special Session D, April 2026), in force for 2026 after the Leon County
+# court and the Florida Supreme Court declined to block it; EDR plain block file. Legislature: 2022 plans.
+STATES["FL"] = _state("Florida", "12", "FL", "EPSG:3087", 21_538_187, {
+    "congress": _chamber("U.S. House", 28, "2026 congressional plan (EOGPCRP2026, SB 8-D)", "2026-04-29",
+                         "Florida Office of Economic and Demographic Research, EOGPCRP2026 block equivalency file",
+                         "https://www.edr.state.fl.us/Content/redistricting/2026redistricting/EOGPCRP2026.txt",
+                         None, 0.01, strict=True),
+    "senate": _chamber("FL Senate", 40, "2022 Senate plan (SJR 100)", "2022-02-03", _BEF22, _SLDU22, r"12_FL_SLDU22\.txt$", 0.05),
+    "house": _chamber("FL House", 120, "2022 House plan (SJR 100)", "2022-02-03", _BEF22, _SLDL22, r"12_FL_SLDL22\.txt$", 0.05),
+}, _ens(28, 111))

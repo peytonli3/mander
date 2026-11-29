@@ -9,25 +9,21 @@ Open work, roughly in priority order within each section. Done items are removed
   gerrymander, refine, merge and ensemble stats for ME, MA, NC (3 chambers), PA, NY (`queue_lowq`). Then check
   which settings lost seats at the new levels and give those states a fresh search pass.
 
-- **New York U.S. House full run** (merged units, current weights; the unpack term lost the A/B 10-16).
-- **New states, enacted maps only** (queued after cleanup): MI, WI, TX, CT, HI, WA; then the rest alphabetically.
-  Missing inputs:
+- **New states, enacted maps only**: MI, WI, CT, HI, AK, WA built; Florida set up and ready (`queue_fl.sh`), starts only on an explicit go-ahead;
+  TX waits for its file; then the rest alphabetically, using the 2026 plan research in DATA_SOURCES.md ("States not yet built"). Missing inputs:
   - Texas PLANC2333 block file (`planc2333_blk.zip`, data.capitol.texas.gov): the server cuts automated
     downloads short. Download it by hand to `data/raw/TX/baf_congress.zip`.
-  - Michigan Senate: done from the commission's shapefile (`pipeline/prep_mi_senate.py`).
-  - Alaska: done from Division of Elections results (`pipeline/prep_ak.py`, district-level ballots allocated to
-    precincts with a uniform shift). Precinct shapes are the 2022 ones (JBER No. 2 merged into No. 1). Western
-    Aleutians cross the 180th meridian and may draw on the far side of the map.
-- **Search experiments** (PA D gerrymanders, queued after cleanup): spread, smooth, soft seats, targeted pairs
+  - Block files still to find: Alabama 2023 congressional plan, Louisiana SB 121, Tennessee 2026, Utah court map,
+    Mississippi 2025 legislative remedial plans.
+  - Alaska: Western Aleutians cross the 180th meridian and may draw on the far side of the map.
+- **Search experiments** (PA D gerrymanders; second batch running): spread, smooth, soft seats, targeted pairs
   (`focus`), targeted pairs + staged population tolerance (`--loose-tol 0.2`), basin hopping (`--hops 3`), each
-  against current weights. Test binary: `~/.local/bin/rustrecom-test` (`$RUSTRECOM`); with the new terms off it
-  gives byte-identical plans. Adopt winners into `pipeline/rustrecom/mander.patch` and the main binary.
-- **Cleanup under the new ranking** (total seats second, safety by overall margin over 50%), after New York:
-  Maine and Massachusetts get a new pass plus tidy-up, refinement of every map (alternatives too) and merge;
-  Pennsylvania and all three NC chambers get tidy-up, refinement and merge. Known symptom it should fix: MA
-  D +15, counties kept, wins 8 seats by 15+ with the ninth district at only 52%.
-- **Commit and push** everything since the last push (water and landmass rules, corner rule, coarsening,
-  submissions, notices, ranking change, Maine town names), then open the PR into `main` (title/body drafted).
+  against current weights. Test binary: `~/.local/bin/rustrecom-test` (`$RUSTRECOM`). Adopt winners into
+  `pipeline/rustrecom/mander.patch` and the main binary.
+- **Extra elections** (viewer data views, `pipeline/elections.py`): NC, MA and ME U.S. Senate 2026 done.
+  Pennsylvania governor and New York governor 2026 wait for a compiled precinct source. NC: switch to the
+  precinct-sorted file when the State Board publishes it (no early-vote allocation needed then).
+- **Open the PR** into `main` once the re-polish is committed.
 
 ## States
 
@@ -71,11 +67,10 @@ Open work, roughly in priority order within each section. Done items are removed
 
 ## Viewer
 
-- **Browser optimizer ("Optimize this map")**, all on the visitor's own computer, nothing to host:
-  1. one Web Worker per CPU core (parallel restarts);
-  2. rank exactly like the site (margin seats, then total seats, then the tidy tie-breaker);
-  3. port the precinct-level polish (`refine.py`);
-  4. compile the scorer (or the whole step) to WebAssembly.
+- **Browser optimizer ("Optimize this map")**: now parallel (one worker per core), staged population balancing,
+  the site's compactness levels, the site's ranking in a final polish with single-precinct border moves. Still
+  short of the pipeline on seats in a short run (NC D 50%: 8 seats in 60 s from one search vs the site's 10); next:
+  merged-unit search (`--coarsen`), and compiling the scorer to WebAssembly.
 - **Public submissions** once the site is deployed: the "Submit to site" button only works on the local dev
   server; a deployed static site needs a submission system (until then: download the plan file and send it).
 - **Show detached pieces on the map** in Draw mode (highlight the parts of a district joined only across open

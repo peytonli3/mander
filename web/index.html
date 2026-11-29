@@ -37,9 +37,9 @@
               <h2><label for="pp-floor">Compactness floor</label><span id="pp-floor-label" class="value"></span></h2>
               <input type="range" id="pp-floor" min="0" max="0" step="1" value="0" />
               <div class="range-ends"><span>no limit</span><span id="pp-floor-max"></span></div>
-              <h2 class="sub-h"><span>Maximize seats won by
+              <h2 class="sub-h"><span>Maximize seats won in 2024 by
                 <span class="info" tabindex="0" role="button" aria-label="About seat safety"
-                  data-tip="Any: maximize seats won by any margin. +5 to +20: maximize the number of seats won by more than that margin (Harris minus Trump, or the reverse); other seats may still be won by less, they just don&#39;t count toward the goal. In reach: maximize the seats the party would win in a 5-point better year, each district counted by its chance of a win (a district right at the line counts half, one 2 points past it about 0.84), so maps don&#39;t park districts at the line. Then: seats won now, counted the same way (expected seats), then safer seats, compactness and fewer detached pieces. Other settings: actual seats won second."></span></span></h2>
+                  data-tip="Seats are counted at the 2024 presidential result (Harris vs. Trump). Any: maximize seats won by any margin. +5 to +20: maximize the number of seats won by more than that margin (Harris minus Trump, or the reverse); other seats may still be won by less, they just don&#39;t count toward the goal. In reach: maximize the seats the party would win in a 5-point better year, each district counted by its chance of a win (a district right at the line counts half, one 2 points past it about 0.84), so maps don&#39;t park districts at the line. Then (all settings): seats actually won, then safer seats, compactness and fewer detached pieces."></span></span></h2>
               <div class="seg small" id="margin-buttons" role="radiogroup" aria-label="Seat safety">
                 <button type="button" role="radio" data-margin="-0.025">In reach</button>
                 <button type="button" role="radio" data-margin="0">Any</button>
@@ -105,7 +105,7 @@
           <p class="planline" id="draw-status"></p>
           <div id="draw-table"></div>
           <h2 class="sub-h"><span>Optimize this map <span class="info" tabindex="0" role="button" aria-label="About optimizing"
-            data-tip="Runs a search in your browser, starting from your drawing. It first fills in unassigned precincts, reattaches stray pieces and moves border precincts until every district is within the population tolerance, then repeatedly merges two neighboring districts and re-splits them (ReCom short bursts), keeping the best map for the goal: most seats won by the chosen margin; ties go to progress toward the next seat, safer won seats and packed lost seats. The result is one undoable step."></span></span></h2>
+            data-tip="Runs several searches in parallel in your browser (one per processor core), starting from your drawing, and keeps the best. It fills in unassigned precincts and reattaches stray pieces, then repeatedly merges two neighboring districts and re-splits them (ReCom short bursts). Population is balanced gradually, as in the site's own optimizer: the search starts with a loose population limit that tightens in stages to the real one, so a rough drawing is balanced while it improves. Goal: most seats won by the chosen margin at the chosen compactness level (the same levels as the View tab: shares of the most compact map found, measured on the least compact quarter of districts); ties go to progress toward the next seat, safer won seats and packed lost seats. The last quarter of the time polishes the best map with the site's own ranking (safety against compactness) and single-precinct border moves that straighten borders. The result is one undoable step."></span></span></h2>
           <div class="seg small" id="opt-target">
             <button type="button" role="radio" data-target="dem">Most D seats</button>
             <button type="button" role="radio" data-target="rep">Most R seats</button>
@@ -118,9 +118,11 @@
             <button type="button" role="radio" data-margin="0.075">+15</button>
             <button type="button" role="radio" data-margin="0.1">+20</button>
           </div>
-          <div class="seg small" id="opt-floor">
-            <button type="button" role="radio" data-floor="start">At least as compact as drawn</button>
-            <button type="button" role="radio" data-floor="0">Any shape</button>
+          <div class="seg small" id="opt-floor" aria-label="Compactness level">
+            <button type="button" role="radio" data-floor="0">No limit</button>
+            <button type="button" role="radio" data-floor="1">Level 1</button>
+            <button type="button" role="radio" data-floor="2">Level 2</button>
+            <button type="button" role="radio" data-floor="3">Level 3</button>
           </div>
           <div class="seg small" id="opt-time">
             <button type="button" role="radio" data-seconds="30">30 s</button>
@@ -136,6 +138,15 @@
           <h2 class="metrics-h"><span>Metrics <span id="metrics-info"></span></span></h2>
           <div id="seat-hero"></div>
           <div id="placement"></div>
+        </section>
+
+        <section id="election-section" hidden>
+          <h2>
+            <span><label for="election">Votes shown</label>
+              <span class="info" tabindex="0" role="button" aria-label="About the votes shown"
+                data-tip="Which election's votes color the map and decide the district results, hovers and seat counts. Other races are mapped onto the same precincts through Census blocks; votes reported only by county or early-voting site are estimated (see the data notes). The metrics table, the random-plan comparisons and the optimized maps always use the 2024 presidential results, and Draw mode switches back to them."></span></span>
+          </h2>
+          <select id="election" aria-label="Election shown"></select>
         </section>
 
         <section>
@@ -167,7 +178,7 @@
       <div id="tooltip" role="status" hidden></div>
       <div id="brush-cursor" hidden></div>
       <div id="draw-chip" hidden></div>
-      <button type="button" id="user-maps" title="Maps drawn by users that beat the site's best">★ User maps</button>
+      <button type="button" id="user-maps" hidden title="Maps drawn by users that beat the site's best">★ User maps</button>
       <div id="notice" role="dialog" aria-modal="true" aria-labelledby="notice-title" hidden>
         <div class="notice-box">
           <h2 id="notice-title"></h2>

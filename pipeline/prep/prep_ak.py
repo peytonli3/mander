@@ -17,7 +17,7 @@ every pool's totals exact. JBER No. 2 (18-556, split from JBER No. 1 in 2024) ha
 into JBER No. 1 (18-555).
 
 Writes data/raw/AK/precincts.geojson.gz and data/raw/AK/allocation.csv (per precinct: reported and allocated votes).
-usage: python pipeline/prep_ak.py
+usage: python pipeline/prep/prep_ak.py
 """
 import gzip
 import json
@@ -30,42 +30,14 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "pipeline"))
+from elections import allocate  # noqa: E402
+
 RAW = ROOT / "data/raw/AK"
 LAYER = ("https://maps.commerce.alaska.gov/server/rest/services/Govt_Related/Govt_House_and_Senate_Districts/"
          "MapServer/4/query")
 MERGE = {"18-556": "18-555"}
-
-
-def largest_remainder(x, total):
-    base = np.floor(x).astype(int)
-    short = int(total) - int(base.sum())
-    if short > 0:
-        base[np.argsort(-(x - base))[:short]] += 1
-    return base
-
-
-def allocate(dem_p, rep_p, oth_p, pool_d, pool_r, pool_o):
-    """Allocate a pool of (D, R, other) votes to precincts with reported votes (dem_p, rep_p, oth_p)."""
-    two = dem_p + rep_p
-    if pool_d + pool_r > 0 and two.sum() > 0:
-        a = (pool_d + pool_r) * two / two.sum()
-        s = np.where(two > 0, dem_p / np.maximum(two, 1), dem_p.sum() / two.sum())
-        lo, hi = -1.0, 1.0
-        for _ in range(60):  # uniform shift: allocated Dem votes are increasing in it
-            mid = (lo + hi) / 2
-            if (a * np.clip(s + mid, 0, 1)).sum() < pool_d:
-                lo = mid
-            else:
-                hi = mid
-        share = np.clip(s + (lo + hi) / 2, 0, 1)
-        d = largest_remainder(a * share, pool_d)
-        r = largest_remainder(a * (1 - share), pool_r)
-    else:
-        d = r = np.zeros(len(dem_p), dtype=int)
-    tot = dem_p + rep_p + oth_p
-    o = largest_remainder(pool_o * tot / tot.sum(), pool_o) if pool_o and tot.sum() else np.zeros(len(dem_p), dtype=int)
-    return d, r, o
 
 
 def main():

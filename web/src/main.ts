@@ -6,13 +6,13 @@ import { Protocol } from "pmtiles";
 import "./style.css";
 import { DEM, LEGEND_MAX, LEGEND_MIN, REP, legendGradientCss, shareColorExpression } from "./colors";
 import { dataUrl, getJSON, loadState, precinctShares, statewideShare } from "./data";
-import type { StateData } from "./data";
+import type { ElectionMeta, ElectionVotes, Precincts, StateData } from "./data";
 import { histogramSvg, loadEnsemble, percentileOfPlan, planAssignment, planAtPercentile } from "./ensemble";
 import type { Ensemble, EnsembleStats } from "./ensemble";
 import { OPT_KINDS, choiceLabel, findPlan, findPlans, floorLevels, forgetOptimized, loadOptimized, optAssignment } from "./optimized";
 import type { OptChoice, OptEntry, Optimized } from "./optimized";
 import { COMPETITIVE_HI, COMPETITIVE_LO, DEFAULT_TIDY, compareKeys, detachedByDistrict, evaluatePlan, gerryKey, makeContext, median, percentileOf } from "./metrics";
-import type { PlanContext, PlanResult } from "./metrics";
+import type { GerryKey, PlanContext, PlanResult, TidyWeights } from "./metrics";
 import { DISTRICT_PALETTE, Drawing, UNASSIGNED_COLOR, adjacency, colorDistricts, decodePlan, encodePlan } from "./draw";
 import type { Adjacency, PlanFile } from "./draw";
 import type { OptInput, OptMessage } from "./optimize.worker";
@@ -57,6 +57,16 @@ let swing = 0; // fraction
 let shares: Float64Array;
 let ctx: PlanContext;
 let shares0: Float64Array; // zero swing, for comparisons with the (zero-swing) ensemble
+// votes shown on the map, in hovers and seat counts: 2024 president (data.precincts) or an extra election;
+// the metrics table, ensembles, optimizer and Draw comparisons always use 2024
+const BASE_ELECTION = "pres2024";
+let electionId = BASE_ELECTION;
+let electionList: ElectionMeta[] = [];
+const electionCache = new Map<string, ElectionVotes>();
+let vp: Precincts;
+let ctxView: PlanContext;
+let sharesView0: Float64Array;
+let candNames = { dem: "Harris", rep: "Trump" };
 let result: PlanResult | null = null;
 
 const planMode: Record<string, PlanMode> = {};
@@ -94,8 +104,8 @@ let shownColor = new Int32Array(0); // feature-state "c" cache
 let pieces: Int32Array = new Int32Array(0);
 let pendingPlan: { state: string; chamber: string; code: string } | null = null; // from a #plan= link
 // optimizing a drawn plan (Web Worker)
-const optSettings = { target: "dem" as "dem" | "rep", margin: 0, floor: "start" as "start" | 0, seconds: 30 };
-let optWorker: Worker | null = null;
+const optSettings = { target: "dem" as "dem" | "rep", margin: 0, floor: 0, seconds: 30 }; // floor: index into the site's levels
+let optWorkers: Worker[] | null = null; // one per parallel search while optimizing
 let optOriginal: Uint16Array | null = null;
 let estimatedPids = new Set<number>(); // precincts whose votes are estimated
 
@@ -368,7 +378,7 @@ const STATE_LAYERS = ["precinct-fill", "hover-fill", "precinct-lines", "district
 
 function removeStateLayers() {
   ++viewGen; // stop pending retries for the state being left
-  if (optWorker) finishOptimizing(null);
+  if (optWorkers) finishOptimizing(null);
   if (drawing) {
     drawing = false;
     painting = false;
@@ -464,6 +474,12 @@ function setupState(d: StateData) {
   ctx = makeContext(data);
   shares0 = precinctShares(p, 0);
   shares = shares0;
+  electionId = BASE_ELECTION;
+  vp = p;
+  ctxView = ctx;
+  sharesView0 = shares0;
+  candNames = { dem: "Harris", rep: "Trump" };
+  void loadElectionList(d.code);
   for (const k of Object.keys(data.enacted)) {
     planMode[k] = "enacted";
     planPct[k] = 50;
@@ -491,6 +507,49 @@ function setupState(d: StateData) {
   });
 }
 
+async function loadElectionList(code: string) {
+  const sel = $<HTMLSelectElement>("election");
+  electionList = [];
+  $("election-section").hidden = true;
+  try {
+    const r = await fetch(dataUrl(code, "elections.json"));
+    if (r.ok && (r.headers.get("content-type") ?? "").includes("json")) electionList = await r.json();
+  } catch { /* no extra elections */ }
+  if (code !== STATE || !electionList.length) return;
+  sel.innerHTML = `<option value="${BASE_ELECTION}">President 2024 (Harris–Trump)</option>` +
+    electionList.map((e) => `<option value="${esc(e.id)}">${esc(e.label)} (${esc(e.dem_name)}–${esc(e.rep_name)})</option>`).join("");
+  sel.value = BASE_ELECTION;
+  $("election-section").hidden = false;
+}
+
+/** Show another election's votes on the map, hovers and seat counts (not the metrics table). */
+async function setElection(id: string) {
+  const p = data.precincts;
+  const code = STATE;
+  if (id === BASE_ELECTION) {
+    vp = p;
+    ctxView = ctx;
+    sharesView0 = shares0;
+    candNames = { dem: "Harris", rep: "Trump" };
+  } else {
+    const meta = electionList.find((e) => e.id === id);
+    if (!meta) return;
+    let v = electionCache.get(`${code}/${id}`);
+    if (!v) {
+      v = await getJSON<ElectionVotes>(dataUrl(code, meta.file));
+      electionCache.set(`${code}/${id}`, v);
+    }
+    if (code !== STATE) return;
+    vp = { ...p, dem: v.dem, rep: v.rep, total: v.total };
+    ctxView = makeContext({ ...data, precincts: vp });
+    sharesView0 = precinctShares(vp, 0);
+    candNames = { dem: meta.dem_name, rep: meta.rep_name };
+  }
+  electionId = id;
+  $<HTMLSelectElement>("election").value = id;
+  recompute();
+}
+
 function renderSwingLabel() {
   $("swing-label").textContent =
     swing === 0 ? "none" : swing > 0 ? `D +${(swing * 200).toFixed(1)} margin` : `R +${(-swing * 200).toFixed(1)} margin`;
@@ -504,6 +563,9 @@ function onSwing() {
 }
 
 function wireControls() {
+  $<HTMLSelectElement>("election").addEventListener("change", (e) => {
+    void setElection((e.target as HTMLSelectElement).value);
+  });
   const slider = $<HTMLInputElement>("swing");
   slider.addEventListener("input", () => {
     // the slider is a margin swing (Harris minus Trump, in points); a margin swing of m points
@@ -663,7 +725,7 @@ function addLayers() {
 // ------------------------------------------------------------------ plan selection
 
 function setView(v: View) {
-  if (optWorker && v !== view) finishOptimizing(null); // switching chamber stops the optimizer
+  if (optWorkers && v !== view) finishOptimizing(null); // switching chamber stops the optimizer
   view = v;
   for (const b of document.querySelectorAll<HTMLButtonElement>("#view-buttons button")) {
     b.setAttribute("aria-checked", String(b.dataset.view === v));
@@ -690,6 +752,7 @@ function setView(v: View) {
         if (o.meta.n_precincts !== data.precincts.n) { staleData(); return; }
         optimized = o;
         refreshPlan();
+        renderOptControls(); // compactness levels for "Optimize this map"
       })
       .catch((err) => {
         console.error(err);
@@ -756,9 +819,9 @@ function refreshPlan(forceIndex?: number) {
 
 function recompute() {
   const p = data.precincts;
-  shares = swing === 0 ? shares0 : precinctShares(p, swing);
+  shares = swing === 0 ? sharesView0 : precinctShares(vp, swing);
   const assign = currentAssignment();
-  result = assign ? evaluatePlan(ctx, assign, data.enacted[view].seats, shares) : null;
+  result = assign ? evaluatePlan(ctxView, assign, data.enacted[view].seats, shares) : null;
   if (map?.getSource(SRC)) {
     for (let i = 0; i < p.n; i++) {
       let v = drawing && colorBy === "precinct" ? shares[i]
@@ -818,10 +881,10 @@ interface MetricRow {
 function describeOpt(e: OptEntry): string {
   switch (e.kind) {
     case "gerrymander":
-      return `most ${e.target === "rep" ? "Republican" : "Democratic"} seats found` +
+      return `most ${e.target === "rep" ? "Republican" : "Democratic"} seats found at the 2024 result` +
         `${(e.margin ?? 0) > 0 ? `, maximizing seats won by more than ${Math.round((e.margin ?? 0) * 200)} points`
           : (e.margin ?? 0) < 0 ? `, maximizing seats won or lost by fewer than ${Math.round(-(e.margin ?? 0) * 200)} points` : ""}` +
-        `${e.pp_floor ? `, mean Polsby–Popper ≥ ${e.pp_floor.toFixed(3)}` : ", no compactness limit"}` +
+        `${e.pp_floor ? `, compactness (least compact quarter of districts) ≥ ${e.pp_floor.toFixed(3)}` : ", no compactness limit"}` +
         `${e.county ? ", keeping counties mostly whole" : ""}`;
     case "proportional":
       return `seats that track the vote: across uniform swings of ±${Math.round((e.swing_range ?? 0.06) * 100)} points, ` +
@@ -844,7 +907,7 @@ const METRICS: MetricRow[] = [
   { label: "Mean–median", stat: "mean_median", value: (r) => r.meanMedian, fmt: (x) => `${signedPts(x)} pts`, hint: "Median district Harris share minus the mean district share. > 0 favors Democrats.", rel: "percentile" },
   { label: "Partisan bias at 50%", stat: "bias", value: (r) => r.bias, fmt: (x) => `${signedPts(x)}%`, hint: "Democratic seat share minus 50% after a uniform swing to a tied statewide vote. > 0 favors Democrats.", rel: "percentile" },
   { label: "Competitive districts", stat: "competitive", value: (r) => r.competitive, fmt: (x) => `${Math.round(x)}`, hint: "Districts with a Harris two-party share between 45% and 55%.", rel: "percentile" },
-  { label: "Seats across ±5-pt swings", stat: "swing_seats", value: (r) => r.swingSeats, fmt: (x) => x.toFixed(1), hint: "Democratic seats averaged over uniform swings from 5 points toward Republicans to 5 points toward Democrats (0.5-point steps).", rel: "percentile" },
+  { label: "Expected seats", stat: "expected_seats", value: (r) => r.expectedSeats, fmt: (x) => x.toFixed(1), hint: "Democratic seats with each district counted by its chance of a Democratic win: a district at 50–50 counts half, one 2 points ahead about 0.84, one 5 points ahead about 0.99.", rel: "percentile" },
   { label: "Compactness (Polsby–Popper)", stat: "pp_mean", value: (r) => r.ppMean, fmt: (x) => x.toFixed(3), hint: "Compactness 4π·area/perimeter² (1 = circle), averaged over the least compact quarter of districts. Small number: share of the most compact plan found.", rel: "best" },
   { label: "County splits", stat: "county_splits", value: (r) => r.countySplits, fmt: (x) => `${Math.round(x)}`, hint: "For each county, the number of districts it is divided among, minus one; summed over counties.", rel: "none" },
 ];
@@ -904,15 +967,19 @@ function renderPlanSection() {
   }
   $("ensemble-box").hidden = false;
   $("ens-count").textContent = `${int(st.n_plans)} random plans`;
-  $("hist").innerHTML = histogramSvg(st, { enacted: plans[0][1].demSeats, shown: plans[1]?.[1].demSeats });
+  // The histogram counts seats at the 2024 result, so it is hidden while another election's votes are shown.
+  const base = electionId === BASE_ELECTION;
+  ($("ensemble-box").querySelector(".hist-head") as HTMLElement).hidden = !base;
+  $("hist").hidden = !base;
+  $("hist").innerHTML = base ? histogramSvg(st, { enacted: plans[0][1].demSeats, shown: plans[1]?.[1].demSeats }) : "";
   if (mode === "ensemble") {
-    const sw = st.swing_seats?.[ensembleIndex];
+    const ex = (st.expected_seats ?? st.swing_seats)?.[ensembleIndex];
     $("pct-label").textContent = `${ordinal(planPct[view])} · D ${st.dem_seats[ensembleIndex]} seats`;
     $("pct-info").innerHTML = info(
       "Random plans are sorted by Democratic seats at the 2024 result. Plans with the same number of seats are " +
-      "ordered by Democratic seats averaged over uniform swings from 5 points toward Republicans to 5 points toward " +
-      "Democrats (0.5-point steps), so the slider moves from the least to the most Democratic-leaning plans." +
-      (sw !== undefined ? ` This plan: ${sw.toFixed(1)} seats averaged over those swings.` : ""),
+      "ordered by expected Democratic seats (each district counted by its chance of a Democratic win), so the " +
+      "slider moves from the least to the most Democratic-leaning plans." +
+      (ex !== undefined && st.expected_seats ? ` This plan: ${ex.toFixed(1)} expected seats.` : ""),
       "About the percentile slider");
   }
   $("hist-info").innerHTML = info(
@@ -971,7 +1038,9 @@ function renderSeatHero(seats: number) {
   const which = drawing ? `Your plan${empty ? ` · ${empty} district${empty > 1 ? "s" : ""} not drawn yet` : ""}`
     : planMode[view] === "ensemble" && ensembleIndex >= 0 ? `Random plan #${ensembleIndex + 1}`
     : planMode[view] === "optimized" && optIndex >= 0 ? `Optimized: ${choiceLabel(optChoice[view])}` : "Enacted plan";
-  const at = swing === 0 ? "2024 result" : `${$("swing-label").textContent} swing`;
+  const race = electionId === BASE_ELECTION ? "2024 presidential result"
+    : `${electionList.find((e) => e.id === electionId)?.label ?? electionId} result`;
+  const at = swing === 0 ? race : `${race}, ${$("swing-label").textContent} swing`;
   const dw = (d / seats) * 100;
   $("seat-hero").innerHTML = `
     <div class="hero-row" role="img" aria-label="${d} Democratic and ${r} Republican seats of ${seats}">
@@ -1058,7 +1127,7 @@ function renderOptimizedControls(show: boolean) {
 }
 
 function voteRowsStatewide(state: number): string {
-  const p = data.precincts;
+  const p = vp;
   let tp = 0, total = 0;
   for (let i = 0; i < p.n; i++) {
     tp += p.dem[i] + p.rep[i];
@@ -1068,11 +1137,10 @@ function voteRowsStatewide(state: number): string {
 }
 
 function renderSummary() {
-  const p = data.precincts;
-  const state = statewideShare(p, shares);
+  const state = statewideShare(vp, shares);
   const rows = Object.entries(data.enacted).map(([key, ch]) => {
     const isCurrent = key === view && result;
-    const s = isCurrent ? result! : evaluatePlan(ctx, ch.district, ch.seats, shares);
+    const s = isCurrent ? result! : evaluatePlan(ctxView, ch.district, ch.seats, shares);
     const which = !isCurrent ? "enacted" : drawing ? "your plan"
       : planMode[key] === "ensemble" && ensembleIndex >= 0 ? `random #${ensembleIndex + 1}`
       : planMode[key] === "optimized" && optIndex >= 0 ? `optimized: ${choiceLabel(optChoice[key])}` : "enacted";
@@ -1113,8 +1181,22 @@ function voteRows(dem: number, rep: number, total: number, swung: boolean, note 
       `<span${cls}>${int(votes)}</span><span${cls}>${pct(votes / total, digits)}</span>`;
   };
   const text = swung ? `Votes estimated with ${$("swing-label").textContent} swing; % of all votes cast.` : "% of all votes cast.";
-  return `<div class="tt-votes">${row("Harris (D)", DEM, dem, dem > rep)}${row("Trump (R)", REP, rep, rep > dem)}</div>` +
+  return `<div class="tt-votes">${row(`${candNames.dem} (D)`, DEM, dem, dem > rep)}${row(`${candNames.rep} (R)`, REP, rep, rep > dem)}</div>` +
     (note ? `<div class="muted tt-note">${text}</div>` : "");
+}
+
+/** Tooltip rows comparing the shown election with 2024 (only when another election's votes are shown): the
+ *  how far the two-party margin moved since the 2024 presidential race, as a colored "D+3.1" / "R+1.2". `ids`: the precincts making up the area. */
+function shiftRows(ids: Iterable<number>): string {
+  if (electionId === BASE_ELECTION) return "";
+  const a = data.precincts, b = vp;
+  let d0 = 0, r0 = 0, d1 = 0, r1 = 0;
+  for (const i of ids) { d0 += a.dem[i]; r0 += a.rep[i]; d1 += b.dem[i]; r1 += b.rep[i]; }
+  if (!(d0 + r0 > 0) || !(d1 + r1 > 0)) return "";
+  const dm = ((d1 - r1) / (d1 + r1) - (d0 - r0) / (d0 + r0)) * 100;
+  if (Math.abs(dm) < 0.05) return `<span>Shift since 2024</span><span>none</span>`;
+  const [party, color] = dm > 0 ? ["D", DEM] : ["R", REP];
+  return `<span>Shift since 2024</span><span style="color:${color};font-weight:700">${party}+${Math.abs(dm).toFixed(1)}</span>`;
 }
 
 function onHover(e: MapLayerMouseEvent) {
@@ -1124,8 +1206,24 @@ function onHover(e: MapLayerMouseEvent) {
   map.getCanvas().style.cursor = "default";
   const assign = currentAssignment();
   let html: string;
-  if (drawing && assign) {
+  if (drawing && assign && colorBy !== "precinct" && assign[pid]) {
+    // while drawing, colored by district: the whole district under the cursor and its vote totals
+    const d = assign[pid], dr = drawings.get(view)!, p = data.precincts;
+    setHoverPrecinct(null);
+    const ids: number[] = [];
+    let dem = 0, rep = 0, total = 0;
+    for (let i = 0; i < assign.length; i++) if (assign[i] === d) { ids.push(i); dem += p.dem[i]; rep += p.rep[i]; total += p.total[i]; }
+    setLit(`draw${d}:${dr.count[d]}:${dr.pop[d]}`, () => ids);
+    const st = drawStats(d);
+    const sw = swing !== 0 && dem + rep > 0;
+    html = `<div class="tt-title">District ${d}</div>
+      ${sw ? voteRows(st.share * (dem + rep), (1 - st.share) * (dem + rep), total, true) : voteRows(dem, rep, total, false)}
+      <div class="tt-grid"><span>Population</span><span>${int(st.pop)} (${signedPct(st.dev)})</span>
+        <span>Precincts</span><span>${int(ids.length)}</span></div>
+      <div class="muted tt-note">Under the cursor: ${unitTitle(pid, p.county_names[p.county[pid]] ?? p.county[pid], precinctName(pid))}. Right-click to paint with district ${d}.</div>`;
+  } else if (drawing && assign) {
     // while drawing: the precinct under the cursor and its district; the selected district stays outlined
+    setLit("", () => []);
     setHoverPrecinct(pid);
     const p = data.precincts;
     const county = p.county_names[p.county[pid]] ?? p.county[pid];
@@ -1149,18 +1247,21 @@ function onHover(e: MapLayerMouseEvent) {
       return out;
     });
     const share = result.share[d];
+    const members: number[] = [];
+    if (electionId !== BASE_ELECTION) for (let i = 0; i < assign.length; i++) if (assign[i] === d) members.push(i);
     html = `
       <div class="tt-title">${esc(ch.label)} district ${d}</div>
       ${voteRows(result.dem[d], result.votes[d] - result.dem[d], result.allVotes[d], swing !== 0)}
       <div class="tt-grid">
         <span>Population</span><span>${int(result.pop[d])}</span>
         <span>Competitive</span><span>${share >= COMPETITIVE_LO && share <= COMPETITIVE_HI ? "yes (45–55%)" : "no"}</span>
+        ${shiftRows(members)}
       </div>`;
   } else {
     setHighlight([]);
     setHoverPrecinct(pid);
     setLit(`p${pid}`, () => [pid]);
-    const p = data.precincts;
+    const p = vp;
     const share = shares[pid];
     const tp = p.dem[pid] + p.rep[pid];
     const county = p.county_names[p.county[pid]] ?? p.county[pid];
@@ -1171,6 +1272,7 @@ function onHover(e: MapLayerMouseEvent) {
       <div class="tt-grid">
         <span>All candidates</span><span>${int(p.total[pid])} votes</span>
         <span>Population</span><span>${int(p.pop[pid])}</span>
+        ${shiftRows([pid])}
       </div>${estimatedNote(pid)}`;
   }
   const box = $("map").getBoundingClientRect();
@@ -1241,12 +1343,15 @@ function setDrawMode(on: boolean) {
   if (on && !STATE) return;
   if (on === drawing) return;
   const startFrom = on && view !== "precincts" ? viewAssignment(view) : undefined;
+  if (on && electionId !== BASE_ELECTION) void setElection(BASE_ELECTION); // Draw compares maps on 2024 votes
   drawing = on;
+  $<HTMLSelectElement>("election").disabled = on;
   $("panel").classList.toggle("drawing", on);
   for (const b of document.querySelectorAll<HTMLButtonElement>("#mode-tabs button")) {
     b.setAttribute("aria-selected", String((b.dataset.mode === "draw") === on));
   }
   $("draw-section").hidden = !on;
+  if (on) renderOptControls();
   if (!on) $("draw-chip").hidden = true;
   placeUserMapsButton();
   if (on) {
@@ -1347,7 +1452,7 @@ function renderDrawPanel() {
       "About the district table");
   renderDrawAlternatives();
   renderDrawChip();
-  if (!optWorker) $("draw-compare").innerHTML = compareWithSite();
+  if (!optWorkers) $("draw-compare").innerHTML = compareWithSite();
   ($("undo") as HTMLButtonElement).disabled = !dr.canUndo;
   ($("redo") as HTMLButtonElement).disabled = !dr.canRedo;
   $("brush-label").textContent = brushPx ? `${brushPx} px${wholeCounty ? " · counties" : ""}` : wholeCounty ? "counties" : "1 precinct";
@@ -1367,7 +1472,7 @@ function renderDrawAlternatives() {
   const head = `Optimized: ${choiceLabel({ ...c, alt: 0 })}${c.kind === "gerrymander" ? byMargin(c.margin) : ""}`;
   sel.innerHTML = `<option value="">${esc(head)} (set on View tab)…</option>` + alts.map((k, i) => {
     const e = optimized!.meta.plans[k];
-    const seats = e.kind === "gerrymander" ? `${e.wins} ${c.target === "rep" ? "R" : "D"} seats` : `${e.dem_seats} D seats`;
+    const seats = (e.kind === "gerrymander" ? `${e.wins} ${c.target === "rep" ? "R" : "D"} seats` : `${e.dem_seats} D seats`) + " in 2024";
     return `<option value="${k}">${i + 1} of ${alts.length}: ${seats} · compactness ${e.pp_mean.toFixed(2)} · ` +
       `${e.county_splits} county splits${i === 0 ? " · best found" : ""}</option>`;
   }).join("");
@@ -1521,7 +1626,7 @@ function endStroke() {
 
 function undoRedo(redo: boolean) {
   const dr = drawings.get(view);
-  if (!dr || painting || optWorker) return;
+  if (!dr || painting || optWorkers) return;
   const changed = redo ? dr.redo() : dr.undo();
   if (changed.length) afterDrawChange();
 }
@@ -1621,10 +1726,12 @@ async function openSubmission(x: SubmissionRecord) {
   $("draw-status").textContent = `Showing the map ${x.author} submitted (undo to return to your drawing).`;
 }
 
-/** The ★ User maps button sits at the map's top-left in View mode (the district chip takes that spot in Draw mode). */
+/** The ★ User maps button sits at the map's top-left in View mode (the district chip takes that spot in Draw mode).
+ *  Hidden for now (USER_MAPS_BUTTON); the list and submissions still work. */
+const USER_MAPS_BUTTON = false;
 function placeUserMapsButton() {
   const b = $("user-maps");
-  b.hidden = drawing;
+  b.hidden = drawing || !USER_MAPS_BUTTON;
   const box = $("map").getBoundingClientRect();
   b.style.left = `${box.left + 12}px`;
   b.style.top = `${box.top + 12}px`;
@@ -1632,27 +1739,41 @@ function placeUserMapsButton() {
 
 interface UsedSetting { kind: string; target?: "dem" | "rep"; margin?: number; county?: boolean; pp_floor?: number; wins?: number; rank: number }
 
-/** Dialog after a submission: the settings where the site now uses the submitted map. */
-function showSubmissionNotice(settings: UsedSetting[]) {
+/** Dialog after a submission: the settings where the site now uses the submitted map, then where it came close or
+ *  missed a requirement (compared with the site's maps before the merge), with how far off it was. */
+function showSubmissionNotice(settings: UsedSetting[], before: Standing[]) {
   const best = settings.filter((x) => x.rank === 0), alts = settings.filter((x) => x.rank > 0);
   $("notice-title").textContent = best.length
     ? `Your map is now the site's best in ${best.length} setting${best.length > 1 ? "s" : ""}`
     : alts.length ? "Your map is now a near-optimal alternative" : "Your map didn't top any setting";
-  const describe = (x: UsedSetting) => {
-    if (x.kind !== "gerrymander") return `${x.kind.replace("_", " ")}${x.rank ? ` (alternative ${x.rank + 1})` : ""}`;
-    const best = optimized ? (x.county ? optimized.meta.max_pp_county : Math.max(optimized.meta.max_pp, optimized.meta.max_pp_county)) : 1;
-    const floor = x.pp_floor ? `compactness ≥ ${Math.round((x.pp_floor / best) * 100)}% of most compact` : "no compactness limit";
-    return `${x.target === "rep" ? "R" : "D"} gerrymander · ${x.margin ? byMargin(x.margin).trim() : "any margin"} · ` +
-      `${x.county ? "counties mostly whole" : "ignoring counties"} · ${floor} — ${x.wins} seats${x.rank ? ` (alternative ${x.rank + 1})` : ""}`;
-  };
-  const items = [...best, ...alts].map((x, i) => `<li><button type="button" data-i="${i}">${esc(describe(x))}</button></li>`).join("");
-  $("notice-body").innerHTML = settings.length
-    ? `<p>Click a setting to see it on the View tab.</p><ul>${items}</ul>`
-    : `<p>It was saved and compared with every setting, but another map ranks higher everywhere. The comparison under ` +
-      `"Optimize this map" shows how close it is.</p>`;
+  const used = (x: UsedSetting) => x.kind !== "gerrymander" ? `${x.kind.replace("_", " ")}${x.rank ? ` (alternative ${x.rank + 1})` : ""}`
+    : `${settingLabel(x)} — ${x.wins} seats${x.rank ? ` (alternative ${x.rank + 1})` : ""}`;
+  const ordered: UsedSetting[] = [...best, ...alts];
+  const btn = (label: string) => `<li><button type="button" data-i="${ordered.length - 1}">${label}</button></li>`;
+  const section = (title: string, rows: string[]) => rows.length ? `<p><b>${title}</b></p><ul>${rows.join("")}</ul>` : "";
+  const asUsed = (x: Standing): UsedSetting => ({ kind: "gerrymander", target: x.e.target, margin: x.e.margin, county: Boolean(x.e.county), pp_floor: x.e.pp_floor, wins: x.site.wins, rank: 0 });
+  const inUsed = (x: Standing) => best.some((u) => u.kind === "gerrymander" && u.target === x.e.target && u.margin === x.e.margin &&
+    Boolean(u.county) === Boolean(x.e.county) && Math.abs((u.pp_floor ?? 0) - (x.e.pp_floor ?? 0)) < 1e-9);
+  const usedRows = ordered.map((x, i) => `<li><button type="button" data-i="${i}">${esc(used(x))}</button></li>`);
+  const close = before.filter((x) => x.status === "close" && !inUsed(x)).sort((x, y) => x.closeness - y.closeness).slice(0, 10);
+  // requirements missed: per party, margin and county setting, only the lowest level it misses, and only where it
+  // would at least match the site's seats there
+  const seen = new Set<string>();
+  const missed = before.filter((x) => x.status === "unqualified" && x.near && x.mine.wins >= x.site.wins)
+    .sort((x, y) => (x.e.pp_floor ?? 0) - (y.e.pp_floor ?? 0))
+    .filter((x) => { const k = `${x.e.target}|${x.e.margin}|${x.e.county}`; if (seen.has(k)) return false; seen.add(k); return true; })
+    .sort((x, y) => x.closeness - y.closeness).slice(0, 10);
+  const rows = (list: Standing[]) => list.map((x) => { ordered.push(asUsed(x)); return btn(`${esc(settingLabel(x.e))} — ${esc(x.detail)}`); });
+  const behind = before.filter((x) => x.status === "behind").length;
+  $("notice-body").innerHTML =
+    (settings.length ? `<p>Click a setting to see the site's map for it on the View tab.</p>` : "") +
+    section("Now the site's map", usedRows) +
+    section("Close", rows(close)) +
+    section("Missed a requirement", rows(missed)) +
+    (behind ? `<p class="muted">${behind} other setting${behind > 1 ? "s" : ""}: 2 or more seats behind the site's map.</p>` : "") +
+    (!settings.length && !close.length && !missed.length ? "<p>Another map ranks higher in every setting.</p>" : "");
   $("notice-body").insertAdjacentHTML("beforeend", `<p class="muted">A quick optimization starting from your map is now ` +
     `running in the background (a few minutes). Any setting where it finds a better map will show "based on" your name.</p>`);
-  const ordered = [...best, ...alts];
   for (const b of $("notice-body").querySelectorAll<HTMLButtonElement>("button[data-i]")) {
     b.addEventListener("click", () => { closeNotice(); openSetting(ordered[Number(b.dataset.i)]); });
   }
@@ -1691,6 +1812,7 @@ async function submitPlan() {
     if (!author) { $("draw-status").textContent = "Submission cancelled (a name is needed for credit)."; return; }
     localStorage.setItem("mander:author", author);
   }
+  const before = standings(dr.assign, dr.seats); // against the site's maps before the merge
   $("draw-status").textContent = "Submitting and merging…";
   try {
     const r = await fetch("/__submit-plan", { method: "POST", headers: { "content-type": "application/json" },
@@ -1708,7 +1830,7 @@ async function submitPlan() {
     if (STATE === code && view === chamber && o) { optimized = o; refreshPlan(); }
 
     $("draw-status").textContent = `Submitted and merged (${j.saved}).`;
-    showSubmissionNotice(j.settings ?? []);
+    showSubmissionNotice(j.settings ?? [], before);
   } catch (err) {
     $("draw-status").textContent = `Could not submit: ${err}`;
   }
@@ -1828,7 +1950,7 @@ function wireDraw() {
   };
   pick("#opt-target", "target", (v) => { optSettings.target = v as "dem" | "rep"; });
   pick("#opt-margin", "margin", (v) => { optSettings.margin = Number(v); });
-  pick("#opt-floor", "floor", (v) => { optSettings.floor = v === "start" ? "start" : 0; });
+  pick("#opt-floor", "floor", (v) => { optSettings.floor = Number(v); });
   pick("#opt-time", "seconds", (v) => { optSettings.seconds = Number(v); });
   $("opt-run").addEventListener("click", toggleOptimize);
   renderOptControls();
@@ -1842,12 +1964,20 @@ function renderOptControls() {
   };
   on("#opt-target", "target", optSettings.target);
   on("#opt-margin", "margin", optSettings.margin);
+  // compactness: the site's levels (ignoring counties); without optimized maps only "no limit"
+  const levels = optimized ? floorLevels(optimized, false) : [0];
+  if (optSettings.floor >= levels.length) optSettings.floor = 0;
+  for (const b of document.querySelectorAll<HTMLButtonElement>("#opt-floor button[data-floor]")) {
+    const i = Number(b.dataset.floor);
+    b.hidden = i >= levels.length;
+    b.textContent = i === 0 ? "No limit" : `≥ ${floorPercent(levels[i])}%`;
+  }
   on("#opt-floor", "floor", optSettings.floor);
   on("#opt-time", "seconds", optSettings.seconds);
-  if (drawing && !optWorker && drawings.has(view)) $("draw-compare").innerHTML = compareWithSite();
+  if (drawing && !optWorkers && drawings.has(view)) $("draw-compare").innerHTML = compareWithSite();
   const run = $("opt-run");
-  run.textContent = optWorker ? "Stop" : "Optimize";
-  run.classList.toggle("running", Boolean(optWorker));
+  run.textContent = optWorkers ? "Stop" : "Optimize";
+  run.classList.toggle("running", Boolean(optWorkers));
 }
 
 /** Show a plan from the optimizer on the map without adding it to the undo history. */
@@ -1860,8 +1990,8 @@ function previewPlan(assign: ArrayLike<number>) {
 
 function finishOptimizing(final: ArrayLike<number> | null) {
   const dr = drawings.get(view);
-  optWorker?.terminate();
-  optWorker = null;
+  for (const w of optWorkers ?? []) w.terminate();
+  optWorkers = null;
   if (dr && optOriginal) {
     dr.load(optOriginal, false); // back to the drawing, then the result as one undoable step
     if (final) dr.load(final);
@@ -1871,57 +2001,127 @@ function finishOptimizing(final: ArrayLike<number> | null) {
   renderOptControls();
 }
 
-/** How a drawn plan compares with the site's best map for the optimize goal (party, margin; ignoring counties)
- *  among settings whose compactness floor the drawing meets: seats first, then the tie-breaker score. */
+/** The served tie-breaker weights (the pipeline's tidy_weights). */
+function tidyWeights(): TidyWeights {
+  return { ...DEFAULT_TIDY, ...((optimized?.meta as unknown as { tidy_weights?: Partial<TidyWeights> })?.tidy_weights ?? {}) };
+}
+
+/** A compactness level as a percentage of the most compact map (ignoring counties). */
+function floorPercent(f: number, county = false): number {
+  if (!optimized) return 0;
+  const m = optimized.meta;
+  return Math.round((f / (county ? m.max_pp_county : Math.max(m.max_pp, m.max_pp_county))) * 100);
+}
+
+/** "D gerrymander · +10 · ignoring counties · ≥ 70%" */
+function settingLabel(e: { target?: string; margin?: number; county?: boolean; pp_floor?: number }): string {
+  const floor = e.pp_floor ? `compactness ≥ ${floorPercent(e.pp_floor, Boolean(e.county))}%` : "no compactness limit";
+  return `${e.target === "rep" ? "R" : "D"} gerrymander · ${e.margin ? byMargin(e.margin).trim() : "any margin"} · ` +
+    `${e.county ? "counties mostly whole" : "ignoring counties"} · ${floor}`;
+}
+
+const siteKeyCache = new WeakMap<Optimized, Map<number, GerryKey>>();
+/** Ranking key of a served plan (cached per loaded set of optimized maps). */
+function siteKey(i: number): GerryKey {
+  const o = optimized!;
+  let c = siteKeyCache.get(o);
+  if (!c) siteKeyCache.set(o, (c = new Map()));
+  let k = c.get(i);
+  if (!k) {
+    const e = o.meta.plans[i];
+    k = gerryKey(ctx, optAssignment(o, i), o.meta.seats, e.target!, e.margin ?? 0, tidyWeights());
+    c.set(i, k);
+  }
+  return k;
+}
+
+/** A drawn plan against one served gerrymander setting. */
+interface Standing {
+  i: number; e: OptEntry; mine: GerryKey; site: GerryKey;
+  status: "beat" | "tie" | "close" | "behind" | "unqualified";
+  detail: string; closeness: number; // lower = closer
+  near: boolean; // unqualified, but only just: compactness within 15% of the floor, county splits within 25% of the cap
+}
+
+/** The drawn plan against every served gerrymander setting (best map per setting). */
+function standings(assign: ArrayLike<number>, seats: number): Standing[] {
+  if (!optimized) return [];
+  const o = optimized, out: Standing[] = [];
+  const mineBy = new Map<string, GerryKey>();
+  const tol = ensemble?.stats.pop_tolerance ?? (view === "congress" ? 0.01 : 0.05);
+  o.meta.plans.forEach((e, i) => {
+    if (e.kind !== "gerrymander" || e.rank) return;
+    const key = `${e.target}|${e.margin}`;
+    let mine = mineBy.get(key);
+    if (!mine) mineBy.set(key, (mine = gerryKey(ctx, assign, seats, e.target!, e.margin ?? 0, tidyWeights())));
+    const site = siteKey(i);
+    const party = e.target === "rep" ? "R" : "D";
+    const fmt = (x: number) => ((e.margin ?? 0) < 0 ? x.toFixed(2) : String(x));
+    const short: string[] = [];
+    if (mine.maxDev > tol + 1e-9) short.push(`population ${(mine.maxDev * 100).toFixed(1)}% off (limit ±${(tol * 100).toFixed(0)}%)`);
+    if ((e.pp_floor ?? 0) > mine.ppMean + 1e-9) short.push(`compactness ${mine.ppMean.toFixed(3)}, needs ${(e.pp_floor ?? 0).toFixed(3)}`);
+    if (e.county && mine.countySplits > o.meta.county_split_cap) short.push(`${mine.countySplits} county splits, at most ${o.meta.county_split_cap} allowed`);
+    const near = mine.maxDev <= tol + 1e-9 && mine.ppMean >= 0.85 * (e.pp_floor ?? 0) &&
+      (!e.county || mine.countySplits <= Math.max(o.meta.county_split_cap + 2, 1.25 * o.meta.county_split_cap));
+    const cmp = compareKeys(mine, site), gap = site.wins - mine.wins;
+    let status: Standing["status"], detail: string, closeness: number;
+    if (short.length) {
+      status = "unqualified";
+      const seatsNote = mine.wins >= site.wins ? ` (your ${fmt(mine.wins)} ${party} seats would ${mine.wins > site.wins ? "beat" : "match"} the site's ${fmt(site.wins)})` : "";
+      detail = short.join("; ") + seatsNote;
+      closeness = (e.pp_floor ? ((e.pp_floor - mine.ppMean) / e.pp_floor) : 0) + Math.max(0, gap);
+    } else if (cmp > 0) { status = "beat"; detail = `${fmt(mine.wins)} vs ${fmt(site.wins)} ${party} seats`; closeness = -1; }
+    else if (cmp === 0) { status = "tie"; detail = "ties the site's map"; closeness = 0; }
+    else if (Math.abs(gap) < 1e-6) {
+      status = "close";
+      detail = Math.abs(site.winsAny - mine.winsAny) >= 1e-6
+        ? `same ${fmt(mine.wins)} seats; ${site.winsAny} vs your ${mine.winsAny} seats overall`
+        : `same seats; tie-breaker ${mine.value.toFixed(3)} vs the site's ${site.value.toFixed(3)} (safety ${mine.safety.toFixed(2)} vs ${site.safety.toFixed(2)}, compactness ${mine.ppMean.toFixed(3)} vs ${site.ppMean.toFixed(3)})`;
+      closeness = site.value - mine.value;
+    } else if (gap <= 1 + 1e-6) {
+      status = "close"; detail = `${fmt(gap)} seat short (${fmt(mine.wins)} vs ${fmt(site.wins)} ${party})`; closeness = gap;
+    } else { status = "behind"; detail = `${fmt(gap)} seats short`; closeness = gap; }
+    out.push({ i, e, mine, site, status, detail, closeness, near });
+  });
+  return out;
+}
+
+/** How a drawn plan compares with the site's best map for the optimize goal: party, margin and the chosen
+ *  compactness level (ignoring counties); if the map is below that level, the highest level it meets. */
 function compareWithSite(): string {
   const dr = drawings.get(view);
   if (!dr) return "";
   if (!optimized) return "The site's optimized maps for this chamber aren't available yet (still being computed), so there is nothing to compare with.";
   if (dr.count[0] > 0) return "Assign every precinct to compare your map with the site's best.";
   const { target, margin } = optSettings;
-  const w = { ...DEFAULT_TIDY, ...((optimized.meta as unknown as { tidy_weights?: object }).tidy_weights ?? {}) };
-  const mine = gerryKey(ctx, dr.assign, dr.seats, target, margin, w);
-  let best: { k: ReturnType<typeof gerryKey>; floor: number } | null = null;
-  optimized.meta.plans.forEach((e, i) => {
-    if (e.kind !== "gerrymander" || e.rank || e.target !== target || e.margin !== margin || e.county) return;
-    if ((e.pp_floor ?? 0) > mine.ppMean + 1e-9) return;
-    const k = gerryKey(ctx, optAssignment(optimized!, i), dr.seats, target, margin, w);
-    if (!best || compareKeys(k, best.k) > 0) best = { k, floor: e.pp_floor ?? 0 };
-  });
-  if (!best) return "";
-  const b = (best as { k: ReturnType<typeof gerryKey> }).k;
-  const party = target === "rep" ? "R" : "D";
-  const parts = (k: ReturnType<typeof gerryKey>) =>
-    `safety ${k.safety.toFixed(3)}, compactness ${k.ppMean.toFixed(3)} (least ${k.ppMin.toFixed(3)}), ${k.crossings} detached pieces`;
-  const better = compareKeys(mine, b) > 0;
-  const by = byMargin(margin);
-  // -5 setting: the second level is expected seats (a seat won by 0.1 points counts about half)
-  const overall = margin < 0 ? "expected seats" : "seats overall";
-  const fmtAny = (x: number) => (margin < 0 ? x.toFixed(2) : String(x));
-  // In reach: the first level is soft too (sum of win chances in a 5-point better year), shown with 2 decimals
-  const fmtW = (k: ReturnType<typeof gerryKey>) => (margin < 0 ? `${k.wins.toFixed(2)} expected` : String(k.wins));
-  const verdict = Math.abs(mine.wins - b.wins) >= 1e-6
-    ? (better ? `Your map wins more seats${by} than the site's best (${fmtW(mine)} vs ${fmtW(b)} ${party}).`
-      : `The site's best wins more seats${by} (${fmtW(b)} vs ${fmtW(mine)} ${party}).`)
-    : Math.abs(mine.winsAny - b.winsAny) >= 1e-6
-      ? (better ? `Same seats${by} (${fmtW(mine)}), and your map wins more ${overall} (${fmtAny(mine.winsAny)} vs ${fmtAny(b.winsAny)} ${party}).`
-        : `Same seats${by} (${fmtW(mine)}); the site's best wins more ${overall} (${fmtAny(b.winsAny)} vs ${fmtAny(mine.winsAny)} ${party}).`)
-      : better ? `Same seats (${fmtW(mine)}${by}, ${fmtAny(mine.winsAny)} ${overall}), and your map wins the tie-breaker (score ${mine.value.toFixed(4)} vs ${b.value.toFixed(4)}).`
-        : `Same seats (${fmtW(mine)}${by}, ${fmtAny(mine.winsAny)} ${overall}); the site's best wins the tie-breaker (score ${b.value.toFixed(4)} vs ${mine.value.toFixed(4)}).`;
-  const tip = `Compared with the site's best ${party} gerrymander for this margin (ignoring counties) at a compactness floor ` +
-    `your map meets. Ranking: seats won by the margin, then total seats won (for In reach, both are counted by win ` +
-    `chance with a 2-point spread: seats in a 5-point better year, then seats now; a district right at the line ` +
-    `counts half), then a ` +
-    `tie-breaker score that trades the ` +
-    `safety of every won seat (its overall margin over 50%) ` +
-    `against compactness (mean and least compact district) and detached pieces (parts of the same landmass joined only ` +
-    `across open water). Yours: ${parts(mine)}. Site's: ${parts(b)}.` +
-    (better ? ` To make it the site's map: Save file, then "optimize.py ${STATE} ${view} --merge web/public/data/${STATE} --add-plans <file>".` : "");
-  return `${verdict} ${info(tip, "About the comparison")}`;
+  const levels = floorLevels(optimized, false);
+  const all = standings(dr.assign, dr.seats).filter((x) => x.e.target === target && x.e.margin === margin && !x.e.county);
+  const want = levels[Math.min(optSettings.floor, levels.length - 1)];
+  const at = (f: number) => all.find((x) => Math.abs((x.e.pp_floor ?? 0) - f) < 1e-9);
+  let s = at(want), note = "";
+  if (s && s.status === "unqualified") {
+    const met = all.filter((x) => x.status !== "unqualified").sort((x, y) => (y.e.pp_floor ?? 0) - (x.e.pp_floor ?? 0))[0];
+    note = `Not eligible at ${want ? `≥ ${floorPercent(want)}%` : "this level"}: ${s.detail}. `;
+    s = met;
+    if (s) note += `Compared at the highest level it meets (${s.e.pp_floor ? `≥ ${floorPercent(s.e.pp_floor)}%` : "no limit"}): `;
+  }
+  if (!s) return note;
+  const party = target === "rep" ? "R" : "D", by = byMargin(margin);
+  const verdict = s.status === "beat" ? `Your map beats the site's best${by} (${s.detail}).`
+    : s.status === "tie" ? `Your map ties the site's best${by}.`
+    : `The site's best wins${by}: ${s.detail}.`;
+  const parts = (k: GerryKey) =>
+    `${k.wins.toFixed(margin < 0 ? 2 : 0)} ${party} seats, safety ${k.safety.toFixed(3)}, compactness ${k.ppMean.toFixed(3)} (least ${k.ppMin.toFixed(3)}), ${k.crossings} detached pieces`;
+  const tip = `Compared with the site's best ${party} gerrymander for this margin and compactness level (ignoring counties). ` +
+    `Compactness is the mean Polsby–Popper of the least compact quarter of districts; levels are shares of the most ` +
+    `compact map found. Ranking: seats won by the margin, then total seats won (In reach: win chances), then a ` +
+    `tie-breaker that trades the safety of won seats against compactness and detached pieces. ` +
+    `Yours: ${parts(s.mine)}. Site's: ${parts(s.site)}.`;
+  return `${note}${verdict} ${info(tip, "About the comparison")}`;
 }
 
 function toggleOptimize() {
-  if (optWorker) { optWorker.postMessage("stop"); return; }
+  if (optWorkers) { for (const w of optWorkers) w.postMessage("stop"); return; }
   const dr = drawings.get(view);
   if (!dr) return;
   const p = data.precincts;
@@ -1930,35 +2130,70 @@ function toggleOptimize() {
   const lenOf = new Map<number, number>();
   for (const [a, b, l] of data.graph) lenOf.set(a * n + b, l), lenOf.set(b * n + a, l);
   for (let u = 0; u < n; u++) for (let k = adj.start[u]; k < adj.start[u + 1]; k++) elen[k] = lenOf.get(u * n + adj.nbr[k]) ?? 0;
+  const levels = optimized ? floorLevels(optimized, false) : [0];
+  const ppFloor = levels[Math.min(optSettings.floor, levels.length - 1)] ?? 0;
+  const tw = tidyWeights();
+  const tol = ensemble?.stats.pop_tolerance ?? (view === "congress" ? 0.01 : 0.05);
+  const { target, margin } = optSettings;
   const input: OptInput = {
     n, seats: dr.seats, start: adj.start, nbr: adj.nbr, elen,
     pop: Float64Array.from(p.pop), dem: Float64Array.from(p.dem), rep: Float64Array.from(p.rep),
     area: Float64Array.from(p.area), outer: Float64Array.from(p.outer_len),
-    assign: Int32Array.from(dr.assign),
-    tol: ensemble?.stats.pop_tolerance ?? (view === "congress" ? 0.01 : 0.05),
-    target: optSettings.target, margin: optSettings.margin, ppFloor: optSettings.floor,
-    seconds: optSettings.seconds, seed: Math.floor(Math.random() * 2 ** 31),
+    assign: Int32Array.from(dr.assign), tol, target, margin, ppFloor,
+    tidy: { safety: tw.safety, pp_min: tw.pp_min, pp_mean: tw.pp_mean, pp_all: tw.pp_all ?? 0 },
+    seconds: optSettings.seconds, seed: 0,
   };
+  const startKey = dr.count[0] === 0 ? gerryKey(ctx, dr.assign, dr.seats, target, margin, tw) : null;
   optOriginal = Uint16Array.from(dr.assign);
-  optWorker = new Worker(new URL("./optimize.worker.ts", import.meta.url), { type: "module" });
-  const party = optSettings.target === "dem" ? "D" : "R";
-  optWorker.onmessage = (e: MessageEvent<OptMessage>) => {
-    const m = e.data;
-    if (m.type === "progress") {
-      if (m.assign) previewPlan(m.assign);
-      $("opt-status").textContent = m.phase === "prepared" ? "Prepared the drawing (filled gaps, balanced population); optimizing…"
-        : `Optimizing… ${int(m.steps)} steps; best so far: ${m.wins} ${party} seats${byMargin(optSettings.margin)}.`;
-    } else if (m.type === "done") {
-      finishOptimizing(m.assign);
-      $("opt-status").textContent = `Done: ${m.wins} ${party} seats${byMargin(optSettings.margin)} ` +
-        `(prepared drawing: ${m.startWins}) after ${int(m.steps)} steps.${m.note ? ` Preparation: ${m.note}.` : ""} Undo to go back.`;
-    } else {
+  // parallel searches from different seeds; the best is kept, ranked like the site
+  const nW = Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
+  const party = target === "dem" ? "D" : "R", by = byMargin(margin);
+  const fmtW = (x: number) => (margin < 0 ? x.toFixed(2) : String(x));
+  const latest: { score: number; wins: number; steps: number; phase: string }[] = Array.from({ length: nW }, () => ({ score: -Infinity, wins: 0, steps: 0, phase: "" }));
+  const results: { assign: Int32Array; feasible: boolean; steps: number; note: string }[] = [];
+  const errors: string[] = [];
+  let finished = 0, lastPreview = 0;
+  const finalize = () => {
+    const ranked = results.filter((r) => r.feasible).map((r) => ({ r, k: gerryKey(ctx, r.assign, dr.seats, target, margin, tw) }))
+      .filter((x) => x.k.ppMean + 1e-9 >= ppFloor).sort((x, y) => compareKeys(y.k, x.k));
+    const steps = results.reduce((s, r) => s + r.steps, 0);
+    if (!ranked.length) {
       finishOptimizing(null);
-      $("opt-status").textContent = `Could not optimize: ${m.message}`;
+      $("opt-status").textContent = `Could not optimize: ${errors[0] ?? (results.length
+        ? `no search reached ±${(tol * 100).toFixed(0)}% population balance${ppFloor ? " at this compactness level" : ""} in the time given; try a longer run or a lower compactness level`
+        : "stopped before any result")}.`;
+      return;
     }
+    const b = ranked[0];
+    finishOptimizing(b.r.assign);
+    const from = startKey ? ` (your drawing: ${fmtW(startKey.wins)})` : "";
+    $("opt-status").textContent = `Done: ${fmtW(b.k.wins)} ${party} seats${by}${from}; compactness ${b.k.ppMean.toFixed(3)}. ` +
+      `Best of ${results.length} parallel searches, ${int(steps)} steps.${b.r.note ? ` Preparation: ${b.r.note}.` : ""} Undo to go back.`;
   };
-  optWorker.postMessage(input);
-  $("opt-status").textContent = "Preparing the drawing…";
+  optWorkers = [];
+  for (let wi = 0; wi < nW; wi++) {
+    const w = new Worker(new URL("./optimize.worker.ts", import.meta.url), { type: "module" });
+    w.onmessage = (e: MessageEvent<OptMessage>) => {
+      const m = e.data;
+      if (!optWorkers) return;
+      if (m.type === "progress") {
+        latest[wi] = { score: m.score, wins: m.wins, steps: m.steps, phase: m.phase };
+        const top = latest.reduce((bi, x, j) => (x.score > latest[bi].score ? j : bi), 0);
+        const now = performance.now();
+        if (m.assign && top === wi && now - lastPreview > 400) { lastPreview = now; previewPlan(m.assign); }
+        const steps = latest.reduce((s, x) => s + x.steps, 0);
+        const phase = m.phase === "prepared" ? "Prepared the drawing; optimizing" : m.phase === "tidy" ? "Polishing (site's ranking)" : "Optimizing seats";
+        $("opt-status").textContent = `${phase}… ${nW} parallel searches, ${int(steps)} steps; best so far: ${fmtW(latest[top].wins)} ${party} seats${by}.`;
+      } else {
+        if (m.type === "done") results.push(m); else errors.push(m.message);
+        w.terminate();
+        if (++finished === nW) finalize();
+      }
+    };
+    w.postMessage({ ...input, seed: Math.floor(Math.random() * 2 ** 31) ^ (wi * 7919) });
+    optWorkers.push(w);
+  }
+  $("opt-status").textContent = `Preparing the drawing (${nW} parallel searches)…`;
   renderOptControls();
 }
 
@@ -1976,7 +2211,7 @@ function wireDrawMap() {
       pickDistrictAt(e.point.x, e.point.y);
       return;
     }
-    if (!drawing || optWorker || tool !== "paint" || spaceDown || e.originalEvent.button !== 0 || !drawings.has(view)) return;
+    if (!drawing || optWorkers || tool !== "paint" || spaceDown || e.originalEvent.button !== 0 || !drawings.has(view)) return;
     e.preventDefault();
     painting = true;
     drawings.get(view)!.beginStroke();
@@ -2017,7 +2252,7 @@ function buildLegend() {
     <div class="legend-ticks">${ticks
       .map((t) => `<span style="left:${((t - LEGEND_MIN) / (LEGEND_MAX - LEGEND_MIN)) * 100}%">${Math.round(t * 100)}%</span>`)
       .join("")}</div>
-    <div class="legend-ends"><span>← more Trump</span><span>more Harris →</span></div>
+    <div class="legend-ends"><span>← more Republican</span><span>more Democratic →</span></div>
 `;
 }
 
@@ -2036,7 +2271,10 @@ function buildFooter() {
     ${loaded ? `<p>District plans (${esc(loaded.precincts.name)}): ${sources.map(esc).join("; ")} (${plans}).</p>` : ""}
     <p>Random plans: ReCom chains generated with <a href="https://github.com/mggg/GerryChain" target="_blank" rel="noopener">GerryChain</a> or <a href="https://github.com/mggg/frcw.rs" target="_blank" rel="noopener">RustReCom</a> (MGGG Redistricting Lab).</p>
     <p><strong>Methods</strong></p>
-    <p>All results use the 2024 two-party presidential vote (Harris vs. Trump). Enacted districts are rebuilt from
+    <p>All results use the 2024 two-party presidential vote (Harris vs. Trump), except where "Votes shown" picks
+      another race: that changes the map colors, hovers and seat counts only (the metrics, random plans and optimized
+      maps stay on 2024). Other races are moved onto the same precincts through Census blocks by population, with
+      votes reported only by county or early-voting site allocated to precincts (an estimate). Enacted districts are rebuilt from
       whole precincts, so their populations differ slightly from the official plans. Random plans are ReCom ensembles
       that require only contiguity and equal population; they ignore county-split limits, Voting Rights Act districts
       and other state rules. Optimized plans are the best a search found, not proven optima.</p>

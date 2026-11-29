@@ -14,9 +14,9 @@ Conventions -- every partisan metric is oriented so that > 0 favors Democrats:
                PP_d = 4*pi*area_d / perimeter_d^2, computed without dissolving geometry:
                area_d = sum of precinct areas; perimeter_d = shared lengths of graph edges that
                cross district lines + outer-boundary lengths of the district's precincts.
-  swing_seats  Dem seats averaged over uniform swings of -5..+5 points in 0.5-point steps (21 swings),
-               each applied per precinct and clamped to [0, 1] like the viewer's swing slider. Tie-breaker
-               for ordering plans with equal seats.
+  expected_seats  Dem expected seats: each district counted by its chance of a Democratic win,
+               Phi((share - 0.5) / 0.02) (a district at 50% counts half, one 2 points ahead about 0.84; as the
+               In reach setting's second level). Tie-breaker for ordering plans with equal seats.
   county_splits  sum over counties of (number of districts containing part of the county - 1)
   lean         sum_d share_d (tie-breaker when sorting plans)
 """
@@ -29,7 +29,6 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
 COMPETITIVE_LO, COMPETITIVE_HI = 0.45, 0.55
-SWINGS = np.round(np.arange(-0.05, 0.05 + 1e-9, 0.005), 4)
 
 
 def water_edge_mask(precincts, n_edges):
@@ -69,8 +68,6 @@ class PlanContext:
         statewide = self.dem.sum() / self.tp.sum()
         # Dem votes per precinct after the uniform swing that makes the state 50/50
         self.dem50 = np.clip(share + (0.5 - statewide), 0, 1) * self.tp
-        # Dem votes per precinct under each uniform swing in SWINGS (rows)
-        self.dem_sw = np.clip(share[None, :] + SWINGS[:, None], 0, 1) * self.tp[None, :]
         counties = sorted(set(p["county"]))
         self.county = np.array([counties.index(c) for c in p["county"]], dtype=np.int64)
         self.n_counties = len(counties)
@@ -108,7 +105,7 @@ def county_splits(assign, seats, ctx):
 
 def plan_metrics(plans, seats, ctx):
     """Zero-swing metrics for each row of `plans` (district labels 1..seats)."""
-    keys = ("dem_seats", "eg", "mean_median", "bias", "competitive", "swing_seats", "pp_mean", "county_splits", "lean")
+    keys = ("dem_seats", "eg", "mean_median", "bias", "competitive", "expected_seats", "pp_mean", "county_splits", "lean")
     out = {k: np.zeros(len(plans)) for k in keys}
     for k, row in enumerate(plans):
         a = np.asarray(row, dtype=np.int64)
@@ -127,10 +124,7 @@ def plan_metrics(plans, seats, ctx):
         out["competitive"][k] = ((s >= COMPETITIVE_LO) & (s <= COMPETITIVE_HI)).sum()
         out["pp_mean"][k] = low_quarter_mean(pp)
         out["county_splits"][k] = county_splits(a, seats, ctx)
-        sw = 0
-        for row in ctx.dem_sw:
-            sw += (np.bincount(a, weights=row, minlength=seats + 1)[1:] / V > 0.5).sum()
-        out["swing_seats"][k] = sw / len(ctx.dem_sw)
+        out["expected_seats"][k] = _win_chances(s, 0.5)
         out["lean"][k] = s.sum()
     return out
 
@@ -213,12 +207,39 @@ def hard_wins(share, target, margin):
 
 
 def second_level(t, margin):
-    """Second ranking level of a gerrymander: total seats won; for margin < 0 (-5: "won or lost by under 5 points")
-    expected seats instead -- the sum over districts of the normal win chance with a 2-point spread, so a seat won
-    by 0.1 points counts about half and a 4-point win nearly a whole seat (as in the Rust objective)."""
-    if margin < 0:
-        return quant_seats(_win_chances(t, 0.5))
+    """Second ranking level of a gerrymander: total seats actually won (also for In reach, margin < 0: a soft count
+    there would value a 49.9% loss almost like a 50.4% win; as in the Rust objective)."""
     return int((np.asarray(t) > 0.5).sum())
+
+
+def absolute_tidy(tw, max_pp, max_pp_all):
+    """Tie-breaker weights for gerry_key / the Rust objective. Config weights marked "relative" score compactness as
+    a share of the most compact map's (least compact quarter and least compact district: of its least-compact-quarter
+    value `max_pp`; all districts: of its all-district mean `max_pp_all`), on the same 0-1 scale as safety."""
+    if not tw.get("relative"):
+        return tw
+    out = {k: v for k, v in tw.items() if k != "relative"}
+    out["pp_mean"] = tw["pp_mean"] / max_pp
+    out["pp_min"] = tw["pp_min"] / max_pp
+    out["pp_all"] = tw.get("pp_all", 0.0) / max_pp_all
+    return out
+
+
+def tidy_from_meta(cfg, meta, plans, ctx):
+    """absolute_tidy for a served output: the most compact map's values from its metadata (all-district mean
+    computed from the plans if the metadata predates it)."""
+    seats = meta["seats"]
+    max_pp = max(meta["max_pp"], meta.get("max_pp_county", 0))
+    max_all = meta.get("max_pp_all")
+    if max_all is None:
+        best = None
+        for e, pl in zip(meta["plans"], plans):
+            if e["kind"] in ("compact", "compact_county") and not e.get("rank"):
+                pp = polsby_popper(np.asarray(pl, dtype=np.int64), seats, ctx)
+                if best is None or low_quarter_mean(pp) > best[0]:
+                    best = (low_quarter_mean(pp), float(pp.mean()))
+        max_all = best[1] if best else 1.0
+    return absolute_tidy(cfg["tidy_weights"], max_pp, max_all)
 
 
 def gerry_key(share, target, margin, pp, tidy, crossings=0):
@@ -235,6 +256,7 @@ def gerry_key(share, target, margin, pp, tidy, crossings=0):
     # safety: every seat won, by its overall margin over 50% (capped at margin + 10 points), as in the Rust objective
     safety = float(np.sqrt(np.minimum((t[any_won] - 0.5) / (margin + 0.10), 1)).mean()) if any_won.any() else 0.0
     value = tidy["safety"] * safety + tidy["pp_min"] * float(pp.min()) + tidy["pp_mean"] * low_quarter_mean(pp)
+    value += tidy.get("pp_all", 0.0) * float(pp.mean())  # all districts: cheap smoothing outside the worst quarter
     cap = max(1, round(tidy.get("water_cap", 1.0) * len(share)), tidy.get("water_cap_min", 0))  # as in the Rust objective
     value += tidy.get("water", 0.0) * (1 - min(crossings, cap) / cap)
     # (seats won by the margin, total seats won, tie-breaker value, safety): compared in that order

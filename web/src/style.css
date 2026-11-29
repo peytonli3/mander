@@ -115,6 +115,7 @@ input[type="range"] { width: 100%; accent-color: var(--ink); }
 #tooltip { line-height: 1.4; }
 .hist-head { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; margin-bottom: 2px; }
 .hist-head .muted { white-space: nowrap; }
+.hist-head[hidden], #hist[hidden] { display: none; }
 #hist svg { display: block; overflow: visible; }
 #hist svg text { font-size: 10px; fill: var(--ink-2); font-variant-numeric: tabular-nums; }
 #hist svg text.mark-label { fill: var(--ink); font-weight: 600; }

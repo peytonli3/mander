@@ -10,15 +10,11 @@
 //   pp           Polsby-Popper per district (ppMean = mean over districts), 4*pi*area/perimeter^2 without dissolving geometry:
 //                area = sum of precinct areas; perimeter = shared lengths of edges crossing
 //                district lines + outer-boundary lengths
-//   swingSeats   Dem seats averaged over uniform swings of -5..+5 pts in 0.5-pt steps (21 swings),
-//                applied per precinct and clamped to [0, 1]; tie-breaker for ordering plans
-//   countySplits sum over counties of (number of districts containing part of the county - 1)
-//   lean         sum of share_d (tie-breaker when sorting plans)
+//   expectedSeats  Dem seats counted by win chance, Phi((share - 0.5) / 0.02) per district
 import type { StateData } from "./data";
 
 export const COMPETITIVE_LO = 0.45;
 export const COMPETITIVE_HI = 0.55;
-export const SWINGS = Array.from({ length: 21 }, (_, i) => Math.round((-0.05 + 0.005 * i) * 10000) / 10000);
 
 /** Per-state arrays shared by all plan evaluations. Build once with makeContext(). */
 export interface PlanContext {
@@ -29,7 +25,6 @@ export interface PlanContext {
   total: number[]; // all votes cast, including third parties
   tp: Float64Array;
   dem50: Float64Array; // Dem votes after the uniform swing that makes the state 50/50
-  demSw: Float64Array[]; // Dem votes per precinct under each swing in SWINGS
   area: number[];
   outer: number[];
   ea: Int32Array;
@@ -56,14 +51,6 @@ export function makeContext(d: StateData): PlanContext {
     const s = tp[i] > 0 ? p.dem[i] / tp[i] : 0;
     dem50[i] = Math.min(1, Math.max(0, s + shift)) * tp[i];
   }
-  const demSw = SWINGS.map((sw) => {
-    const out = new Float64Array(p.n);
-    for (let i = 0; i < p.n; i++) {
-      const s = tp[i] > 0 ? p.dem[i] / tp[i] : 0;
-      out[i] = Math.min(1, Math.max(0, s + sw)) * tp[i];
-    }
-    return out;
-  });
   const m = d.graph.length;
   const ea = new Int32Array(m), eb = new Int32Array(m), elen = new Float64Array(m);
   d.graph.forEach(([a, b, l], k) => { ea[k] = a; eb[k] = b; elen[k] = l; });
@@ -75,7 +62,7 @@ export function makeContext(d: StateData): PlanContext {
   const lf = (x: number): number => { while (lp[x] !== x) { lp[x] = lp[lp[x]]; x = lp[x]; } return x; };
   d.graph.forEach(([a, b], k) => { if (land[k]) { const x = lf(a), y = lf(b); if (x !== y) lp[x] = y; } });
   const landmass = Int32Array.from({ length: p.n }, (_, i) => lf(i));
-  return { n: p.n, pop: p.pop, dem: p.dem, rep: p.rep, total: p.total, tp, dem50, demSw, area: p.area, outer: p.outer_len, ea, eb, elen,
+  return { n: p.n, pop: p.pop, dem: p.dem, rep: p.rep, total: p.total, tp, dem50, area: p.area, outer: p.outer_len, ea, eb, elen,
     county, nCounties: counties.length, land, landmass };
 }
 
@@ -95,7 +82,7 @@ export interface PlanResult {
   competitive: number;
   ppMean: number;
   countySplits: number;
-  swingSeats: number;
+  expectedSeats: number;
   lean: number;
 }
 
@@ -161,13 +148,8 @@ export function evaluatePlan(ctx: PlanContext, assign: ArrayLike<number>, seats:
     for (let d = 1; d <= seats; d++) k += present[c * (seats + 1) + d];
     countySplits += Math.max(0, k - 1);
   }
-  let swingWins = 0;
-  const dsw = new Float64Array(seats + 1);
-  for (const row of ctx.demSw) {
-    dsw.fill(0);
-    for (let i = 0; i < ctx.n; i++) dsw[assign[i]] += row[i];
-    for (let d = 1; d <= seats; d++) if (votes[d] > 0 && dsw[d] / votes[d] > 0.5) swingWins++;
-  }
+  let expectedSeats = 0;
+  for (let d = 1; d <= seats; d++) if (votes[d] > 0) expectedSeats += normCdf((share[d] - 0.5) / 0.02);
   list.sort((a, b) => a - b);
   const m = list.length;
   const median = m % 2 ? list[(m - 1) / 2] : (list[m / 2 - 1] + list[m / 2]) / 2;
@@ -179,7 +161,7 @@ export function evaluatePlan(ctx: PlanContext, assign: ArrayLike<number>, seats:
     competitive,
     ppMean: lowQuarterMean(pp, seats),
     countySplits,
-    swingSeats: swingWins / ctx.demSw.length,
+    expectedSeats,
     lean,
   };
 }
@@ -213,7 +195,7 @@ export function lowQuarterMean(pp: ArrayLike<number>, seats: number): number {
   return s / q;
 }
 
-export interface TidyWeights { safety: number; pp_min: number; pp_mean: number; water: number; water_cap: number; water_cap_min: number }
+export interface TidyWeights { safety: number; pp_min: number; pp_mean: number; water: number; water_cap: number; water_cap_min: number; pp_all?: number }
 export const DEFAULT_TIDY: TidyWeights = { safety: 0.4, pp_min: 0.3, pp_mean: 0.25, water: 0.25, water_cap: 2, water_cap_min: 30 };
 
 /** Detached pieces per district (index = district): land pieces beyond one per landmass the district touches,
@@ -243,7 +225,7 @@ export function waterCrossings(ctx: PlanContext, assign: ArrayLike<number>): num
   return detachedByDistrict(ctx, assign, seats).reduce((a, b) => a + b, 0);
 }
 
-export interface GerryKey { wins: number; winsCount: number; winsAny: number; value: number; safety: number; ppMin: number; ppMean: number; crossings: number }
+export interface GerryKey { wins: number; winsCount: number; winsAny: number; value: number; safety: number; ppMin: number; ppMean: number; crossings: number; countySplits: number; maxDev: number }
 
 /** Compare two gerrymander keys: seats won by the margin, then total seats won, then the tie-breaker. > 0: a is better. */
 export function compareKeys(a: GerryKey, b: GerryKey): number {
@@ -252,7 +234,7 @@ export function compareKeys(a: GerryKey, b: GerryKey): number {
   return w || any || (Math.abs(a.value - b.value) < 1e-9 ? 0 : a.value - b.value);
 }
 
-/** Spread of the win-chance curve behind "expected seats" (-5 setting): 2 points of two-party share. */
+/** Spread of the win-chance curve behind expected seats and In reach: 2 points of two-party share. */
 export const EXPECTED_SPREAD = 0.02;
 
 /** Soft seat counts (In reach) rounded to 0.05 seats, so the tie-breakers still decide close calls. */
@@ -283,17 +265,22 @@ export function gerryKey(ctx: PlanContext, assign: ArrayLike<number>, seats: num
       : t > thr ? 1 : 0;
     // safety: every seat won, by its overall margin over 50% (capped at margin + 10 points)
     if (t > 0.5) { nAny++; safe += Math.sqrt(Math.min((t - 0.5) / (margin + 0.1), 1)); }
-    // second level: seats won, or for -5 ("won or lost by under 5 points") expected seats, so thin wins count ~half
-    winsAny += margin < 0 ? normCdf((t - 0.5) / EXPECTED_SPREAD) : t > 0.5 ? 1 : 0;
+    // second level: seats actually won (In reach too: a soft count would value a 49.9% loss almost like a 50.4% win)
+    winsAny += t > 0.5 ? 1 : 0;
     ppMin = Math.min(ppMin, r.pp[d]);
   }
   const safety = nAny ? safe / nAny : 0;
   const ppMean = lowQuarterMean(r.pp, seats);
   const crossings = waterCrossings(ctx, assign);
   const cap = Math.max(1, Math.round(w.water_cap * seats), w.water_cap_min);
-  const value = w.safety * safety + w.pp_min * ppMin + w.pp_mean * ppMean + w.water * (1 - Math.min(crossings, cap) / cap);
-  if (margin < 0) { wins = quantSeats(wins); winsAny = quantSeats(winsAny); }
-  return { wins, winsCount, winsAny, value, safety, ppMin, ppMean, crossings };
+  let ppAll = 0;
+  for (let d = 1; d <= seats; d++) ppAll += r.pp[d] / seats;
+  const value = w.safety * safety + w.pp_min * ppMin + w.pp_mean * ppMean + (w.pp_all ?? 0) * ppAll +
+    w.water * (1 - Math.min(crossings, cap) / cap);
+  if (margin < 0) wins = quantSeats(wins);
+  let maxDev = 0;
+  for (let d = 1; d <= seats; d++) maxDev = Math.max(maxDev, Math.abs(r.pop[d] / r.ideal - 1));
+  return { wins, winsCount, winsAny, value, safety, ppMin, ppMean, crossings, countySplits: r.countySplits, maxDev };
 }
 
 let shares0Cache: { ctx: PlanContext; shares: Float64Array } | null = null;

@@ -1,13 +1,19 @@
-// In-browser optimizer for drawn plans (runs in a Web Worker).
+// In-browser optimizer for drawn plans (one Web Worker per search; the page runs several with different seeds and
+// keeps the best, ranked like the site).
 //
-// 1. Prepare: assign unassigned precincts to a neighboring district, reattach stray pieces to the
-//    neighbor they touch most, and balance populations by moving single border precincts (keeping
-//    every district contiguous) -- small changes, so the drawn shape survives.
-// 2. Optimize: ReCom short bursts (merge two neighboring districts, draw a random spanning tree,
-//    cut it into two population-balanced halves; bursts of 10 steps from the best plan so far), with the
-//    same seat score as the pipeline's RustReCom `mander` objective:
-//      wins + 0.4 x progress toward the next seat + 0.3 x safety of won seats + 0.24 x packing,
-//    and an optional floor on mean Polsby-Popper (plans below it are infeasible).
+// 1. Prepare: assign unassigned precincts to a neighboring district and reattach stray pieces to the neighbor they
+//    touch most. Population is not fixed here: the search balances it gradually, as the pipeline's staged
+//    population tolerance does.
+// 2. Seats (about 3/4 of the time): ReCom short bursts (merge two neighboring districts, draw a random spanning
+//    tree, cut it into two halves; bursts of 10 steps from the best plan so far) with the pipeline's seat score
+//    (RustReCom `mander`): seats won by the margin, then total seats won (In reach: win chances), then
+//    0.35 x progress toward the next seat + 0.25 x safety of won seats + 0.14 x packing of conceded seats.
+//    Population is balanced gradually: the limit tightens in stages (loose, 1/2, 1/4, 2%, the real tolerance); in
+//    each stage ReCom splits within that stage's limit and the score penalizes deviation beyond it, so a drawing far
+//    from balance is fixed while it improves.
+//    Plans below the compactness floor (mean PP of the least compact quarter of districts) are infeasible.
+// 3. Tidy (the rest): the site's ranking -- same seats, then the served tie-breaker (safety of won seats against
+//    compactness) -- with ReCom at the real tolerance plus single-precinct border moves that straighten borders.
 
 export interface OptInput {
   n: number;
@@ -23,15 +29,16 @@ export interface OptInput {
   assign: Int32Array; // 0 = unassigned
   tol: number;
   target: "dem" | "rep";
-  margin: number; // two-party share above 50% (0.05 = 10-point margin)
-  ppFloor: number | "start" | 0;
+  margin: number; // two-party share above 50% (0.05 = 10-point margin; -0.025 = In reach)
+  ppFloor: number; // 0 = no limit
+  tidy: { safety: number; pp_min: number; pp_mean: number; pp_all: number };
   seconds: number;
   seed: number;
 }
 
 export type OptMessage =
-  | { type: "progress"; phase: string; steps: number; wins: number; score: number; assign?: Int32Array }
-  | { type: "done"; assign: Int32Array; wins: number; startWins: number; steps: number; note: string }
+  | { type: "progress"; phase: string; steps: number; wins: number; score: number; feasible: boolean; assign?: Int32Array }
+  | { type: "done"; assign: Int32Array; steps: number; feasible: boolean; note: string }
   | { type: "error"; message: string };
 
 let stopFlag = false;
@@ -51,6 +58,18 @@ function rng(seed: number) {
   return () => { s ^= s << 13; s ^= s >>> 17; s ^= s << 5; return (s >>> 0) / 4294967296; };
 }
 
+/** Standard normal CDF (same formula as metrics.ts and the Rust objective). */
+function normCdf(x: number): number {
+  const z = Math.abs(x) / Math.SQRT2;
+  const t = 1 / (1 + 0.3275911 * z);
+  const erf = 1 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-z * z);
+  return x >= 0 ? 0.5 * (1 + erf) : 0.5 * (1 - erf);
+}
+const quant = (x: number) => Math.round(x / 0.05) * 0.05;
+
+const SEAT_W = { progress: 0.35, safety: 0.25, packing: 0.14 }; // pipeline seat_weights
+const SAFETY_CAP = 0.1, PACKING_CAP = 0.3, SPREAD = 0.02;
+
 function run(I: OptInput) {
   const post = (m: OptMessage) => (self as unknown as Worker).postMessage(m);
   const { n, seats, start, nbr, elen, pop } = I;
@@ -58,13 +77,15 @@ function run(I: OptInput) {
   const a = Int32Array.from(I.assign);
   const totalPop = pop.reduce((x, y) => x + y, 0);
   const ideal = totalPop / seats;
-  const lo = ideal * (1 - I.tol), hi = ideal * (1 + I.tol);
+  const thr = 0.5 + I.margin;
+  const tAt = performance.now();
+  const deadline = tAt + I.seconds * 1000;
 
   // ---------------------------------------------------------------- prepare
   const dPop = new Float64Array(seats + 1);
   const recount = () => { dPop.fill(0); for (let i = 0; i < n; i++) dPop[a[i]] += pop[i]; };
-  // unassigned -> neighboring district with the least population (breadth-first from assigned land)
   if (!a.some((x) => x > 0)) throw new Error("the drawing is empty: paint at least one precinct for every district");
+  // unassigned -> the neighboring district with the least population (breadth-first from assigned land)
   let pending = true;
   while (pending) {
     pending = false;
@@ -79,7 +100,7 @@ function run(I: OptInput) {
       }
       if (best) { a[i] = best; dPop[best] += pop[i]; progressed = true; } else pending = true;
     }
-    if (pending && !progressed) break; // the rest cannot be reached (handled by the empty-district check)
+    if (pending && !progressed) break;
   }
   for (let d = 1; d <= seats; d++) {
     if (!a.some((x) => x === d)) throw new Error(`district ${d} is empty: draw at least one precinct for every district`);
@@ -88,21 +109,19 @@ function run(I: OptInput) {
   const comp = new Int32Array(n);
   const pieces = () => {
     comp.fill(-1);
-    const list: { d: number; nodes: number[]; pop: number }[] = [];
+    const list: { d: number; nodes: number[] }[] = [];
     for (let r = 0; r < n; r++) {
       if (comp[r] >= 0) continue;
       const id = list.length, nodes = [r];
       comp[r] = id;
-      let p = 0;
       for (let q = 0; q < nodes.length; q++) {
         const u = nodes[q];
-        p += pop[u];
         for (let k = start[u]; k < start[u + 1]; k++) {
           const v = nbr[k];
           if (comp[v] < 0 && a[v] === a[r]) { comp[v] = id; nodes.push(v); }
         }
       }
-      list.push({ d: a[r], nodes, pop: p });
+      list.push({ d: a[r], nodes });
     }
     return list;
   };
@@ -124,132 +143,84 @@ function run(I: OptInput) {
       if (to) { for (const u of c.nodes) a[u] = to; fixedPieces++; }
     }
   }
-  // population balance: move border precincts from the most over-populated district to a lighter
-  // neighbor, keeping both contiguous
   recount();
-  const connectedWithout = (d: number, u: number): boolean => {
-    const targets: number[] = [];
-    for (let k = start[u]; k < start[u + 1]; k++) if (a[nbr[k]] === d) targets.push(nbr[k]);
-    if (targets.length === 0) return false;
-    if (targets.length === 1) return true;
-    const seen = new Set<number>([targets[0], u]);
-    const stack = [targets[0]];
-    let need = targets.length - 1;
-    const want = new Set(targets.slice(1));
-    while (stack.length && need) {
-      const x = stack.pop()!;
-      for (let k = start[x]; k < start[x + 1]; k++) {
-        const y = nbr[k];
-        if (a[y] === d && !seen.has(y)) { seen.add(y); if (want.has(y)) need--; stack.push(y); }
-      }
-    }
-    return need === 0;
-  };
-  const excess = () => { let s = 0; for (let d = 1; d <= seats; d++) s += Math.max(0, dPop[d] - hi) + Math.max(0, lo - dPop[d]); return s; };
-  let moves = 0;
-  const t0 = performance.now();
-  const tabu = new Map<number, number>();
-  for (let iter = 0; excess() > 0 && iter < 200000 && performance.now() - t0 < 20000 && !stopFlag; iter++) {
-    // the district furthest outside the tolerance
-    let worst = 1, wv = -1;
-    for (let d = 1; d <= seats; d++) {
-      const v = Math.max(dPop[d] - hi, lo - dPop[d]);
-      if (v > wv) { wv = v; worst = d; }
-    }
-    const over = dPop[worst] > hi;
-    // candidate moves: border precincts between `worst` and a neighbor, in the direction that helps
-    let best: [number, number, number] | null = null; // [precinct, from, to]
-    let bestGain = 0;
-    for (let u = 0; u < n; u++) {
-      const du = a[u];
-      if (over ? du !== worst : du === worst) continue;
-      for (let k = start[u]; k < start[u + 1]; k++) {
-        const dv = a[nbr[k]];
-        if (dv === du || (over ? false : dv !== worst)) continue;
-        const from = du, to = dv;
-        if ((tabu.get(u) ?? -1) > iter) continue;
-        const before = Math.max(0, dPop[from] - hi) + Math.max(0, lo - dPop[from]) + Math.max(0, dPop[to] - hi) + Math.max(0, lo - dPop[to]);
-        const pf = dPop[from] - pop[u], pt = dPop[to] + pop[u];
-        const after = Math.max(0, pf - hi) + Math.max(0, lo - pf) + Math.max(0, pt - hi) + Math.max(0, lo - pt);
-        const gain = before - after + 1e-6 * rand();
-        if (gain > bestGain) { bestGain = gain; best = [u, from, to]; }
-      }
-    }
-    if (!best) break;
-    const [u, from, to] = best;
-    if (!connectedWithout(from, u)) { tabu.set(u, iter + 50); continue; }
-    a[u] = to; dPop[from] -= pop[u]; dPop[to] += pop[u]; moves++;
-    tabu.set(u, iter + 5);
-  }
-  const balanced = excess() === 0;
-  post({ type: "progress", phase: "prepared", steps: 0, wins: 0, score: 0, assign: Int32Array.from(a) });
-  if (!balanced) {
-    let worst = 0;
-    for (let d = 1; d <= seats; d++) worst = Math.max(worst, Math.abs(dPop[d] - ideal) / ideal);
-    throw new Error(`could not bring every district within ±${(I.tol * 100).toFixed(0)}% of the ideal population ` +
-      `(worst is ${(worst * 100).toFixed(1)}% off). Rebalance the drawing by hand, then try again.`);
-  }
+  let dev0 = 0;
+  for (let d = 1; d <= seats; d++) dev0 = Math.max(dev0, Math.abs(dPop[d] / ideal - 1));
+  post({ type: "progress", phase: "prepared", steps: 0, wins: 0, score: 0, feasible: dev0 <= I.tol, assign: Int32Array.from(a) });
 
-  // ---------------------------------------------------------------- score
+  // ---------------------------------------------------------------- tallies
   const D = new Float64Array(seats + 1), R = new Float64Array(seats + 1);
   const A = new Float64Array(seats + 1), P = new Float64Array(seats + 1);
-  const tally = (assign: Int32Array) => {
+  const tally = (asg: Int32Array) => {
     D.fill(0); R.fill(0); A.fill(0); P.fill(0); dPop.fill(0);
     for (let i = 0; i < n; i++) {
-      const d = assign[i];
+      const d = asg[i];
       D[d] += I.dem[i]; R[d] += I.rep[i]; A[d] += I.area[i]; P[d] += I.outer[i]; dPop[d] += pop[i];
-      for (let k = start[i]; k < start[i + 1]; k++) if (assign[nbr[k]] !== d) P[d] += elen[k];
+      for (let k = start[i]; k < start[i + 1]; k++) if (asg[nbr[k]] !== d) P[d] += elen[k];
     }
   };
-  /** Re-tally only districts da and db (their nodes changed). */
-  const tally2 = (assign: Int32Array, da: number, db: number, nodes: number[]) => {
+  /** Re-tally districts da and db from their nodes (after a ReCom step). */
+  const tally2 = (asg: Int32Array, da: number, db: number, nodes: number[]) => {
     for (const d of [da, db]) { D[d] = 0; R[d] = 0; A[d] = 0; P[d] = 0; dPop[d] = 0; }
     for (const i of nodes) {
-      const d = assign[i];
+      const d = asg[i];
       D[d] += I.dem[i]; R[d] += I.rep[i]; A[d] += I.area[i]; P[d] += I.outer[i]; dPop[d] += pop[i];
-      for (let k = start[i]; k < start[i + 1]; k++) if (assign[nbr[k]] !== d) P[d] += elen[k];
+      for (let k = start[i]; k < start[i + 1]; k++) if (asg[nbr[k]] !== d) P[d] += elen[k];
     }
   };
-  let lastPair: [number, number, number[]] = [0, 0, []];
-  const thr = 0.5 + I.margin;
-  // compactness: mean PP of the least compact quarter of districts (as metrics.ts lowQuarterMean)
-  const ppD: number[] = new Array(seats).fill(0), q = Math.max(1, Math.floor((seats + 3) / 4));
-  const ppMean = () => {
-    for (let d = 1; d <= seats; d++) ppD[d - 1] = P[d] > 0 ? 4 * Math.PI * A[d] / (P[d] * P[d]) : 0;
-    ppD.sort((x, y) => x - y);
-    let s = 0;
-    for (let i = 0; i < q; i++) s += ppD[i];
-    return s / q;
-  };
-  let floor = 0;
-  const score = (): [number, number] => {
-    const pp = ppMean();
-    if (floor > 0 && pp < floor) return [-1000 - 100 * (floor - pp), 0];
-    let wins = 0, bestLoser = 0, safety = 0, packing = 0, lost = 0;
+
+  // ---------------------------------------------------------------- score
+  const ppD = new Float64Array(seats), q = Math.max(1, Math.floor((seats + 3) / 4));
+  let popTarget = I.tol; // the score's population target (tightens in stages)
+  let tidyMode = false;
+  /** [score, wins by the margin, feasible at the real tolerance] for the tallied plan. */
+  const score = (): [number, number, boolean] => {
+    // compactness: mean PP of the least compact quarter of districts (as metrics.ts lowQuarterMean)
+    let ppSum = 0, ppMin = Infinity;
+    for (let d = 1; d <= seats; d++) {
+      const v = P[d] > 0 ? 4 * Math.PI * A[d] / (P[d] * P[d]) : 0;
+      ppD[d - 1] = v; ppSum += v; ppMin = Math.min(ppMin, v);
+    }
+    ppD.sort();
+    let lowQ = 0;
+    for (let i = 0; i < q; i++) lowQ += ppD[i];
+    lowQ /= q;
+    let excess = 0, real = true;
+    for (let d = 1; d <= seats; d++) {
+      const dev = Math.abs(dPop[d] / ideal - 1);
+      excess += Math.max(0, dev - popTarget);
+      if (dev > I.tol + 1e-12) real = false;
+    }
+    if (I.ppFloor > 0 && lowQ < I.ppFloor) return [-1000 - 100 * (I.ppFloor - lowQ) - 100 * excess, 0, false];
+    let wins = 0, won = 0, safe = 0, bestLoser = 0, packing = 0, lost = 0, any = 0, good = 0;
     for (let d = 1; d <= seats; d++) {
       const s = D[d] + R[d] > 0 ? D[d] / (D[d] + R[d]) : 0.5;
       const t = I.target === "dem" ? s : 1 - s;
-      if (t > thr) { wins++; safety += Math.sqrt(Math.min((t - thr) / 0.1, 1)); }
-      else { lost++; bestLoser = Math.max(bestLoser, t); packing += Math.min(1, Math.max(0, ((1 - t) - 0.5) / 0.3)); }
+      if (t > 0.5) { won++; safe += Math.sqrt(Math.min((t - 0.5) / (I.margin + SAFETY_CAP), 1)); }
+      if (t > thr) wins++;
+      else { lost++; bestLoser = Math.max(bestLoser, t); packing += Math.min(1, Math.max(0, ((1 - t) - 0.5) / PACKING_CAP)); }
+      if (I.margin < 0) { any += normCdf((t - 0.5) / SPREAD); good += normCdf((t - thr) / SPREAD); }
     }
-    return [wins + 0.4 * (bestLoser / thr) + 0.3 * (wins ? safety / wins : 0) + 0.24 * (lost ? packing / lost : 1), wins];
+    if (I.margin >= 0) any = won;
+    const lv1 = I.margin < 0 ? quant(0.75 * good + 0.25 * any) : wins;
+    const lv2 = won; // seats actually won (In reach too)
+    const safety = won ? safe / won : 0;
+    const rest = tidyMode
+      ? I.tidy.safety * safety + I.tidy.pp_min * ppMin + I.tidy.pp_mean * lowQ + I.tidy.pp_all * (ppSum / seats)
+      : SEAT_W.progress * (bestLoser / thr) + SEAT_W.safety * safety + SEAT_W.packing * (lost ? packing / lost : 1);
+    const base = I.margin !== 0 ? lv1 + (lv2 + rest) / (seats + 1) : lv1 + rest;
+    if (excess > 0) return [-1000 - 100 * excess + 0.5 * Math.min(1, Math.max(0, base) / (seats + 1)), wins, false];
+    return [base, wins, real];
   };
-  tally(a);
-  if (I.ppFloor === "start") floor = ppMean() * 0.999;
-  else if (I.ppFloor) floor = I.ppFloor;
-  const [startScore, startWins] = score();
 
-  // ---------------------------------------------------------------- ReCom short bursts
+  // ---------------------------------------------------------------- ReCom
   const cur = Int32Array.from(a);
-  let best = Int32Array.from(a), bestScore = startScore, bestWins = startWins;
-  let steps = 0;
   const parent = new Int32Array(n), order = new Int32Array(n), sub = new Float64Array(n);
   const uf = new Int32Array(n);
   const find = (x: number): number => { while (uf[x] !== x) { uf[x] = uf[uf[x]]; x = uf[x]; } return x; };
-  const tStart = performance.now();
-  let lastPost = 0;
+  let lastPair: [number, number, number[]] = [0, 0, []];
+  let lo = 0, hi = Infinity; // ReCom cut bounds (district population)
   const recom = (): boolean => {
-    // a random edge between two districts
     let u = 0, v = 0;
     for (let tries = 0; ; tries++) {
       u = Math.floor(rand() * n);
@@ -262,7 +233,6 @@ function run(I: OptInput) {
     const da = cur[u], db = cur[v];
     const nodes: number[] = [];
     for (let i = 0; i < n; i++) if (cur[i] === da || cur[i] === db) nodes.push(i);
-    // random spanning tree (Kruskal with random edge order) on the merged region
     const edges: [number, number, number][] = [];
     for (const x of nodes) {
       uf[x] = x;
@@ -271,7 +241,7 @@ function run(I: OptInput) {
         if (y > x && (cur[y] === da || cur[y] === db)) edges.push([rand(), x, y]);
       }
     }
-    edges.sort((p, q) => p[0] - q[0]);
+    edges.sort((p, r) => p[0] - r[0]);
     const adjT = new Map<number, number[]>();
     let used = 0;
     for (const [, x, y] of edges) {
@@ -283,23 +253,27 @@ function run(I: OptInput) {
       if (++used === nodes.length - 1) break;
     }
     if (used !== nodes.length - 1) return false;
-    // subtree populations from a root; collect balanced cuts
     const root = nodes[0];
     let m = 0;
     order[m++] = root; parent[root] = -1;
-    for (let q = 0; q < m; q++) {
-      const x = order[q];
+    for (let r = 0; r < m; r++) {
+      const x = order[r];
       for (const y of adjT.get(x) ?? []) if (y !== parent[x]) { parent[y] = x; order[m++] = y; }
     }
-    let tot = 0;
-    for (let q = m - 1; q >= 0; q--) { const x = order[q]; sub[x] = pop[x]; for (const y of adjT.get(x) ?? []) if (y !== parent[x]) sub[x] += sub[y]; tot += 0; }
-    tot = sub[root];
+    for (let r = m - 1; r >= 0; r--) { const x = order[r]; sub[x] = pop[x]; for (const y of adjT.get(x) ?? []) if (y !== parent[x]) sub[x] += sub[y]; }
+    const tot = sub[root];
+    // cuts within the bounds; if none (a pair far from balance), the cut closest to an even split
     const cuts: number[] = [];
-    for (let q = 1; q < m; q++) { const x = order[q]; if (sub[x] >= lo && sub[x] <= hi && tot - sub[x] >= lo && tot - sub[x] <= hi) cuts.push(x); }
-    if (!cuts.length) return false;
-    const c = cuts[Math.floor(rand() * cuts.length)];
+    let near = -1, nearGap = Infinity;
+    for (let r = 1; r < m; r++) {
+      const x = order[r];
+      if (sub[x] >= lo && sub[x] <= hi && tot - sub[x] >= lo && tot - sub[x] <= hi) cuts.push(x);
+      const gap = Math.abs(sub[x] - tot / 2);
+      if (gap < nearGap) { nearGap = gap; near = x; }
+    }
+    const c = cuts.length ? cuts[Math.floor(rand() * cuts.length)] : near;
+    if (c < 0 || (!cuts.length && hi - lo < 4 * ideal * I.tol)) return false; // tight phase: only balanced cuts
     lastPair = [da, db, nodes];
-    // nodes under c -> da, the rest -> db
     for (const x of nodes) cur[x] = db;
     const stack = [c];
     cur[c] = da;
@@ -309,25 +283,149 @@ function run(I: OptInput) {
     }
     return true;
   };
-  const deadline = tStart + I.seconds * 1000;
+
+  // ---------------------------------------------------------------- single-precinct border moves (tidy)
+  const connectedWithout = (asg: Int32Array, d: number, u: number): boolean => {
+    const targets: number[] = [];
+    for (let k = start[u]; k < start[u + 1]; k++) if (asg[nbr[k]] === d && nbr[k] !== u) targets.push(nbr[k]);
+    if (targets.length <= 1) return targets.length === 1;
+    const seen = new Set<number>([targets[0], u]);
+    const stack = [targets[0]];
+    const want = new Set(targets.slice(1));
+    let need = want.size;
+    while (stack.length && need) {
+      const x = stack.pop()!;
+      for (let k = start[x]; k < start[x + 1]; k++) {
+        const y = nbr[k];
+        if (asg[y] === d && !seen.has(y)) { seen.add(y); if (want.has(y)) need--; stack.push(y); }
+      }
+    }
+    return need === 0;
+  };
+  /** Move precinct u from its district to `to` in the tallies (D, R, A, P, dPop) and in asg. */
+  const applyMove = (asg: Int32Array, u: number, to: number) => {
+    const from = asg[u];
+    for (let k = start[u]; k < start[u + 1]; k++) {
+      const dv = asg[nbr[k]], l = elen[k];
+      if (dv === from) P[from] += l; else P[from] -= l;
+      if (dv === to) P[to] -= l; else P[to] += l;
+    }
+    P[from] -= I.outer[u]; P[to] += I.outer[u];
+    D[from] -= I.dem[u]; D[to] += I.dem[u]; R[from] -= I.rep[u]; R[to] += I.rep[u];
+    A[from] -= I.area[u]; A[to] += I.area[u]; dPop[from] -= pop[u]; dPop[to] += pop[u];
+    asg[u] = to;
+  };
+  /** Hill-climb with border moves from `asg` (tallied); returns the improved score. */
+  const flips = (asg: Int32Array, sc: number, tries: number): number => {
+    for (let t = 0; t < tries; t++) {
+      const u = Math.floor(rand() * n);
+      const from = asg[u];
+      const deg = start[u + 1] - start[u];
+      if (!deg) continue;
+      const to = asg[nbr[start[u] + Math.floor(rand() * deg)]];
+      if (to === from) continue;
+      const pf = dPop[from] - pop[u], pt = dPop[to] + pop[u];
+      if (Math.abs(pf / ideal - 1) > I.tol || Math.abs(pt / ideal - 1) > I.tol) continue;
+      applyMove(asg, u, to);
+      const [s] = score();
+      if (s >= sc && connectedWithout(asg, from, u)) { sc = s; continue; }
+      applyMove(asg, u, from); // undo
+    }
+    return sc;
+  };
+
+  // ---------------------------------------------------------------- search
+  let steps = 0, lastPost = 0;
+  let best = Int32Array.from(a);
+  tally(best);
+  let [bestScore, bestWins, bestOk] = score();
+  const report = (phase: string) => {
+    const now = performance.now();
+    if (now - lastPost < 500) return;
+    lastPost = now;
+    post({ type: "progress", phase, steps, wins: bestWins, score: bestScore, feasible: bestOk, assign: Int32Array.from(best) });
+  };
+  const rescoreBest = () => { tally(best); [bestScore, bestWins, bestOk] = score(); };
+  const bursts = (until: number, phase: string) => {
+    while (performance.now() < until && !stopFlag) {
+      cur.set(best);
+      tally(cur);
+      for (let b = 0; b < 10; b++) {
+        if (!recom()) continue;
+        steps++;
+        tally2(cur, lastPair[0], lastPair[1], lastPair[2]);
+        const [s, w, ok] = score();
+        if (s > bestScore) { bestScore = s; bestWins = w; bestOk = ok; best = Int32Array.from(cur); }
+      }
+      report(phase);
+    }
+  };
+  // seats, with the population target tightening in stages (loose enough for the drawing as it is)
+  // stages from just loose enough for the drawing as drawn (a balanced drawing searches at the real limit throughout:
+  // wandering off balance and coming back costs seats in a short run)
+  const loose = dev0 > I.tol ? dev0 * 1.05 : I.tol;
+  const targets = [loose, loose / 2, loose / 4, 0.02].filter((t) => t > I.tol).concat([I.tol]);
+  const seatEnd = tAt + 0.75 * (deadline - tAt);
+  const t1 = performance.now();
+  targets.forEach((t, i) => {
+    // ReCom splits within the stage's limit (a pair too far off for any such split is cut as evenly as possible)
+    popTarget = t;
+    lo = ideal * (1 - t); hi = ideal * (1 + t);
+    rescoreBest();
+    bursts(t1 + ((i + 1) / targets.length) * (seatEnd - t1), "seats");
+  });
+  // tidy: the site's ranking, ReCom at the real tolerance plus border moves
+  tidyMode = true;
+  popTarget = I.tol;
+  lo = ideal * (1 - I.tol); hi = ideal * (1 + I.tol);
+  rescoreBest();
+  if (!bestOk) {
+    // still unbalanced: single-precinct moves toward balance (target 0 excess), then the tidy phase
+    balance(best);
+    rescoreBest();
+  }
   while (performance.now() < deadline && !stopFlag) {
+    bursts(Math.min(deadline, performance.now() + 300), "tidy");
     cur.set(best);
     tally(cur);
-    for (let b = 0; b < 10; b++) {
-      if (!recom()) continue;
-      steps++;
-      tally2(cur, lastPair[0], lastPair[1], lastPair[2]);
-      const [s, w] = score();
-      if (s > bestScore) { bestScore = s; bestWins = w; best = Int32Array.from(cur); }
-    }
-    const now = performance.now();
-    if (now - lastPost > 500) {
-      lastPost = now;
-      post({ type: "progress", phase: "optimizing", steps, wins: bestWins, score: bestScore, assign: Int32Array.from(best) });
-    }
+    const s = flips(cur, bestScore, 4 * n);
+    if (s >= bestScore) { best = Int32Array.from(cur); rescoreBest(); }
+    report("tidy");
   }
   const notes: string[] = [];
   if (fixedPieces) notes.push(`${fixedPieces} stray piece${fixedPieces > 1 ? "s" : ""} reattached`);
-  if (moves) notes.push(`${moves} precinct${moves > 1 ? "s" : ""} moved to balance population`);
-  post({ type: "done", assign: best, wins: bestWins, startWins, steps, note: notes.join("; ") });
+  if (dev0 > I.tol) notes.push(`population balanced from ${(dev0 * 100).toFixed(1)}% off`);
+  post({ type: "done", assign: best, steps, feasible: bestOk, note: notes.join("; ") });
+
+  /** Fallback: move border precincts out of the district furthest outside the tolerance, keeping contiguity. */
+  function balance(asg: Int32Array) {
+    tally(asg);
+    const lo2 = ideal * (1 - I.tol), hi2 = ideal * (1 + I.tol);
+    const ex = (x: number) => Math.max(0, x - hi2) + Math.max(0, lo2 - x);
+    const tabu = new Map<number, number>();
+    const t0 = performance.now();
+    for (let iter = 0; iter < 200000 && performance.now() - t0 < 10000 && !stopFlag; iter++) {
+      let worst = 0, wv = 0;
+      for (let d = 1; d <= seats; d++) { const v = ex(dPop[d]); if (v > wv) { wv = v; worst = d; } }
+      if (!worst) return;
+      const over = dPop[worst] > hi2;
+      let mv: [number, number] | null = null, bestGain = 0;
+      for (let u = 0; u < n; u++) {
+        const du = asg[u];
+        if (over ? du !== worst : du === worst) continue;
+        if ((tabu.get(u) ?? -1) > iter) continue;
+        for (let k = start[u]; k < start[u + 1]; k++) {
+          const dv = asg[nbr[k]];
+          if (dv === du || (!over && dv !== worst)) continue;
+          const gain = ex(dPop[du]) + ex(dPop[dv]) - ex(dPop[du] - pop[u]) - ex(dPop[dv] + pop[u]) + 1e-6 * rand();
+          if (gain > bestGain) { bestGain = gain; mv = [u, dv]; }
+        }
+      }
+      if (!mv) return;
+      const [u, to] = mv;
+      if (!connectedWithout(asg, asg[u], u)) { tabu.set(u, iter + 50); continue; }
+      applyMove(asg, u, to);
+      tabu.set(u, iter + 5);
+    }
+  }
 }

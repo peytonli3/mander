@@ -23,7 +23,7 @@ export interface OptEntry {
   competitive: number;
   pp_mean: number;
   county_splits: number;
-  swing_seats?: number;
+  expected_seats?: number;
 }
 
 export interface OptimizedMeta {

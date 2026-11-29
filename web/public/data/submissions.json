@@ -114,5 +114,45 @@
    }
   ],
   "alternatives": 0
+ },
+ {
+  "id": "congress-20261129-163410",
+  "state": "NC",
+  "author": "peytonli",
+  "chamber": "congress",
+  "submitted": "2026-11-29T16:34:10.554Z",
+  "plan": "NC/submissions/congress-20261129-163410.json",
+  "best": [],
+  "alternatives": 0
+ },
+ {
+  "id": "congress-20261129-163658",
+  "state": "NC",
+  "author": "peytonli",
+  "chamber": "congress",
+  "submitted": "2026-11-29T16:36:58.603Z",
+  "plan": "NC/submissions/congress-20261129-163658.json",
+  "best": [],
+  "alternatives": 0
+ },
+ {
+  "id": "congress-20261129-171002",
+  "state": "PA",
+  "author": "peytonli",
+  "chamber": "congress",
+  "submitted": "2026-11-29T17:10:02.175Z",
+  "plan": "PA/submissions/congress-20261129-171002.json",
+  "best": [
+   {
+    "kind": "gerrymander",
+    "target": "rep",
+    "margin": 0,
+    "county": false,
+    "pp_floor": 0,
+    "wins": 15,
+    "rank": 0
+   }
+  ],
+  "alternatives": 0
  }
 ]

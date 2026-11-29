@@ -29,7 +29,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
-from metrics import PlanContext, first_level, gerry_key, low_quarter_mean, second_level  # noqa: E402
+from metrics import PlanContext, first_level, gerry_key, low_quarter_mean, second_level, tidy_from_meta  # noqa: E402
 from states import STATES  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -241,6 +241,7 @@ def main():
     # time per plan scales with the map's complexity, like the optimizer's budgets (at least 15 s)
     sc = st["optimize"].get("scale", {"reference_seats": seats, "min_factor": 1.0})
     seconds = max(15.0, a.seconds * min(1.0, max(sc["min_factor"], seats / sc["reference_seats"])))
+    tw = tidy_from_meta(st["optimize"], meta, plans, ctx)
     jobs = []
     for i, e in enumerate(meta["plans"]):
         if e["kind"] != "gerrymander" or (e.get("rank") and not a.all_ranks):  # alternatives only with --all-ranks
@@ -249,7 +250,7 @@ def main():
             continue
         cap = meta["county_split_cap"] if e["county"] else -1
         jobs.append((i, plans[i], e["target"], e["margin"], e["pp_floor"], cap, seats, tol, seconds,
-                     weights, st["optimize"]["tidy_weights"], 1000 + i, data, a.tidy_only))
+                     weights, tw, 1000 + i, data, a.tidy_only))
     print(f"refining {len(jobs)} gerrymanders for {seconds:.0f} s each on {os.cpu_count()} threads", flush=True)
     t0 = time.time()
     report = []

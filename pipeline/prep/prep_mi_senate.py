@@ -8,7 +8,7 @@ counties; elsewhere the shapefile's simplified borders would misplace a few doze
 outside those counties keep their district from the 2022 Census file (sldu_2022, which build_state.py also
 downloads as data/raw/PA/baf_senate.zip). Writes data/raw/MI/baf_senate.zip.
 
-usage: python pipeline/prep_mi_senate.py
+usage: python pipeline/prep/prep_mi_senate.py
 """
 import io
 import re
@@ -18,7 +18,7 @@ from pathlib import Path
 import geopandas as gpd
 import pandas as pd
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 RAW = ROOT / "data/raw/MI"
 REDRAWN = {"163", "125", "099", "087", "049"}  # Wayne, Oakland, Macomb, Lapeer, Genesee
 

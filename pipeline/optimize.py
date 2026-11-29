@@ -30,8 +30,8 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
 from ensemble import rustrecom_binary  # noqa: E402
-from metrics import (PlanContext, gerry_key, hard_wins, metrics_json, plan_difference, plan_metrics,  # noqa: E402
-                     polsby_popper, relabel_like, water_crossings, water_edge_mask)
+from metrics import (PlanContext, absolute_tidy, gerry_key, hard_wins, metrics_json, plan_difference, plan_metrics,  # noqa: E402
+                     polsby_popper, relabel_like, tidy_from_meta, water_crossings, water_edge_mask)
 from states import STATES  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -554,6 +554,10 @@ def assemble(code, chamber, cands, prop, out_dir, meta_extra, prov=None):
     m_best = plan_metrics([best["compact"], best["compact_county"]], seats, ctx)
     max_pp_plain, max_pp_county = (float(x) for x in m_best["pp_mean"])
     max_pp = max(max_pp_plain, max_pp_county)
+    # all-district mean PP of the most compact map, and the tie-breaker weights on this map's scale
+    max_pp_all = float(polsby_popper(np.asarray(best["compact"] if max_pp_plain >= max_pp_county else best["compact_county"],
+                                                dtype=np.int64), seats, ctx).mean())
+    tw_abs = absolute_tidy(cfg["tidy_weights"], max_pp, max_pp_all)
     min_splits = int(m_best["county_splits"][1])
     split_cap = math.ceil(min_splits * (1 + cfg["county_split_slack"]))
 
@@ -596,7 +600,7 @@ def assemble(code, chamber, cands, prop, out_dir, meta_extra, prov=None):
                             continue
                         # most seats; then the tidy value (safety of won seats traded against mean and
                         # least-district compactness, as in the final tidy-up); then safety alone
-                        keys[k] = gerry_key(share_all[k], target, margin, pp_all[k], cfg["tidy_weights"], cross_all[k])
+                        keys[k] = gerry_key(share_all[k], target, margin, pp_all[k], tw_abs, cross_all[k])
                     best_k = max(keys, key=keys.get)
                     best_key = keys[best_k]
                     # near-optimal alternatives: same seats, tidy value within the slack, clearly different
@@ -629,7 +633,8 @@ def assemble(code, chamber, cands, prop, out_dir, meta_extra, prov=None):
         "state": code, "chamber": chamber, "seats": seats, "n_precincts": p["n"], "dtype": "uint8",
         **meta_extra,
         "pp_floor_levels": {"off": levels[False], "county": levels[True]},
-        "tidy_weights": cfg["tidy_weights"],  # the viewer ranks drawn maps against served ones with these
+        "tidy_weights": tw_abs,  # absolute; the viewer ranks drawn maps against served ones with these
+        "max_pp_all": max_pp_all,
         "max_pp": max_pp_plain, "max_pp_county": max_pp_county, "min_county_splits": min_splits,
         "county_split_cap": split_cap, "proportional_target_seats": prop[1].get("target_seats"),
         "vote_bound": {  # most seats each party could win at each margin ignoring geography
@@ -726,7 +731,7 @@ def closest_settings(code, chamber, plan, target, cfg, ctx, seats, web):
     meta = json.loads((web / f"optimized_{chamber}.json").read_text())
     with gzip.open(web / f"optimized_{chamber}.bin.gz") as fh:
         served = np.frombuffer(fh.read(), dtype=np.uint8).reshape(len(meta["plans"]), -1)
-    tw = cfg["tidy_weights"]
+    tw = tidy_from_meta(cfg, meta, served, ctx)
     a = np.asarray(plan, dtype=np.int64)
     share = np.bincount(a, ctx.dem, seats + 1)[1:] / np.bincount(a, ctx.tp, seats + 1)[1:]
     pp = polsby_popper(a, seats, ctx)
@@ -789,7 +794,7 @@ def tidy_up(code, chamber, folder, out_dir, steps, tmp=None, margins=None, compa
         sel = np.frombuffer(f.read(), dtype=np.uint8).reshape(len(meta["plans"]), p["n"]).copy()
     own_tmp = tmp is None
     tmp = tmp or tempfile.mkdtemp(prefix="mander-tidy-")
-    tw = cfg["tidy_weights"]
+    tw = tidy_from_meta(cfg, meta, sel, PlanContext(p, edges))
     base = dict(p=p, edges=edges, tol=tol, burst_length=cfg["burst_length"], binary=rustrecom_binary(), tmp=tmp,
                 chunk_steps=min(cfg["chunk_steps"], steps), level_max_steps=steps,
                 min_improvement=cfg["min_improvement"], patience=cfg["patience"])
@@ -811,6 +816,7 @@ def tidy_up(code, chamber, folder, out_dir, steps, tmp=None, margins=None, compa
         obj = {"objective": "mander", "goal": "seats", "target": e["target"], "margin": e["margin"],
                "pp_floor": e["pp_floor"], "progress_weight": 0.0, "packing_weight": 0.0,
                "safety_weight": tw["safety"], "pp_min_weight": tw["pp_min"], "pp_weight": tw["pp_mean"],
+               "pp_all_weight": tw.get("pp_all", 0.0),
                "water_weight": tw.get("water", 0.0) if has_water(cfg, p, edges) else 0.0,
                "water_cap": tw.get("water_cap", 1.0), "water_cap_min": tw.get("water_cap_min", 0.0)}
         if e["county"]:
@@ -882,10 +888,9 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
     water_weight, water_cap, water_cap_min = sw.get("water", 0.0), sw.get("water_cap", 1.0), sw.get("water_cap_min", 0.0)
     if not has_water(cfg, p, edges):
         water_weight = 0.0  # no water links: skip the per-step land-piece count
-    # partisan starting points: each party's most favorable random plans (by seats, then seats averaged
-    # over +-5-pt swings)
+    # partisan starting points: each party's most favorable random plans (by seats, then expected seats)
     est = json.loads((web / f"ensemble_{chamber}_stats.json").read_text())
-    order = np.lexsort((np.array(est.get("swing_seats", est["lean"])), np.array(est["dem_seats"])))
+    order = np.lexsort((np.array(est.get("expected_seats", est.get("swing_seats", est["lean"]))), np.array(est["dem_seats"])))
     # extra passes (pass_no > 0) take the next most favorable plans and different seeds, so pooled
     # reruns explore differently
     lo, hi = 4 * pass_no, 4 * pass_no + 4

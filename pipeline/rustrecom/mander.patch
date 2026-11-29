@@ -69,10 +69,10 @@ index a634c0f..a0ddacd 100644
  }
 diff --git a/src/objectives/mander.rs b/src/objectives/mander.rs
 new file mode 100644
-index 0000000..3aed0f8
+index 0000000..ea23188
 --- /dev/null
 +++ b/src/objectives/mander.rs
-@@ -0,0 +1,820 @@
+@@ -0,0 +1,826 @@
 +//! `mander` objective: goal-seeking redistricting scores for the `mander` simulator
 +//! (seats with a durability margin, competitiveness, proportionality, compactness),
 +//! with an optional Polsby-Popper floor and county-split penalty / cap.
@@ -104,6 +104,8 @@ index 0000000..3aed0f8
 +//!                                       // must be >= this (0 = off)
 +//!   "pp_weight": 0.0,                   // adds pp_weight * that compactness to the score
 +//!   "pp_min_weight": 0.0,               // adds pp_min_weight * PP of the least compact district
++//!   "pp_all_weight": 0.0,               // adds pp_all_weight * mean PP of all districts (smooths borders between
++//!                                       //   districts outside the least compact quarter, e.g. packed city districts)
 +//!   "water_weight": 0.0,                // adds water_weight * (1 - min(crossings, cap) / cap), where
 +//!   "water_cap": 1.0,                   //   cap = max(water_cap * k, water_cap_min) (k = districts), at least 1;
 +//!   "water_cap_min": 0.0,               //   a floor so maps with few districts still feel the term, and
@@ -177,6 +179,7 @@ index 0000000..3aed0f8
 +    pub pp_floor: f64,
 +    pub pp_weight: f64,
 +    pub pp_min_weight: f64,
++    pub pp_all_weight: f64,
 +    pub water_weight: f64,
 +    pub water_cap: f64,
 +    pub water_cap_min: f64,
@@ -262,6 +265,7 @@ index 0000000..3aed0f8
 +        pp_floor: f("pp_floor", 0.0),
 +        pp_weight: f("pp_weight", 0.0),
 +        pp_min_weight: f("pp_min_weight", 0.0),
++        pp_all_weight: f("pp_all_weight", 0.0),
 +        water_weight: f("water_weight", 0.0),
 +        water_cap: f("water_cap", 1.0),
 +        water_cap_min: f("water_cap_min", 0.0),
@@ -739,9 +743,10 @@ index 0000000..3aed0f8
 +            } else {
 +                wins
 +            };
-+            // soft levels are rounded to 0.05 seats, so the tie-breakers (compactness, splits) still decide between
-+            // maps whose win chances barely differ -- unrounded, every precinct moved changes them
-+            lex = if p.margin < 0.0 { Some((quant_seats(wins_rank), quant_seats(any))) } else { Some((wins_rank, any)) };
++            // In reach: the first level (soft) is rounded to 0.05 seats, so the next levels still decide between maps
++            // whose win chances barely differ; the second level is the seats actually won today (a soft count there
++            // would value a 49.9% loss almost like a 50.4% win; the first level already discourages razor-thin wins)
++            lex = if p.margin < 0.0 { Some((quant_seats(wins_rank), won_any)) } else { Some((wins_rank, any)) };
 +            let (spread, smooth) = if needs_adj(p) { spread_smooth(p, k, &shares, adj) } else { (1.0, 1.0) };
 +            // soft seats: a steep S-curve around the threshold (2 points wide), averaged over districts, so
 +            // partial progress in several districts at once counts, not only the closest one
@@ -805,7 +810,8 @@ index 0000000..3aed0f8
 +    };
 +    let cap = (p.water_cap * k as f64).round().max(p.water_cap_min).max(1.0);
 +    let water = p.water_weight * (1.0 - (crossings as f64).min(cap) / cap);
-+    let rest = primary + p.pp_weight * pp_mean + p.pp_min_weight * pp_min + water - p.split_penalty * splits as f64;
++    let pp_all = if p.pp_all_weight != 0.0 { pps.iter().sum::<f64>() / k as f64 } else { 0.0 };
++    let rest = primary + p.pp_weight * pp_mean + p.pp_min_weight * pp_min + water + p.pp_all_weight * pp_all - p.split_penalty * splits as f64;
 +    match lex {
 +        // margin > 0: seats won by the margin, then total seats won, then the tie-breakers (all < 1 seat)
 +        // margin != 0 (e.g. +10, or -5 = "won or lost by under 5 points"): seats counted at the margin, then actual

@@ -67,7 +67,8 @@ def download_all(st, raw):
         "official": fetch(s["official_results"], raw / ("official_results" + Path(s["official_results"]).suffix)),
     }
     for ch, c in st["chambers"].items():
-        files[f"baf_{ch}"] = fetch(c["baf"], raw / f"baf_{ch}.zip")
+        ext = ".txt" if c["baf"].lower().endswith((".txt", ".csv")) else ".zip"  # plain block files (Florida)
+        files[f"baf_{ch}"] = fetch(c["baf"], raw / f"baf_{ch}{ext}")
     return files
 
 
@@ -547,21 +548,32 @@ def read_baf(path, member=None):
     inside a multi-state zip (Census block equivalency files). Census marks blocks outside every district
     (water) with Z's; they are dropped (zero population) and their precincts fall back to their other
     blocks or to a neighbor."""
-    with zipfile.ZipFile(path) as z:
-        names = [n for n in z.namelist() if n.lower().endswith((".csv", ".txt"))]
-        if member:
-            names = [n for n in names if re.search(member, n)]
-        if len(names) != 1:
-            raise SystemExit(f"FAIL: {path.name}: expected one block assignment file, found {names}")
-        df = pd.read_csv(z.open(names[0]), dtype=str, encoding="utf-8-sig", sep=None, engine="python")
-    df = df.iloc[:, :2]
+    def read(f):
+        # header row optional (Florida's files have none: the first row is already a block)
+        df = pd.read_csv(f, dtype=str, encoding="utf-8-sig", sep=None, engine="python", header=None)
+        return df.iloc[1:] if not str(df.iloc[0, 0]).strip().isdigit() else df
+    if not zipfile.is_zipfile(path):
+        df = read(path)
+    else:
+        with zipfile.ZipFile(path) as z:
+            names = [n for n in z.namelist() if n.lower().endswith((".csv", ".txt"))]
+            if member:
+                names = [n for n in names if re.search(member, n)]
+            if len(names) != 1:
+                raise SystemExit(f"FAIL: {path.name}: expected one block assignment file, found {names}")
+            df = read(z.open(names[0]))
+    df = df.iloc[:, :2].copy()
     df.columns = ["block", "district"]
+    df["block"] = df.block.str.strip()
+    df["district"] = df.district.str.strip()
     df = df[~df.district.str.fullmatch(r"Z+")]
     # numeric district codes, possibly with a letter prefix (Massachusetts Senate: "D01".."D40")
     # letter codes (Alaska Senate: "00A".."00T") become 1..26
     num = df.district.str.extract(r"(\d+)$", expand=False)
     letter = df.district.str.extract(r"([A-Z])$", expand=False)
     df["district"] = num.fillna(letter.map(lambda c: str(ord(c) - 64) if isinstance(c, str) else None)).astype(int)
+    if set(df.district.unique()) == {0}:  # Census codes an at-large seat "00"
+        df["district"] = 1
     return df
 
 
