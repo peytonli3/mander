@@ -114,8 +114,9 @@ function unitTitle(_pid: number, county: string, name: string): string {
 }
 
 /** Tooltip note for precincts whose votes are estimated. */
+let estimatedTip = "Votes estimated: this reporting unit is split between districts, so its votes are shared out by population.";
 const estimatedNote = (pid: number) => estimatedPids.has(pid)
-  ? `<div class="muted tt-note">Votes estimated: this reporting unit is split between districts, so its votes are shared out by population.</div>`
+  ? `<div class="muted tt-note">${estimatedTip}</div>`
   : "";
 let viewGen = 0; // bumps on every setView, so retries for a previous view stop
 const RETRY_MS = 60_000;
@@ -447,7 +448,10 @@ function setupState(d: StateData) {
   const p = data.precincts;
   const unit = p.unit_label ?? "precinct";
   const est = p.estimated?.length ?? 0;
-  $("subtitle").innerHTML = `2024 presidential results · ${p.n.toLocaleString()} ${unit}s` + (est ? `<br>` +
+  const note = p.estimate_note; // state-specific wording (e.g. Alaska: early and absentee ballots allocated)
+  estimatedTip = note?.tooltip ?? "Votes estimated: this reporting unit is split between districts, so its votes are shared out by population.";
+  $("subtitle").innerHTML = `2024 presidential results · ${p.n.toLocaleString()} ${unit}s` + (est && note ? `<br>` +
+    `<span class="muted">${note.subtitle} ${info(note.info, "About estimated votes")}</span>` : est ? `<br>` +
     `<span class="muted">Votes estimated in split ${unit}s ${info(
       `${p.name} reports results by ${unit}. Where an enacted district line splits a ${unit} (e.g. Portland or ` +
       `Lewiston), the ${unit}'s votes are divided between the parts in proportion to population, which assumes ` +
@@ -841,7 +845,7 @@ const METRICS: MetricRow[] = [
   { label: "Partisan bias at 50%", stat: "bias", value: (r) => r.bias, fmt: (x) => `${signedPts(x)}%`, hint: "Democratic seat share minus 50% after a uniform swing to a tied statewide vote. > 0 favors Democrats.", rel: "percentile" },
   { label: "Competitive districts", stat: "competitive", value: (r) => r.competitive, fmt: (x) => `${Math.round(x)}`, hint: "Districts with a Harris two-party share between 45% and 55%.", rel: "percentile" },
   { label: "Seats across ±5-pt swings", stat: "swing_seats", value: (r) => r.swingSeats, fmt: (x) => x.toFixed(1), hint: "Democratic seats averaged over uniform swings from 5 points toward Republicans to 5 points toward Democrats (0.5-point steps).", rel: "percentile" },
-  { label: "Compactness (Polsby–Popper)", stat: "pp_mean", value: (r) => r.ppMean, fmt: (x) => x.toFixed(3), hint: "Compactness 4π·area/perimeter², averaged over districts (1 = circle). Small number: share of the most compact plan found.", rel: "best" },
+  { label: "Compactness (Polsby–Popper)", stat: "pp_mean", value: (r) => r.ppMean, fmt: (x) => x.toFixed(3), hint: "Compactness 4π·area/perimeter² (1 = circle), averaged over the least compact quarter of districts. Small number: share of the most compact plan found.", rel: "best" },
   { label: "County splits", stat: "county_splits", value: (r) => r.countySplits, fmt: (x) => `${Math.round(x)}`, hint: "For each county, the number of districts it is divided among, minus one; summed over counties.", rel: "none" },
 ];
 
@@ -1096,7 +1100,7 @@ function renderSummary() {
 
 /** " won by 10+" (positive margin), " won or within 5 points" (negative margin: districts the party wins or loses by
  *  less, i.e. that flip in a good year for it), "" for any margin. */
-const byMargin = (m: number) => m > 0 ? ` won by ${Math.round(m * 200)}+` : m < 0 ? ` won or within ${Math.round(-m * 200)} points` : "";
+const byMargin = (m: number) => m > 0 ? ` won by ${Math.round(m * 200)}+` : m < 0 ? ` in reach (won or within ${Math.round(-m * 200)} points)` : "";
 
 /** Two candidate rows: votes and percentage of all votes cast (third parties included in the total).
  *  The leader is bold. `swung` labels swing estimates. */
@@ -1891,16 +1895,24 @@ function compareWithSite(): string {
     `safety ${k.safety.toFixed(3)}, compactness ${k.ppMean.toFixed(3)} (least ${k.ppMin.toFixed(3)}), ${k.crossings} detached pieces`;
   const better = compareKeys(mine, b) > 0;
   const by = byMargin(margin);
-  const verdict = mine.wins !== b.wins
-    ? (better ? `Your map wins more seats${by} than the site's best (${mine.wins} vs ${b.wins} ${party}).`
-      : `The site's best wins more seats${by} (${b.wins} vs ${mine.wins} ${party}).`)
-    : mine.winsAny !== b.winsAny
-      ? (better ? `Same seats${by} (${mine.wins}), and your map wins more seats overall (${mine.winsAny} vs ${b.winsAny} ${party}).`
-        : `Same seats${by} (${mine.wins}); the site's best wins more seats overall (${b.winsAny} vs ${mine.winsAny} ${party}).`)
-      : better ? `Same seats (${mine.wins}${by}, ${mine.winsAny} overall), and your map wins the tie-breaker (score ${mine.value.toFixed(4)} vs ${b.value.toFixed(4)}).`
-        : `Same seats (${mine.wins}${by}, ${mine.winsAny} overall); the site's best wins the tie-breaker (score ${b.value.toFixed(4)} vs ${mine.value.toFixed(4)}).`;
+  // -5 setting: the second level is expected seats (a seat won by 0.1 points counts about half)
+  const overall = margin < 0 ? "expected seats" : "seats overall";
+  const fmtAny = (x: number) => (margin < 0 ? x.toFixed(2) : String(x));
+  // In reach: the first level is soft too (sum of win chances in a 5-point better year), shown with 2 decimals
+  const fmtW = (k: ReturnType<typeof gerryKey>) => (margin < 0 ? `${k.wins.toFixed(2)} expected` : String(k.wins));
+  const verdict = Math.abs(mine.wins - b.wins) >= 1e-6
+    ? (better ? `Your map wins more seats${by} than the site's best (${fmtW(mine)} vs ${fmtW(b)} ${party}).`
+      : `The site's best wins more seats${by} (${fmtW(b)} vs ${fmtW(mine)} ${party}).`)
+    : Math.abs(mine.winsAny - b.winsAny) >= 1e-6
+      ? (better ? `Same seats${by} (${fmtW(mine)}), and your map wins more ${overall} (${fmtAny(mine.winsAny)} vs ${fmtAny(b.winsAny)} ${party}).`
+        : `Same seats${by} (${fmtW(mine)}); the site's best wins more ${overall} (${fmtAny(b.winsAny)} vs ${fmtAny(mine.winsAny)} ${party}).`)
+      : better ? `Same seats (${fmtW(mine)}${by}, ${fmtAny(mine.winsAny)} ${overall}), and your map wins the tie-breaker (score ${mine.value.toFixed(4)} vs ${b.value.toFixed(4)}).`
+        : `Same seats (${fmtW(mine)}${by}, ${fmtAny(mine.winsAny)} ${overall}); the site's best wins the tie-breaker (score ${b.value.toFixed(4)} vs ${mine.value.toFixed(4)}).`;
   const tip = `Compared with the site's best ${party} gerrymander for this margin (ignoring counties) at a compactness floor ` +
-    `your map meets. Ranking: seats won by the margin, then total seats won, then a tie-breaker score that trades the ` +
+    `your map meets. Ranking: seats won by the margin, then total seats won (for In reach, both are counted by win ` +
+    `chance with a 2-point spread: seats in a 5-point better year, then seats now; a district right at the line ` +
+    `counts half), then a ` +
+    `tie-breaker score that trades the ` +
     `safety of every won seat (its overall margin over 50%) ` +
     `against compactness (mean and least compact district) and detached pieces (parts of the same landmass joined only ` +
     `across open water). Yours: ${parts(mine)}. Site's: ${parts(b)}.` +

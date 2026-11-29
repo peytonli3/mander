@@ -29,7 +29,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
-from metrics import PlanContext, gerry_key  # noqa: E402
+from metrics import PlanContext, first_level, gerry_key, low_quarter_mean, second_level  # noqa: E402
 from states import STATES  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -74,7 +74,7 @@ def refine_one(job):
         t = s if target == "dem" else 1 - s
         won = t > thr
         any_won = t > 0.5
-        levels = (int(won.sum()), int(any_won.sum()))
+        levels = (first_level(t, margin), second_level(t, margin))
         safety = float(np.sqrt(np.minimum((t[any_won] - 0.5) / (margin + 0.10), 1)).mean()) if any_won.any() else 0.0
         lost = ~won
         progress = float(t[lost].max() / thr) if lost.any() else 0.0
@@ -82,7 +82,7 @@ def refine_one(job):
         return total(levels, w[0] * progress + w[1] * safety + w[2] * packing), levels, safety
 
     def pp_mean(Av, Pv):
-        return float((4 * math.pi * Av[1:] / Pv[1:] ** 2).mean())
+        return low_quarter_mean(4 * math.pi * Av[1:] / Pv[1:] ** 2)
 
     def land_connected_without(d, u):
         """u's land neighbors in d stay connected over land without u (else the move splits a piece)."""
@@ -209,6 +209,7 @@ def main():
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--src", type=Path, default=None, help="optimized output to refine (default: served)")
     ap.add_argument("--all-ranks", action="store_true", help="also refine the near-optimal alternatives")
+    ap.add_argument("--margins", default=None, help="only gerrymanders with these margins (comma-separated)")
     ap.add_argument("--tidy-only", action="store_true",
                     help="score with the tidy key throughout (compactness and safety at the same seat count)")
     a = ap.parse_args()
@@ -243,6 +244,8 @@ def main():
     jobs = []
     for i, e in enumerate(meta["plans"]):
         if e["kind"] != "gerrymander" or (e.get("rank") and not a.all_ranks):  # alternatives only with --all-ranks
+            continue
+        if a.margins and not any(abs(e["margin"] - float(m)) < 1e-9 for m in a.margins.split(",")):
             continue
         cap = meta["county_split_cap"] if e["county"] else -1
         jobs.append((i, plans[i], e["target"], e["margin"], e["pp_floor"], cap, seats, tol, seconds,

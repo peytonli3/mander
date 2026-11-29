@@ -306,3 +306,151 @@ STATES["PA"] = _state("Pennsylvania", "42", "PA", "EPSG:32129", 13_002_700, {
                       _BEF22, _SLDL22, r"42_PA_SLDL22\.txt$", 0.05),
 }, {"congress": {"burn_in": 5_000, "thin": 500, "seed": 41}, "senate": {"burn_in": 12_000, "thin": 2_000, "seed": 42},
     "house": {"burn_in": 25_000, "thin": 5_000, "seed": 43}})
+
+
+# ---------------------------------------------------------------- next states (enacted maps first)
+_CD119 = "https://www2.census.gov/programs-surveys/decennial/rdo/mapping-files/2025/119-congressional-district-befs/cd119.zip"
+_SLDU24 = "https://www2.census.gov/programs-surveys/decennial/rdo/mapping-files/2025/2024-state-legislative-bef/sldu24.zip"
+_SLDL24 = "https://www2.census.gov/programs-surveys/decennial/rdo/mapping-files/2025/2024-state-legislative-bef/sldl24.zip"
+_BEF119 = "Census Bureau block equivalency file, 119th Congress (plans as submitted by the state)"
+_BEF24 = "Census Bureau block equivalency file, 2024 state legislative districts (as submitted by the state)"
+
+
+def _ens(seats, seed):
+    """Congressional ensemble settings scaled by district count (as tuned for NC, NY, ME, MA, PA)."""
+    burn = max(2_000, round(300 * seats, -2))
+    return {"congress": {"burn_in": burn, "thin": burn // 10, "seed": seed}}
+
+
+# Michigan: "Districts shall be geographically contiguous. Island areas are considered to be contiguous by land
+# to the county of which they are a part" (Mich. Const. art. IV sec. 6(13)(b)). Islands beyond the 2 km water
+# rule are joined to their own county; the Upper Peninsula joins the Lower over the Mackinac Bridge. Plans by
+# the Independent Citizens Redistricting Commission: U.S. House "Chestnut" (2021); House "Motown Sound FC E1"
+# (2024 remedial plan for the Detroit area, Agee v. Benson); Senate "Crane A1" (2024 remedial plan, first used
+# 2026): not in the Census files, so its block file is made from the commission's shapefile by
+# pipeline/prep_mi_senate.py (data/raw/MI/baf_senate.zip; the shapefile was downloaded by hand).
+STATES["MI"] = _state("Michigan", "26", "MI", "EPSG:3078", 10_077_331, {
+    "congress": _chamber("U.S. House", 13, "2021 congressional plan (\"Chestnut\", MICRC)", "2021-12-28", _BEF118, _CD118,
+                         r"26_MI_CD118\.txt$", 0.01, strict=True),
+    "senate": _chamber("MI Senate", 38, "2024 Senate plan (\"Crane A1\", MICRC remedial plan)", "2024-06-26",
+                       "Michigan Independent Citizens Redistricting Commission, remedial State Senate shapefile "
+                       "(blocks by representative point; unchanged districts from the 2022 Census file)",
+                       "local:prep_mi_senate.py", None, 0.05),
+    "house": _chamber("MI House", 110, "2024 House plan (\"Motown Sound FC E1\", MICRC remedial plan)", "2024-03-27",
+                      _BEF24, _SLDL24, r"26_MI_SLDL24\.txt$", 0.05),
+}, _ens(13, 51), island_same_county=True,
+    links=[{"name": "Mackinac Bridge", "a": [-84.7275, 45.7770], "b": [-84.7290, 45.8560]}])
+
+# Wisconsin: Assembly districts "to consist of contiguous territory" (Wis. Const. art. IV sec. 4); Clarke v.
+# Wisconsin Elections Commission (2023) held this means physically touching -- detached municipal pieces do not
+# count -- so no point contiguity (rook adjacency with the corner rule). Senate districts are three Assembly
+# districts each (sec. 5). Legislative plans: 2023 Wisconsin Act 94 (2024); U.S. House: 2022 plan (Johnson v.
+# Wisconsin Elections Commission). NYT units are reporting-unit ward groups.
+STATES["WI"] = _state("Wisconsin", "55", "WI", "EPSG:3071", 5_893_718, {
+    "congress": _chamber("U.S. House", 8, "2022 congressional plan (Johnson v. Wisconsin Elections Commission)",
+                         "2022-03-03", _BEF118, _CD118, r"55_WI_CD118\.txt$", 0.01, strict=True),
+    "senate": _chamber("WI Senate", 33, "2024 Senate plan (2023 Wisconsin Act 94)", "2024-02-19", _BEF24, _SLDU24,
+                       r"55_WI_SLDU24\.txt$", 0.05),
+    "assembly": _chamber("WI Assembly", 99, "2024 Assembly plan (2023 Wisconsin Act 94)", "2024-02-19", _BEF24, _SLDL24,
+                         r"55_WI_SLDL24\.txt$", 0.05),
+}, _ens(8, 61))
+
+# Texas: Senate districts of "contiguous territory" (Tex. Const. art. III sec. 25); House districts follow county
+# lines where possible (sec. 26); no state rule for U.S. House districts beyond practice. U.S. House: the 2025
+# mid-decade plan PLANC2333 (H.B. 4, 89th Leg., 2nd C.S.), in force for 2026 after the Supreme Court stayed the
+# district court's injunction (Abbott v. LULAC, Dec. 4, 2025). Texas Legislative Council block file. Legislature:
+# 2021 plans S2168 / H2316 (re-adopted 2023).
+STATES["TX"] = _state("Texas", "48", "TX", "EPSG:3083", 29_145_505, {
+    "congress": _chamber("U.S. House", 38, "2025 congressional plan (PLANC2333, H.B. 4)", "2025-08-29",
+                         "Texas Legislative Council, data.capitol.texas.gov (PLANC2333 block equivalency file)",
+                         "https://data.capitol.texas.gov/dataset/748c952b-e926-4f44-8d01-a738884b3ec8/resource/"
+                         "bc1ad997-3d59-40f7-8d7f-72a74bb4a5e4/download/planc2333_blk.zip", None, 0.01, strict=True),
+    "senate": _chamber("TX Senate", 31, "2021 Senate plan (PLANS2168)", "2021-10-25", _BEF22, _SLDU22,
+                       r"48_TX_SLDU22\.txt$", 0.05),
+    "house": _chamber("TX House", 150, "2021 House plan (PLANH2316)", "2021-10-25", _BEF22, _SLDL22,
+                      r"48_TX_SLDL22\.txt$", 0.10),
+}, _ens(38, 71))
+
+# Connecticut: districts "consist of contiguous territory" (Conn. Const. art. III secs. 3-4); towns are not
+# divided except to form districts within them. NYT results are by town (169), so towns the enacted plans divide
+# are split along district lines with population-share vote estimates (as in Maine). County equivalents are the
+# nine planning regions (since 2022). Plans: U.S. House by the Supreme Court's special master (2022); legislature
+# by the Reapportionment Commission (2021).
+STATES["CT"] = _state("Connecticut", "09", "CT", "EPSG:26918", 3_605_944, {
+    "congress": _chamber("U.S. House", 5, "2022 congressional plan (Connecticut Supreme Court, special master)",
+                         "2022-02-10", _BEF118, _CD118, r"09_CT_CD118\.txt$", 0.01, strict=True),
+    "senate": _chamber("CT Senate", 36, "2021 Senate plan (Reapportionment Commission)", "2021-11-23", _BEF22, _SLDU22,
+                       r"09_CT_SLDU22\.txt$", 0.05),
+    "house": _chamber("CT House", 151, "2021 House plan (Reapportionment Commission)", "2021-11-18", _BEF22, _SLDL22,
+                      r"09_CT_SLDL22\.txt$", 0.10),
+}, _ens(5, 81), split_by_plans=True, unit_label="town", county_names={
+    "09110": "Capitol Planning Region", "09120": "Greater Bridgeport Planning Region",
+    "09130": "Lower Connecticut River Valley Planning Region", "09140": "Naugatuck Valley Planning Region",
+    "09150": "Northeastern Connecticut Planning Region", "09160": "Northwest Hills Planning Region",
+    "09170": "South Central Connecticut Planning Region", "09180": "Southeastern Connecticut Planning Region",
+    "09190": "Western Connecticut Planning Region"})
+STATES["CT"]["sources"]["cousub"] = "https://www2.census.gov/geo/tiger/TIGER2020/COUSUB/tl_2020_09_cousub.zip"
+
+# Hawaii: districts contiguous "insofar as practicable"; no district may extend beyond a basic island unit
+# except where needed (Haw. Const. art. IV sec. 6), so inter-island ("canoe") districts are allowed. Islands
+# are joined to the nearest island (and as the enacted plans join them). Legislative plans apportion permanent
+# residents (excluding non-resident military and students), so their Census-population deviations look large.
+STATES["HI"] = _state("Hawaii", "15", "HI", "EPSG:26904", 1_455_271, {
+    "congress": _chamber("U.S. House", 2, "2022 congressional plan (Reapportionment Commission)", "2022-01-28",
+                         _BEF118, _CD118, r"15_HI_CD118\.txt$", 0.01, strict=True),
+    "senate": _chamber("HI Senate", 25, "2022 Senate plan (Reapportionment Commission)", "2022-01-28", _BEF22, _SLDU22,
+                       r"15_HI_SLDU22\.txt$", 0.10),
+    "house": _chamber("HI House", 51, "2022 House plan (Reapportionment Commission)", "2022-01-28", _BEF22, _SLDL22,
+                      r"15_HI_SLDL22\.txt$", 0.10),
+}, _ens(2, 91))
+
+# Washington: "Land areas may be deemed contiguous if they share a common land border or are connected by a
+# ferry, highway, bridge, or tunnel" (RCW 44.05.090(2)(b)): the state ferry routes are links. One set of
+# legislative districts elects a senator and two representatives each; the 2024 court-ordered remedial plan
+# (Soto Palmer v. Hobbs, Yakima Valley) is in the 2024 Census file.
+STATES["WA"] = _state("Washington", "53", "WA", "EPSG:26910", 7_705_281, {
+    "congress": _chamber("U.S. House", 10, "2022 congressional plan (Redistricting Commission)", "2022-02-08",
+                         _BEF118, _CD118, r"53_WA_CD118\.txt$", 0.01, strict=True),
+    "legislature": _chamber("WA Legislature", 49, "2024 legislative plan (Soto Palmer v. Hobbs remedial map)",
+                            "2024-03-15", _BEF24, _SLDU24, r"53_WA_SLDU24\.txt$", 0.05),
+}, _ens(10, 101), links=[
+    {"name": "ferry Seattle-Bainbridge", "a": [-122.3393, 47.6026], "b": [-122.5096, 47.6227]},
+    {"name": "ferry Seattle-Bremerton", "a": [-122.3393, 47.6026], "b": [-122.6238, 47.5622]},
+    {"name": "ferry Edmonds-Kingston", "a": [-122.3851, 47.8133], "b": [-122.4980, 47.7955]},
+    {"name": "ferry Mukilteo-Clinton", "a": [-122.3047, 47.9496], "b": [-122.3537, 47.9750]},
+    {"name": "ferry Fauntleroy-Vashon", "a": [-122.3966, 47.5232], "b": [-122.4643, 47.5103]},
+    {"name": "ferry Vashon-Southworth", "a": [-122.4643, 47.5103], "b": [-122.4957, 47.5130]},
+    {"name": "ferry Point Defiance-Tahlequah", "a": [-122.5148, 47.3055], "b": [-122.5072, 47.3328]},
+    {"name": "ferry Port Townsend-Coupeville", "a": [-122.7600, 48.1110], "b": [-122.6722, 48.1594]},
+    {"name": "ferry Anacortes-Lopez", "a": [-122.6788, 48.5027], "b": [-122.8833, 48.5706]},
+    {"name": "ferry Anacortes-Shaw", "a": [-122.6788, 48.5027], "b": [-122.9289, 48.5844]},
+    {"name": "ferry Anacortes-Orcas", "a": [-122.6788, 48.5027], "b": [-122.9436, 48.5975]},
+    {"name": "ferry Anacortes-Friday Harbor", "a": [-122.6788, 48.5027], "b": [-123.0144, 48.5354]},
+])
+
+# Alaska: districts of "contiguous and compact territory containing as nearly as practicable a relatively
+# integrated socio-economic area" (Alaska Const. art. VI sec. 6); islands and coastal communities are joined across
+# water (Hickel v. Southeast Conference, 1992), so water contiguity reaches 20 km here, plus the enacted plans'
+# own links. Each Senate district is two House districts (sec. 6); Senate letters A-T are numbered 1-20. The U.S.
+# House seat is at-large (no ensembles or optimization). No NYT file: results from the Division of Elections, with
+# district-level absentee, early and questioned ballots allocated to precincts (pipeline/prep_ak.py).
+STATES["AK"] = _state("Alaska", "02", "AK", "EPSG:3338", 733_391, {
+    "congress": _chamber("U.S. House", 1, "At-large district", "1959-01-03", _BEF118, _CD118, r"02_AK_CD118\.txt$",
+                         0.01, strict=True),
+    "senate": _chamber("AK Senate", 20, "2022 Senate plan (Redistricting Board, as amended May 2022)", "2022-05-16",
+                       _BEF22, _SLDU22, r"02_AK_SLDU22\.txt$", 0.05),
+    "house": _chamber("AK House", 40, "2022 House plan (Redistricting Board)", "2021-11-10", _BEF22, _SLDL22,
+                      r"02_AK_SLDL22\.txt$", 0.05),
+}, {}, water_contiguity_m=20_000, estimated_all=True,
+    # the Aleutians cross the 180th meridian: frame the mainland and the chain east of it
+    bbox=[-179.5, 51.0, -129.9, 71.5],
+    estimate_note={
+        "subtitle": "Early and absentee votes estimated by precinct",
+        "info": "Alaska reports absentee, early and questioned ballots (about 45% of the vote) by State House district, "
+                "not by precinct. Each district's ballots are shared among its precincts by their share of the "
+                "district's precinct votes, and each precinct's Democratic share is its own precinct-reported share "
+                "plus one uniform shift per district, set so the district's totals come out exact. Overseas "
+                "ballots are shared statewide the same way. District and statewide totals are exact; precinct "
+                "figures are estimates.",
+        "tooltip": "Votes estimated: includes a share of its House district's absentee, early and questioned ballots."})
+STATES["AK"]["sources"]["precincts"] = "local:prep_ak.py"

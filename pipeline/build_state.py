@@ -458,18 +458,46 @@ def add_water_edges(prec, edges, max_gap, log, land_close=None):
     return edges + water, water
 
 
-def connect_components(prec, edges, log):
+def add_links(prec, edges, links, log):
+    """Named connections the state's law or practice recognizes across wide water (bridges, ferries): each
+    joins the precincts at (or nearest to) two lon/lat points with a zero-length edge."""
+    pts = gpd.GeoSeries(gpd.points_from_xy([p for l in links for p in (l["a"][0], l["b"][0])],
+                                           [p for l in links for p in (l["a"][1], l["b"][1])]), crs=4326)
+    pts = pts.to_crs(prec.crs).values
+    tree = shapely.STRtree(prec.geometry.values)
+    have = {(a, b) for a, b, _ in edges}
+    out = []
+    for k, l in enumerate(links):
+        i, j = (int(tree.nearest(pts[2 * k + s])) for s in (0, 1))
+        e = (min(i, j), max(i, j))
+        if i != j and e not in have:
+            out.append((*e, 0.0))
+            have.add(e)
+        log(f"    link ({l['name']}): {prec.geoid[i]} <-> {prec.geoid[j]}")
+    log(f"named links: {len(out)} edges added")
+    return edges + out
+
+
+def connect_components(prec, edges, log, same_county=False):
+    """Join isolated pieces of the graph (islands beyond the water-contiguity distance) to the nearest
+    precinct; with same_county, to the nearest one in the island's own county where there is one
+    (Michigan: islands are contiguous by land to the county they belong to)."""
     G = nx.Graph()
     G.add_nodes_from(range(len(prec)))
     G.add_edges_from((a, b) for a, b, _ in edges)
     comps = sorted(nx.connected_components(G), key=len, reverse=True)
     log(f"connected components before fix: {len(comps)}")
     geoms = prec.geometry.values
+    county = prec.county.values
     synthetic = []
     while len(comps) > 1:
         comp = comps[-1]
         inside = np.array(sorted(comp))
         outside = np.setdiff1d(np.arange(len(prec)), inside)
+        if same_county:
+            same = outside[np.isin(county[outside], county[inside])]
+            if len(same):
+                outside = same
         tree = shapely.STRtree(geoms[outside])
         best = None
         for i in inside:
@@ -530,7 +558,10 @@ def read_baf(path, member=None):
     df.columns = ["block", "district"]
     df = df[~df.district.str.fullmatch(r"Z+")]
     # numeric district codes, possibly with a letter prefix (Massachusetts Senate: "D01".."D40")
-    df["district"] = df.district.str.extract(r"(\d+)$", expand=False).astype(int)
+    # letter codes (Alaska Senate: "00A".."00T") become 1..26
+    num = df.district.str.extract(r"(\d+)$", expand=False)
+    letter = df.district.str.extract(r"([A-Z])$", expand=False)
+    df["district"] = num.fillna(letter.map(lambda c: str(ord(c) - 64) if isinstance(c, str) else None)).astype(int)
     return df
 
 
@@ -641,6 +672,8 @@ def main(code):
     if st.get("split_by_plans"):
         prec, bl, estimated = split_by_plans(prec, bl, files, st, log)
         n = len(prec)
+    if st.get("estimated_all"):  # every unit's votes include an allocated share (Alaska early/absentee ballots)
+        estimated = list(range(n))
     if st.get("precinct_shapes") == "blocks":
         prec, inland_water = shapes_from_blocks(prec, blocks, bl, log, fill_holes=st.get("fill_holes", False),
                                                 water_max_km2=st.get("inland_water_km2", 0.0))
@@ -657,7 +690,9 @@ def main(code):
         # with block-based shapes the precincts tile all land, so anything outside them is water
         edges, _water = add_water_edges(prec, edges, st["water_contiguity_m"], log,
                                         land_close=1.0 if st.get("precinct_shapes") == "blocks" else None)
-    edges, synthetic, G = connect_components(prec, edges, log)
+    if st.get("links"):
+        edges = add_links(prec, edges, st["links"], log)
+    edges, synthetic, G = connect_components(prec, edges, log, same_county=st.get("island_same_county", False))
 
     enacted = assign_districts(bl, prec, files, st, build, log)
     noblock = enacted.pop("_noblock", set())
@@ -673,7 +708,9 @@ def main(code):
         edges = connect_enacted(prec, edges, G, enacted, log)
 
     counties = pd.read_csv(files["counties"], sep="|", dtype=str)
-    county_names = {r.STATEFP + r.COUNTYFP: r.COUNTYNAME for r in counties.itertuples()}
+    # (a national county list is fine too: only this state's rows are kept)
+    county_names = {r.STATEFP + r.COUNTYFP: r.COUNTYNAME for r in counties.itertuples() if r.STATEFP == st["fips"]}
+    county_names |= st.get("county_names", {})  # e.g. Connecticut's planning regions (county equivalents since 2022)
 
     # ------------------------------------------------------------ validation
     log("\n=== VALIDATION REPORT ===")
@@ -744,7 +781,7 @@ def main(code):
         "state": code,
         "name": st["name"],
         "election": st["election"],
-        "bbox": [round(float(v), 4) for v in prec.to_crs(4326).total_bounds],
+        "bbox": st.get("bbox") or [round(float(v), 4) for v in prec.to_crs(4326).total_bounds],
         "n": n,
         "geoid": prec.geoid.tolist(),
         "county": prec.county.tolist(),
@@ -756,6 +793,7 @@ def main(code):
         "outer_len": r1(outer),
         "estimated": estimated,  # pids whose votes are estimated (reporting unit split between districts)
         "unit_label": st.get("unit_label", "precinct"),
+        **({"estimate_note": st["estimate_note"]} if st.get("estimate_note") else {}),
         "area": r1(prec.area),
     }
     if st["sources"].get("cousub"):  # town-level data: show town names

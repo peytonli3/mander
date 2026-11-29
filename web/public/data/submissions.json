@@ -9,9 +9,9 @@
    {
     "kind": "gerrymander",
     "target": "dem",
-    "margin": 0.0,
+    "margin": 0,
     "county": false,
-    "pp_floor": 0.0,
+    "pp_floor": 0,
     "wins": 11,
     "rank": 0
    }
@@ -31,7 +31,7 @@
     "target": "rep",
     "margin": 0.05,
     "county": false,
-    "pp_floor": 0.0,
+    "pp_floor": 0,
     "wins": 1,
     "rank": 0
    }
@@ -50,9 +50,9 @@
    {
     "kind": "gerrymander",
     "target": "rep",
-    "margin": 0.0,
+    "margin": 0,
     "county": false,
-    "pp_floor": 0.0,
+    "pp_floor": 0,
     "wins": 2,
     "rank": 0
    },
@@ -61,7 +61,7 @@
     "target": "rep",
     "margin": 0.05,
     "county": false,
-    "pp_floor": 0.0,
+    "pp_floor": 0,
     "wins": 0,
     "rank": 0
    },
@@ -70,7 +70,7 @@
     "target": "rep",
     "margin": 0.075,
     "county": false,
-    "pp_floor": 0.0,
+    "pp_floor": 0,
     "wins": 0,
     "rank": 0
    },
@@ -79,8 +79,37 @@
     "target": "rep",
     "margin": 0.1,
     "county": false,
-    "pp_floor": 0.0,
+    "pp_floor": 0,
     "wins": 0,
+    "rank": 0
+   }
+  ],
+  "alternatives": 0
+ },
+ {
+  "id": "congress-20261129-045408",
+  "state": "NC",
+  "author": "peytonli",
+  "chamber": "congress",
+  "submitted": "2026-11-29T04:54:08.999Z",
+  "plan": "NC/submissions/congress-20261129-045408.json",
+  "best": [
+   {
+    "kind": "gerrymander",
+    "target": "dem",
+    "margin": -0.025,
+    "county": false,
+    "pp_floor": 0,
+    "wins": 13,
+    "rank": 0
+   },
+   {
+    "kind": "gerrymander",
+    "target": "dem",
+    "margin": 0,
+    "county": false,
+    "pp_floor": 0,
+    "wins": 13,
     "rank": 0
    }
   ],

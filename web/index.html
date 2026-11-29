@@ -39,9 +39,9 @@
               <div class="range-ends"><span>no limit</span><span id="pp-floor-max"></span></div>
               <h2 class="sub-h"><span>Maximize seats won by
                 <span class="info" tabindex="0" role="button" aria-label="About seat safety"
-                  data-tip="Any: maximize seats won by any margin. +5 to +20: maximize the number of seats won by more than that margin (Harris minus Trump, or the reverse); other seats may still be won by less, they just don&#39;t count toward the goal. −5: maximize seats won or lost by fewer than 5 points, the districts that would flip in a 5-point better year for the party. Then: actual seats won, then safer seats, compactness and fewer detached pieces."></span></span></h2>
+                  data-tip="Any: maximize seats won by any margin. +5 to +20: maximize the number of seats won by more than that margin (Harris minus Trump, or the reverse); other seats may still be won by less, they just don&#39;t count toward the goal. In reach: maximize the seats the party would win in a 5-point better year, each district counted by its chance of a win (a district right at the line counts half, one 2 points past it about 0.84), so maps don&#39;t park districts at the line. Then: seats won now, counted the same way (expected seats), then safer seats, compactness and fewer detached pieces. Other settings: actual seats won second."></span></span></h2>
               <div class="seg small" id="margin-buttons" role="radiogroup" aria-label="Seat safety">
-                <button type="button" role="radio" data-margin="-0.025">−5</button>
+                <button type="button" role="radio" data-margin="-0.025">In reach</button>
                 <button type="button" role="radio" data-margin="0">Any</button>
                 <button type="button" role="radio" data-margin="0.025">+5</button>
                 <button type="button" role="radio" data-margin="0.05">+10</button>
@@ -111,7 +111,7 @@
             <button type="button" role="radio" data-target="rep">Most R seats</button>
           </div>
           <div class="seg small" id="opt-margin">
-            <button type="button" role="radio" data-margin="-0.025">−5</button>
+            <button type="button" role="radio" data-margin="-0.025">In reach</button>
             <button type="button" role="radio" data-margin="0">Any</button>
             <button type="button" role="radio" data-margin="0.025">+5</button>
             <button type="button" role="radio" data-margin="0.05">+10</button>

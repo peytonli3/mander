@@ -69,10 +69,10 @@ index a634c0f..a0ddacd 100644
  }
 diff --git a/src/objectives/mander.rs b/src/objectives/mander.rs
 new file mode 100644
-index 0000000..99dd446
+index 0000000..3aed0f8
 --- /dev/null
 +++ b/src/objectives/mander.rs
-@@ -0,0 +1,622 @@
+@@ -0,0 +1,820 @@
 +//! `mander` objective: goal-seeking redistricting scores for the `mander` simulator
 +//! (seats with a durability margin, competitiveness, proportionality, compactness),
 +//! with an optional Polsby-Popper floor and county-split penalty / cap.
@@ -100,8 +100,9 @@ index 0000000..99dd446
 +//!   "swing_range": 0.06,                // proportional goal: if > 0, score proportionality across
 +//!   "swing_step": 0.01,                 //   uniform swings -range..+range (see `score_with`)
 +//!   "area_col": "area", "outer_col": "outer", "shared_perim_col": "shared_perim",
-+//!   "pp_floor": 0.0,                    // mean Polsby-Popper must be >= this (0 = off)
-+//!   "pp_weight": 0.0,                   // adds pp_weight * mean PP to the score
++//!   "pp_floor": 0.0,                    // compactness (mean PP of the least compact quarter of districts)
++//!                                       // must be >= this (0 = off)
++//!   "pp_weight": 0.0,                   // adds pp_weight * that compactness to the score
 +//!   "pp_min_weight": 0.0,               // adds pp_min_weight * PP of the least compact district
 +//!   "water_weight": 0.0,                // adds water_weight * (1 - min(crossings, cap) / cap), where
 +//!   "water_cap": 1.0,                   //   cap = max(water_cap * k, water_cap_min) (k = districts), at least 1;
@@ -159,6 +160,11 @@ index 0000000..99dd446
 +    pub packing_weight: f64,
 +    pub packing_cap: f64,
 +    pub unpack_weight: f64,
++    pub spread_weight: f64,
++    pub soft_weight: f64,
++    pub focus: f64,
++    pub pop_target_tol: f64,
++    pub smooth_weight: f64,
 +    pub band_lo: f64,
 +    pub band_hi: f64,
 +    pub edge_weight: f64,
@@ -195,6 +201,17 @@ index 0000000..99dd446
 +    pub(super) score: f64,
 +    pub pieces: Vec<i64>,
 +    pub crossings: i64,
++    /// current district of each node, and adj[i * k + j] = edges between districts i and j
++    /// (kept only when a term needs district adjacency: spread / smooth)
++    assign: Vec<u32>,
++    adj: Vec<u32>,
++    /// district populations and the ideal (kept only with pop_target_tol > 0)
++    pop: Vec<f64>,
++    ideal: f64,
++}
++
++fn needs_adj(p: &ManderParams) -> bool {
++    p.spread_weight != 0.0 || p.smooth_weight != 0.0
 +}
 +
 +fn leak(s: &str) -> &'static str {
@@ -228,6 +245,11 @@ index 0000000..99dd446
 +        packing_weight: f("packing_weight", 0.0),
 +        packing_cap: f("packing_cap", 0.30),
 +        unpack_weight: f("unpack_weight", 0.0),
++        spread_weight: f("spread_weight", 0.0),
++        soft_weight: f("soft_weight", 0.0),
++        focus: f("focus", 0.0),
++        pop_target_tol: f("pop_target_tol", 0.0),
++        smooth_weight: f("smooth_weight", 0.0),
 +        band_lo,
 +        band_hi,
 +        edge_weight: f("edge_weight", 0.5),
@@ -372,7 +394,10 @@ index 0000000..99dd446
 +    graph: &Graph,
 +    nodes: &[usize],
 +    n_counties: usize,
-+) -> (f64, f64, f64, f64, Vec<u32>, i64) {
++    assign: &[u32],
++    k: usize,
++    pair: Option<(usize, usize, usize)>,
++) -> (f64, f64, f64, f64, Vec<u32>, i64, Vec<u32>, f64) {
 +    let dem = &graph.float_attr[p.dem_col];
 +    let rep = &graph.float_attr[p.rep_col];
 +    let area = &graph.float_attr[p.area_col];
@@ -396,12 +421,16 @@ index 0000000..99dd446
 +        }
 +        id
 +    });
-+    let (mut d, mut r, mut a, mut pr) = (0.0, 0.0, 0.0, 0.0);
++    let (mut d, mut r, mut a, mut pr, mut pp_) = (0.0, 0.0, 0.0, 0.0, 0.0);
 +    let mut counts = vec![0u32; n_counties];
 +    let county = p.county_col.map(|c| &graph.int_attr[c]);
 +    let n_graph = graph.edges_start.len();
++    // adjacency row: edges from this district to each other district. `pair` = (a, b, other): during a
++    // merge-split proposal, neighbors currently labeled a or b (and not in this district) are in `other`
++    let mut row = if needs_adj(p) { vec![0u32; k] } else { vec![] };
 +    for &node in nodes {
 +        d += dem[node];
++        pp_ += graph.pops[node] as f64;
 +        r += rep[node];
 +        a += area[node];
 +        pr += perim[node];
@@ -413,8 +442,17 @@ index 0000000..99dd446
 +        STAMP.with(|cell| {
 +            let st = cell.borrow();
 +            for e_idx in start..end {
-+                if st.0[graph.edges[e_idx].1] == id {
++                let v = graph.edges[e_idx].1;
++                if st.0[v] == id {
 +                    pr -= 2.0 * shared[e_idx];
++                } else if !row.is_empty() {
++                    let mut l = assign[v] as usize;
++                    if let Some((a, b, o)) = pair {
++                        if l == a || l == b {
++                            l = o;
++                        }
++                    }
++                    row[l] += 1;
 +                }
 +            }
 +        });
@@ -422,7 +460,7 @@ index 0000000..99dd446
 +    let water = p.water_col.map(|c| graph.edge_attr[c].as_slice());
 +    let landmass = p.landmass_col.map(|c| &graph.int_attr[c]);
 +    let pieces = if p.water_weight != 0.0 { land_pieces(graph, nodes, id, shared, water, landmass) } else { 1 };
-+    (d, r, a, pr, counts, pieces)
++    (d, r, a, pr, counts, pieces, row, pp_)
 +}
 +
 +fn n_counties(p: &ManderParams, graph: &Graph) -> usize {
@@ -447,10 +485,18 @@ index 0000000..99dd446
 +            score: 0.0,
 +            pieces: vec![1; k],
 +            crossings: 0,
++            assign: if needs_adj(p) { partition.assignments.clone() } else { vec![] },
++            adj: if needs_adj(p) { vec![0; k * k] } else { vec![] },
++            pop: vec![0.0; k],
++            ideal: graph.pops.iter().map(|&x| x as f64).sum::<f64>() / k as f64,
 +        };
 +        for (dist, nodes) in partition.dist_nodes.iter().enumerate() {
-+            let (d, r, a, pr, counts, pieces) = district_summary(p, graph, nodes, nc);
++            let (d, r, a, pr, counts, pieces, row, dp) = district_summary(p, graph, nodes, nc, &partition.assignments, k, None);
++            if !row.is_empty() {
++                st.adj[dist * k..(dist + 1) * k].copy_from_slice(&row);
++            }
 +            st.pieces[dist] = pieces;
++            st.pop[dist] = dp;
 +            st.dem[dist] = d;
 +            st.rep[dist] = r;
 +            st.area[dist] = a;
@@ -466,23 +512,25 @@ index 0000000..99dd446
 +        }
 +        st.splits = st.present.iter().map(|&x| (x as i64 - 1).max(0)).sum();
 +        st.crossings = st.pieces.iter().map(|&x| x - 1).sum();
-+        st.score = score(p, &st.dem, &st.rep, &st.area, &st.perim, st.splits, st.crossings);
++        st.score = score(p, &st.dem, &st.rep, &st.area, &st.perim, &st.adj, &st.pop, st.ideal, st.splits, st.crossings);
 +        st
 +    }
 +}
 +
 +#[derive(Clone)]
 +struct Proposed {
-+    a: (f64, f64, f64, f64, Vec<u32>, i64),
-+    b: (f64, f64, f64, f64, Vec<u32>, i64),
++    a: (f64, f64, f64, f64, Vec<u32>, i64, Vec<u32>, f64),
++    b: (f64, f64, f64, f64, Vec<u32>, i64, Vec<u32>, f64),
 +    splits: i64,
 +    crossings: i64,
 +}
 +
 +fn propose(p: &ManderParams, graph: &Graph, st: &ManderState, prop: &RecomProposal) -> Proposed {
 +    let nc = st.present.len();
-+    let a = district_summary(p, graph, &prop.a_nodes, nc);
-+    let b = district_summary(p, graph, &prop.b_nodes, nc);
++    let k = st.dem.len();
++    let (al, bl) = (prop.a_label, prop.b_label);
++    let a = district_summary(p, graph, &prop.a_nodes, nc, &st.assign, k, Some((al, bl, bl)));
++    let b = district_summary(p, graph, &prop.b_nodes, nc, &st.assign, k, Some((al, bl, al)));
 +    let mut splits = st.splits;
 +    if nc > 0 {
 +        let (oa, ob) = (&st.county_counts[prop.a_label], &st.county_counts[prop.b_label]);
@@ -508,7 +556,13 @@ index 0000000..99dd446
 +        }
 +        (st.dem[d], st.rep[d], st.area[d], st.perim[d])
 +    };
-+    let value = score_with(p, st.dem.len(), get, pr.splits, pr.crossings);
++    let k = st.dem.len();
++    let (al, bl) = (prop.a_label, prop.b_label);
++    let adj = |i: usize, j: usize| -> u32 {
++        if i == al { pr.a.6[j] } else if i == bl { pr.b.6[j] } else if j == al { pr.a.6[i] } else if j == bl { pr.b.6[i] } else { st.adj[i * k + j] }
++    };
++    let popf = |d: usize| -> f64 { if d == al { pr.a.7 } else if d == bl { pr.b.7 } else { st.pop[d] } };
++    let value = score_with(p, k, get, &adj, &popf, st.ideal, pr.splits, pr.crossings);
 +    LAST.with(|cell| {
 +        *cell.borrow_mut() = Some((prop.a_label, prop.b_label, prop.a_nodes.clone(), prop.b_nodes.clone(), pr));
 +    });
@@ -540,19 +594,35 @@ index 0000000..99dd446
 +            st.present[c] = (st.present[c] as i64 + delta) as u32;
 +        }
 +    }
++    if needs_adj(p) {
++        let k = st.dem.len();
++        for &v in &prop.a_nodes {
++            st.assign[v] = prop.a_label as u32;
++        }
++        for &v in &prop.b_nodes {
++            st.assign[v] = prop.b_label as u32;
++        }
++        for (label, row) in [(prop.a_label, &pr.a.6), (prop.b_label, &pr.b.6)] {
++            for j in 0..k {
++                st.adj[label * k + j] = row[j];
++                st.adj[j * k + label] = row[j];
++            }
++        }
++    }
 +    for (label, s) in [(prop.a_label, pr.a), (prop.b_label, pr.b)] {
 +        st.dem[label] = s.0;
 +        st.rep[label] = s.1;
 +        st.area[label] = s.2;
 +        st.perim[label] = s.3;
 +        st.pieces[label] = s.5;
++        st.pop[label] = s.7;
 +        if !st.present.is_empty() {
 +            st.county_counts[label] = s.4;
 +        }
 +    }
 +    st.splits = pr.splits;
 +    st.crossings = pr.crossings;
-+    st.score = score(p, &st.dem, &st.rep, &st.area, &st.perim, st.splits, st.crossings);
++    st.score = score(p, &st.dem, &st.rep, &st.area, &st.perim, &st.adj, &st.pop, st.ideal, st.splits, st.crossings);
 +}
 +
 +pub(super) fn full_score(p: &ManderParams, graph: &Graph, partition: &Partition) -> f64 {
@@ -568,14 +638,38 @@ index 0000000..99dd446
 +}
 +
 +/// The objective (higher is better).
-+fn score(p: &ManderParams, dem: &[f64], rep: &[f64], area: &[f64], perim: &[f64], splits: i64, crossings: i64) -> f64 {
-+    score_with(p, dem.len(), |d| (dem[d], rep[d], area[d], perim[d]), splits, crossings)
++fn score(p: &ManderParams, dem: &[f64], rep: &[f64], area: &[f64], perim: &[f64], adj: &[u32], pop: &[f64], ideal: f64,
++         splits: i64, crossings: i64) -> f64 {
++    let k = dem.len();
++    score_with(p, k, |d| (dem[d], rep[d], area[d], perim[d]), &|i, j| adj[i * k + j], &|d| pop[d], ideal, splits,
++               crossings)
 +}
 +
 +/// The objective, reading district d's (dem, rep, area, perimeter) through `get`.
-+fn score_with<F: Fn(usize) -> (f64, f64, f64, f64)>(p: &ManderParams, k: usize, get: F, splits: i64, crossings: i64) -> f64 {
++fn score_with<F: Fn(usize) -> (f64, f64, f64, f64)>(p: &ManderParams, k: usize, get: F, adj: &dyn Fn(usize, usize) -> u32,
++                                                    pop: &dyn Fn(usize) -> f64, ideal: f64, splits: i64,
++                                                    crossings: i64) -> f64 {
++    let base = score_inner(p, k, get, adj, splits, crossings);
++    if p.pop_target_tol > 0.0 {
++        // staged population balance (searches run with a loose ReCom tolerance): deviation beyond the current
++        // target comes first; the plan's own score is a small tie-breaker, so rebalancing keeps what it can
++        let excess: f64 = (0..k).map(|d| ((pop(d) / ideal - 1.0).abs() - p.pop_target_tol).max(0.0)).sum();
++        if excess > 0.0 {
++            return -1000.0 - 100.0 * excess + 0.5 * (base.max(0.0) / (k as f64 + 1.0)).min(1.0);
++        }
++    }
++    base
++}
++
++fn score_inner<F: Fn(usize) -> (f64, f64, f64, f64)>(p: &ManderParams, k: usize, get: F, adj: &dyn Fn(usize, usize) -> u32,
++                                                     splits: i64, crossings: i64) -> f64 {
 +    let vals: Vec<(f64, f64, f64, f64)> = (0..k).map(&get).collect();
-+    let pp_mean = vals.iter().map(|v| pp(v.2, v.3)).sum::<f64>() / k as f64;
++    // compactness: mean Polsby-Popper of the least compact quarter of districts (at least one), so with many seats
++    // a few very irregular districts can't hide behind a good average
++    let mut pps: Vec<f64> = vals.iter().map(|v| pp(v.2, v.3)).collect();
++    pps.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
++    let q = ((k + 3) / 4).max(1);
++    let pp_mean = pps[..q].iter().sum::<f64>() / q as f64;
 +    let pp_min = if p.pp_min_weight != 0.0 { vals.iter().map(|v| pp(v.2, v.3)).fold(f64::INFINITY, f64::min) } else { 0.0 };
 +
 +    let mut violation = 0.0;
@@ -629,10 +723,36 @@ index 0000000..99dd446
 +            let lost = k as f64 - wins;
 +            let packing = if lost > 0.0 { packing_sum / lost } else { 1.0 };
 +            let unpack = if wins > 0.0 { 1.0 - surplus_sum / wins } else { 1.0 };
-+            let any = shares.iter().filter(|&&s| (if p.target_rep { 1.0 - s } else { s }) > 0.5).count() as f64;
-+            lex = Some((wins, any));
++            // second level: seats won; for margin < 0 (-5: "won or lost by under 5 points") expected seats, the sum
++            // of each district's normal win chance with a 2-point spread (a seat won by 0.1 points counts ~half)
++            let any = if p.margin < 0.0 {
++                shares.iter().map(|&s| norm_cdf(((if p.target_rep { 1.0 - s } else { s }) - 0.5) / 0.02)).sum::<f64>()
++            } else {
++                shares.iter().filter(|&&s| (if p.target_rep { 1.0 - s } else { s }) > 0.5).count() as f64
++            };
++            // -5 (margin < 0): the first level is soft too -- each district's win chance in a good year (normal curve
++            // centered on the threshold, 2-point spread), so districts parked exactly at the threshold count half;
++            // weighted 75% good year + 25% win chance today, so seats barely won today still pay for safety
++            let wins_rank = if p.margin < 0.0 {
++                0.75 * shares.iter().map(|&s| norm_cdf(((if p.target_rep { 1.0 - s } else { s }) - thr) / 0.02)).sum::<f64>()
++                    + 0.25 * any
++            } else {
++                wins
++            };
++            // soft levels are rounded to 0.05 seats, so the tie-breakers (compactness, splits) still decide between
++            // maps whose win chances barely differ -- unrounded, every precinct moved changes them
++            lex = if p.margin < 0.0 { Some((quant_seats(wins_rank), quant_seats(any))) } else { Some((wins_rank, any)) };
++            let (spread, smooth) = if needs_adj(p) { spread_smooth(p, k, &shares, adj) } else { (1.0, 1.0) };
++            // soft seats: a steep S-curve around the threshold (2 points wide), averaged over districts, so
++            // partial progress in several districts at once counts, not only the closest one
++            let soft = if p.soft_weight != 0.0 {
++                shares.iter().map(|&s| {
++                    let t = if p.target_rep { 1.0 - s } else { s };
++                    1.0 / (1.0 + (-(t - thr) / 0.01).exp())
++                }).sum::<f64>() / k as f64
++            } else { 0.0 };
 +            p.progress_weight * (best_loser / thr) + p.safety_weight * safety + p.packing_weight * packing
-+                + p.unpack_weight * unpack
++                + p.unpack_weight * unpack + p.spread_weight * spread + p.smooth_weight * smooth + p.soft_weight * soft
 +        }
 +        ManderGoal::Competitive => {
 +            // Each district inside the band is worth between edge_weight (at the band edge) and 1
@@ -695,8 +815,86 @@ index 0000000..99dd446
 +        None => rest,
 +    }
 +}
++
++/// Experimental gerrymander tie-breakers about districts the target party wins by more than it needs
++/// ("too safe": share above 0.5 + margin + safety_cap). Both are 1 when no district is too safe.
++/// spread: 1 - mean over too-safe districts of min(hops to the nearest opposition-held district - 1, 3) / 3
++///   (a packed district bordering an opposition seat can hand it voters in one merge-split step).
++/// smooth: 1 - mean over too-safe districts of the mean, over their neighbors, of the share drop to that
++///   neighbor (positive part, / 0.5): a steep drop next to a packed district is votes that could move.
++fn spread_smooth(p: &ManderParams, k: usize, shares: &[f64], adj: &dyn Fn(usize, usize) -> u32) -> (f64, f64) {
++    let t: Vec<f64> = shares.iter().map(|&s| if p.target_rep { 1.0 - s } else { s }).collect();
++    let safe = 0.5 + p.margin + p.safety_cap;
++    let too: Vec<usize> = (0..k).filter(|&d| t[d] > safe).collect();
++    if too.is_empty() {
++        return (1.0, 1.0);
++    }
++    // hops from every district to the nearest opposition-held one (multi-source BFS on district adjacency)
++    let mut hops = vec![usize::MAX; k];
++    let mut queue: Vec<usize> = (0..k).filter(|&d| t[d] < 0.5).collect();
++    for &d in &queue {
++        hops[d] = 0;
++    }
++    let mut head = 0;
++    while head < queue.len() {
++        let u = queue[head];
++        head += 1;
++        for v in 0..k {
++            if hops[v] == usize::MAX && v != u && adj(u, v) > 0 {
++                hops[v] = hops[u] + 1;
++                queue.push(v);
++            }
++        }
++    }
++    let mut far = 0.0;
++    let mut drop = 0.0;
++    for &d in &too {
++        far += if hops[d] == usize::MAX { 0.0 } else { ((hops[d] - 1).min(3)) as f64 / 3.0 };
++        let (mut sum, mut n) = (0.0, 0.0);
++        for e in 0..k {
++            if e != d && adj(d, e) > 0 {
++                sum += (t[d] - t[e]).max(0.0);
++                n += 1.0;
++            }
++        }
++        drop += if n > 0.0 { (sum / n / 0.5).min(1.0) } else { 0.0 };
++    }
++    let m = too.len() as f64;
++    (1.0 - far / m, 1.0 - drop / m)
++}
++
++/// Targeted proposals (focus > 0): the chance of trying a merge-split of districts a and b. Pairs with a district
++/// the target party wins by more than it needs, or one within 5 points of the threshold, are always tried; other
++/// pairs (two safely conceded, or two comfortably but not excessively won) with probability 1 - focus.
++pub(super) fn pair_weight(p: &ManderParams, st: &ManderState, a: usize, b: usize) -> f64 {
++    if p.focus <= 0.0 || p.goal != ManderGoal::Seats {
++        return 1.0;
++    }
++    let thr = 0.5 + p.margin;
++    let safe = thr + p.safety_cap;
++    let hot = |d: usize| {
++        let tot = st.dem[d] + st.rep[d];
++        let s = if tot > 0.0 { st.dem[d] / tot } else { 0.5 };
++        let t = if p.target_rep { 1.0 - s } else { s };
++        t > safe || (t - thr).abs() < 0.05
++    };
++    if hot(a) || hot(b) { 1.0 } else { 1.0 - p.focus }
++}
++
++/// Standard normal CDF (Abramowitz-Stegun 7.1.26 erf, |error| < 1.5e-7; same formula as the viewer).
++/// Soft seat counts (In reach) rounded to 0.05 seats.
++fn quant_seats(x: f64) -> f64 {
++    (x / 0.05).round() * 0.05
++}
++
++fn norm_cdf(x: f64) -> f64 {
++    let z = x.abs() / std::f64::consts::SQRT_2;
++    let t = 1.0 / (1.0 + 0.3275911 * z);
++    let erf = 1.0 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * (-z * z).exp();
++    if x >= 0.0 { 0.5 * (1.0 + erf) } else { 0.5 * (1.0 - erf) }
++}
 diff --git a/src/objectives/mod.rs b/src/objectives/mod.rs
-index b172266..87cc4bf 100644
+index b172266..e33d323 100644
 --- a/src/objectives/mod.rs
 +++ b/src/objectives/mod.rs
 @@ -32,12 +32,14 @@ mod banded_gingles_partial;
@@ -772,7 +970,33 @@ index b172266..87cc4bf 100644
  }
  
  /// An objective that supports incremental scoring from cached per-district state.
-@@ -643,6 +654,7 @@ impl IncrementalObjective for ObjectiveConfig {
+@@ -553,6 +564,11 @@ pub trait IncrementalObjective: Send + Clone {
+     /// values.
+     fn district_scores(&self, state: &Self::State) -> Vec<f64>;
+ 
++    /// Probability (0..1) of trying a merge-split of districts a and b (targeted proposals). Default: always.
++    fn pair_weight(&self, _state: &Self::State, _a: usize, _b: usize) -> f64 {
++        1.0
++    }
++
+     /// Convenience: score a full partition from scratch via the cached path.
+     fn score_partition(&self, graph: &Graph, partition: &Partition) -> f64 {
+         self.score_state(&self.init(graph, partition))
+@@ -581,6 +597,13 @@ fn district_share(min_pop: i32, total_pop: i32) -> f64 {
+ impl IncrementalObjective for ObjectiveConfig {
+     type State = ObjectiveState;
+ 
++    fn pair_weight(&self, state: &ObjectiveState, a: usize, b: usize) -> f64 {
++        match (self, state) {
++            (ObjectiveConfig::Mander(p), ObjectiveState::Mander(s)) => mander::pair_weight(p, s, a, b),
++            _ => 1.0,
++        }
++    }
++
+     fn init(&self, graph: &Graph, partition: &Partition) -> ObjectiveState {
+         match *self {
+             ObjectiveConfig::ByDistrictAbsDeviation {
+@@ -643,6 +666,7 @@ impl IncrementalObjective for ObjectiveConfig {
                  shared_perim_col,
                  aggregation,
              )),
@@ -780,7 +1004,7 @@ index b172266..87cc4bf 100644
          }
      }
  
-@@ -659,6 +671,7 @@ impl IncrementalObjective for ObjectiveConfig {
+@@ -659,6 +683,7 @@ impl IncrementalObjective for ObjectiveConfig {
                  ObjectiveState::BandedGinglesPartial(s),
              ) => s.score,
              (ObjectiveConfig::PolsbyPopper { .. }, ObjectiveState::PolsbyPopper(s)) => s.score,
@@ -788,7 +1012,7 @@ index b172266..87cc4bf 100644
              _ => panic!("Objective/state variant mismatch"),
          }
      }
-@@ -750,6 +763,9 @@ impl IncrementalObjective for ObjectiveConfig {
+@@ -750,6 +775,9 @@ impl IncrementalObjective for ObjectiveConfig {
                  *aggregation,
                  proposal,
              ),
@@ -798,7 +1022,7 @@ index b172266..87cc4bf 100644
              _ => panic!("Objective/state variant mismatch"),
          }
      }
-@@ -836,6 +852,9 @@ impl IncrementalObjective for ObjectiveConfig {
+@@ -836,6 +864,9 @@ impl IncrementalObjective for ObjectiveConfig {
                  *aggregation,
                  proposal,
              ),
@@ -808,7 +1032,7 @@ index b172266..87cc4bf 100644
              _ => panic!("Objective/state variant mismatch"),
          }
      }
-@@ -871,6 +890,7 @@ impl IncrementalObjective for ObjectiveConfig {
+@@ -871,6 +902,7 @@ impl IncrementalObjective for ObjectiveConfig {
                  .map(|(&m, &t)| if t == 0 { 0.0 } else { m as f64 / t as f64 })
                  .collect(),
              (ObjectiveConfig::ElectionWins { .. }, ObjectiveState::ElectionWins(_)) => Vec::new(),
@@ -816,3 +1040,48 @@ index b172266..87cc4bf 100644
              _ => panic!("Objective/state variant mismatch"),
          }
      }
+diff --git a/src/recom/short_bursts/core.rs b/src/recom/short_bursts/core.rs
+index 53ea280..338fb32 100644
+--- a/src/recom/short_bursts/core.rs
++++ b/src/recom/short_bursts/core.rs
+@@ -83,6 +83,11 @@ where
+         let Some((dist_a, dist_b)) = sample_dist_pair(graph, partition, params.variant, rng) else {
+             continue;
+         };
++        // targeted proposals: the objective may skip pairs unlikely to help (mander `focus`)
++        let w = backend.pair_weight(state, dist_a, dist_b);
++        if w < 1.0 && rng.random::<f64>() >= w {
++            continue;
++        }
+         partition.subgraph(graph, &mut buffers.subgraph, dist_a, dist_b);
+         if !graph_connected_buffered(&buffers.subgraph.graph, &mut buffers.connectivity) {
+             continue;
+diff --git a/src/recom/tilted/core.rs b/src/recom/tilted/core.rs
+index 60012d3..b8a0102 100644
+--- a/src/recom/tilted/core.rs
++++ b/src/recom/tilted/core.rs
+@@ -145,6 +145,11 @@ pub trait ScoringBackend: Send + Clone {
+     fn current_score(&self, graph: &Graph, partition: &Partition, state: &Self::State) -> f64 {
+         self.initial_score(graph, partition, state)
+     }
++
++    /// Probability (0..1) of trying a merge-split of districts a and b. Default: always.
++    fn pair_weight(&self, _state: &Self::State, _a: usize, _b: usize) -> f64 {
++        1.0
++    }
+ }
+ 
+ /// Main-thread state for the single sequential tilted chain. Generic in the
+diff --git a/src/recom/tilted/incremental.rs b/src/recom/tilted/incremental.rs
+index 632d43d..6829a09 100644
+--- a/src/recom/tilted/incremental.rs
++++ b/src/recom/tilted/incremental.rs
+@@ -70,4 +70,8 @@ where
+     fn step_district_scores(&self, state: &Self::State) -> Option<Vec<f64>> {
+         Some(self.objective.district_scores(state))
+     }
++
++    fn pair_weight(&self, state: &Self::State, a: usize, b: usize) -> f64 {
++        self.objective.pair_weight(state, a, b)
++    }
+ }

@@ -212,7 +212,15 @@ function run(I: OptInput) {
   };
   let lastPair: [number, number, number[]] = [0, 0, []];
   const thr = 0.5 + I.margin;
-  const ppMean = () => { let s = 0; for (let d = 1; d <= seats; d++) s += P[d] > 0 ? 4 * Math.PI * A[d] / (P[d] * P[d]) : 0; return s / seats; };
+  // compactness: mean PP of the least compact quarter of districts (as metrics.ts lowQuarterMean)
+  const ppD: number[] = new Array(seats).fill(0), q = Math.max(1, Math.floor((seats + 3) / 4));
+  const ppMean = () => {
+    for (let d = 1; d <= seats; d++) ppD[d - 1] = P[d] > 0 ? 4 * Math.PI * A[d] / (P[d] * P[d]) : 0;
+    ppD.sort((x, y) => x - y);
+    let s = 0;
+    for (let i = 0; i < q; i++) s += ppD[i];
+    return s / q;
+  };
   let floor = 0;
   const score = (): [number, number] => {
     const pp = ppMean();

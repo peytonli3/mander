@@ -9,7 +9,8 @@ Conventions -- every partisan metric is oriented so that > 0 favors Democrats:
                (clamped to [0, 1], as the viewer's swing slider does) so the statewide two-party
                vote is 50/50, then (Dem seat share - 0.5). Fraction of seats.
   competitive  #districts with 0.45 <= share_d <= 0.55
-  pp_mean      mean Polsby-Popper over districts.
+  pp_mean      compactness: mean Polsby-Popper of the least compact quarter of districts (at least one; see
+               low_quarter_mean). The key keeps its old name.
                PP_d = 4*pi*area_d / perimeter_d^2, computed without dissolving geometry:
                area_d = sum of precinct areas; perimeter_d = shared lengths of graph edges that
                cross district lines + outer-boundary lengths of the district's precincts.
@@ -19,6 +20,8 @@ Conventions -- every partisan metric is oriented so that > 0 favors Democrats:
   county_splits  sum over counties of (number of districts containing part of the county - 1)
   lean         sum_d share_d (tie-breaker when sorting plans)
 """
+
+import math
 
 import numpy as np
 from scipy.optimize import linear_sum_assignment
@@ -79,6 +82,14 @@ def district_shares(assign, seats, dem, tp):
     return D, V
 
 
+def low_quarter_mean(pp):
+    """Compactness of a plan: mean Polsby-Popper of its least compact quarter of districts (at least one), so with
+    many seats a few very irregular districts can't hide behind a good average (as in the Rust objective)."""
+    pp = np.sort(np.asarray(pp, dtype=float))
+    q = max(1, (len(pp) + 3) // 4)
+    return float(pp[:q].mean())
+
+
 def polsby_popper(assign, seats, ctx):
     area = np.bincount(assign, weights=ctx.area, minlength=seats + 1)[1:]
     per = np.bincount(assign, weights=ctx.outer, minlength=seats + 1)[1:]
@@ -114,7 +125,7 @@ def plan_metrics(plans, seats, ctx):
         out["mean_median"][k] = np.median(s) - s.mean()
         out["bias"][k] = (D50 / V > 0.5).sum() / seats - 0.5
         out["competitive"][k] = ((s >= COMPETITIVE_LO) & (s <= COMPETITIVE_HI)).sum()
-        out["pp_mean"][k] = pp.mean()
+        out["pp_mean"][k] = low_quarter_mean(pp)
         out["county_splits"][k] = county_splits(a, seats, ctx)
         sw = 0
         for row in ctx.dem_sw:
@@ -171,6 +182,45 @@ def water_crossings(assign, seats, ctx):
     return pieces - len(set(zip(a.tolist(), ctx.landmass.tolist())))
 
 
+EXPECTED_SPREAD = 0.02  # win-chance curve behind "expected seats" (-5 setting): 2 points of two-party share
+
+
+def quant_seats(x):
+    """Soft seat counts rounded to 0.05 seats, so compactness and the other tie-breakers still decide between maps
+    whose win chances barely differ (as in the Rust objective)."""
+    return round(round(x / 0.05) * 0.05, 6)
+
+
+def _win_chances(t, center):
+    z = (np.asarray(t, dtype=float) - center) / EXPECTED_SPREAD
+    return round(float(sum(0.5 * (1 + math.erf(x / math.sqrt(2))) for x in z)), 6)
+
+
+def first_level(t, margin):
+    """First ranking level: seats won by more than the margin; for margin < 0 (-5) a soft count instead -- the sum of
+    each district's win chance in a good year (normal curve centered on 50% + margin, 2-point spread), so a district
+    sitting exactly at 47.5% counts half and one at 51% nearly a whole seat; weighted 75% good year + 25% win chance
+    today, so seats barely won today still gain from being safer (as in the Rust objective)."""
+    if margin < 0:
+        return quant_seats(0.75 * _win_chances(t, 0.5 + margin) + 0.25 * _win_chances(t, 0.5))
+    return int((np.asarray(t) > 0.5 + margin).sum())
+
+
+def hard_wins(share, target, margin):
+    """Displayed seat count: districts won by more than the margin (also for -5, whose ranking is soft)."""
+    t = share if target == "dem" else 1 - share
+    return int((np.asarray(t) > 0.5 + margin).sum())
+
+
+def second_level(t, margin):
+    """Second ranking level of a gerrymander: total seats won; for margin < 0 (-5: "won or lost by under 5 points")
+    expected seats instead -- the sum over districts of the normal win chance with a 2-point spread, so a seat won
+    by 0.1 points counts about half and a 4-point win nearly a whole seat (as in the Rust objective)."""
+    if margin < 0:
+        return quant_seats(_win_chances(t, 0.5))
+    return int((np.asarray(t) > 0.5).sum())
+
+
 def gerry_key(share, target, margin, pp, tidy, crossings=0):
     """Ranking key for a gerrymander: (seats won by more than `margin`, total seats won, tidy value, safety).
 
@@ -184,8 +234,8 @@ def gerry_key(share, target, margin, pp, tidy, crossings=0):
     any_won = t > 0.5
     # safety: every seat won, by its overall margin over 50% (capped at margin + 10 points), as in the Rust objective
     safety = float(np.sqrt(np.minimum((t[any_won] - 0.5) / (margin + 0.10), 1)).mean()) if any_won.any() else 0.0
-    value = tidy["safety"] * safety + tidy["pp_min"] * float(pp.min()) + tidy["pp_mean"] * float(pp.mean())
+    value = tidy["safety"] * safety + tidy["pp_min"] * float(pp.min()) + tidy["pp_mean"] * low_quarter_mean(pp)
     cap = max(1, round(tidy.get("water_cap", 1.0) * len(share)), tidy.get("water_cap_min", 0))  # as in the Rust objective
     value += tidy.get("water", 0.0) * (1 - min(crossings, cap) / cap)
     # (seats won by the margin, total seats won, tie-breaker value, safety): compared in that order
-    return int(won.sum()), int(any_won.sum()), value, safety
+    return first_level(t, margin), second_level(t, margin), value, safety

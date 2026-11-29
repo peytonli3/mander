@@ -16,6 +16,7 @@ export interface Precincts {
   outer_len: number[];
   area: number[];
   estimated?: number[]; // pids whose votes are estimated (a reporting unit split between districts)
+  estimate_note?: { subtitle: string; info: string; tooltip: string }; // state-specific wording
   names?: string[]; // display names (town-level data, e.g. Maine)
   unit_label?: string; // "precinct" (default) or "town"
 }
