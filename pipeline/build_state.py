@@ -302,6 +302,69 @@ def assign_water_blocks(blocks, bl, max_area, log):
     return pid, got
 
 
+def split_narrow_water(geoms, water, width_m, log, spacing_m=100.0):
+    """Give narrow open water (narrower than width_m: what an inward-then-outward buffer of width_m / 2 cannot reach)
+    to the precincts on its shores, split by nearest shore (Voronoi), so district lines run down the middle of
+    narrow lakes and channels (e.g. the Finger Lakes) instead of along both shores. Wider water stays open.
+    geoms: precinct shapes (array, modified copy returned); water: open water (polygonal)."""
+    if water is None or water.is_empty:
+        return geoms
+    r = width_m / 2
+    wide = shapely.buffer(shapely.buffer(water, -r), r)
+    narrow = _polygonal(shapely.make_valid(shapely.difference(water, wide)))
+    parts = [g for g in shapely.get_parts(narrow) if g.area > 1.0]
+    if not parts:
+        return geoms
+    geoms = geoms.copy()
+    tree = shapely.STRtree(geoms)
+    gained = {}
+    for part in parts:
+        near = tree.query(shapely.buffer(part, 5.0), predicate="intersects")
+        if len(near) == 0:
+            continue
+        if len(near) == 1:
+            gained.setdefault(int(near[0]), []).append(part)
+            continue
+        pts, owner = [], []
+        zone = shapely.buffer(part, 5.0)
+        for i in near.tolist():
+            shore = shapely.intersection(shapely.boundary(geoms[i]), zone)
+            if shore.is_empty:
+                continue
+            n = max(2, int(shapely.length(shore) / spacing_m))
+            for line in shapely.get_parts(shore):
+                if line.geom_type not in ("LineString", "LinearRing") or line.length == 0:
+                    continue
+                k = max(2, int(line.length / spacing_m) + 1)
+                for t in np.linspace(0, line.length, k):
+                    pts.append(line.interpolate(t))
+                    owner.append(i)
+        seen, upts, uown = set(), [], []  # points where two shores meet appear twice: keep one
+        for pt, i in zip(pts, owner):
+            k = (round(pt.x, 1), round(pt.y, 1))
+            if k not in seen:
+                seen.add(k)
+                upts.append(pt)
+                uown.append(i)
+        pts, owner = upts, uown
+        if len(set(owner)) < 2:
+            gained.setdefault(int(near[0]), []).append(part)
+            continue
+        cells = shapely.get_parts(shapely.voronoi_polygons(shapely.MultiPoint(pts), extend_to=part, ordered=True))
+        by = {}
+        for c, i in zip(cells, owner):
+            by.setdefault(i, []).append(c)
+        for i, cs in by.items():
+            piece = _polygonal(shapely.make_valid(shapely.intersection(part, shapely.union_all(cs))))
+            if not piece.is_empty:
+                gained.setdefault(i, []).append(piece)
+    for i, pieces in gained.items():
+        geoms[i] = _polygonal(shapely.make_valid(shapely.union_all([geoms[i], *pieces])))
+    log(f"narrow water (under {width_m / 1000:g} km wide): {sum(p.area for p in parts) / 1e6:,.1f} km² in {len(parts)} "
+        f"pieces split between the {len(gained)} precincts on their shores (nearest shore)")
+    return geoms
+
+
 def shapes_from_blocks(prec, blocks, bl, log, fill_holes=False, water_max_km2=0.0):
     """Rebuild each precinct's shape as the union of the land blocks assigned to it (votes unchanged).
 
@@ -649,7 +712,8 @@ def write_tiles(prec, edge_geoms, outdir, pmtiles_path, log):
         args += ["-L", f"{name}:{src}"]
     tippecanoe = shutil.which("tippecanoe") or str(Path.home() / ".local/bin/tippecanoe")
     cmd = [tippecanoe, "-o", str(pmtiles_path), "--force",
-           "-Z", "4", "-z", "12", "--detect-shared-borders", "--no-feature-limit",
+           # from zoom 1, so Alaska shows when zoomed out
+           "-Z", "1", "-z", "12", "--detect-shared-borders", "--no-feature-limit",
            "--no-tile-size-limit", "--no-tiny-polygon-reduction",
            "-P", "--quiet", *args]
     subprocess.run(cmd, check=True)

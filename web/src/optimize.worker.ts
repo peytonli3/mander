@@ -11,7 +11,7 @@
 //    Population is balanced gradually: the limit tightens in stages (loose, 1/2, 1/4, 2%, the real tolerance); in
 //    each stage ReCom splits within that stage's limit and the score penalizes deviation beyond it, so a drawing far
 //    from balance is fixed while it improves.
-//    Plans below the compactness floor (mean PP of the least compact quarter of districts) are infeasible.
+//    Plans below the compactness floor (harmonic mean of the districts' PP) are infeasible.
 // 3. Tidy (the rest): the site's ranking -- same seats, then the served tie-breaker (safety of won seats against
 //    compactness) -- with ReCom at the real tolerance plus single-precinct border moves that straighten borders.
 
@@ -31,7 +31,7 @@ export interface OptInput {
   target: "dem" | "rep";
   margin: number; // two-party share above 50% (0.05 = 10-point margin; -0.025 = In reach)
   ppFloor: number; // 0 = no limit
-  tidy: { safety: number; pp_min: number; pp_mean: number; pp_all: number };
+  tidy: { safety: number; pp_min: number; pp_mean: number; pp_all: number; reach: number };
   seconds: number;
   seed: number;
 }
@@ -65,7 +65,6 @@ function normCdf(x: number): number {
   const erf = 1 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-z * z);
   return x >= 0 ? 0.5 * (1 + erf) : 0.5 * (1 - erf);
 }
-const quant = (x: number) => Math.round(x / 0.05) * 0.05;
 
 const SEAT_W = { progress: 0.35, safety: 0.25, packing: 0.14 }; // pipeline seat_weights
 const SAFETY_CAP = 0.1, PACKING_CAP = 0.3, SPREAD = 0.02;
@@ -170,21 +169,20 @@ function run(I: OptInput) {
   };
 
   // ---------------------------------------------------------------- score
-  const ppD = new Float64Array(seats), q = Math.max(1, Math.floor((seats + 3) / 4));
+  const ppD = new Float64Array(seats);
   let popTarget = I.tol; // the score's population target (tightens in stages)
   let tidyMode = false;
   /** [score, wins by the margin, feasible at the real tolerance] for the tallied plan. */
   const score = (): [number, number, boolean] => {
-    // compactness: mean PP of the least compact quarter of districts (as metrics.ts lowQuarterMean)
+    // compactness: harmonic mean of the districts' PP (as metrics.ts lowQuarterMean)
     let ppSum = 0, ppMin = Infinity;
     for (let d = 1; d <= seats; d++) {
       const v = P[d] > 0 ? 4 * Math.PI * A[d] / (P[d] * P[d]) : 0;
       ppD[d - 1] = v; ppSum += v; ppMin = Math.min(ppMin, v);
     }
-    ppD.sort();
-    let lowQ = 0;
-    for (let i = 0; i < q; i++) lowQ += ppD[i];
-    lowQ /= q;
+    let inv = 0;
+    for (let d = 0; d < seats; d++) inv += 1 / Math.max(ppD[d], 1e-12);
+    const lowQ = seats / inv;
     let excess = 0, real = true;
     for (let d = 1; d <= seats; d++) {
       const dev = Math.abs(dPop[d] / ideal - 1);
@@ -202,13 +200,16 @@ function run(I: OptInput) {
       if (I.margin < 0) { any += normCdf((t - 0.5) / SPREAD); good += normCdf((t - thr) / SPREAD); }
     }
     if (I.margin >= 0) any = won;
-    const lv1 = I.margin < 0 ? quant(0.75 * good + 0.25 * any) : wins;
+    const reach = 0.75 * good + 0.25 * any;
+    const lv1 = I.margin < 0 ? Math.floor(reach + 0.5) : wins;
     const lv2 = won; // seats actually won (In reach too)
     const safety = won ? safe / won : 0;
-    const rest = tidyMode
-      ? I.tidy.safety * safety + I.tidy.pp_min * ppMin + I.tidy.pp_mean * lowQ + I.tidy.pp_all * (ppSum / seats)
-      : SEAT_W.progress * (bestLoser / thr) + SEAT_W.safety * safety + SEAT_W.packing * (lost ? packing / lost : 1);
-    const base = I.margin !== 0 ? lv1 + (lv2 + rest) / (seats + 1) : lv1 + rest;
+    const rest = (tidyMode
+      ? (I.margin < 0 ? 0 : I.tidy.safety * safe) + I.tidy.pp_min * ppMin + I.tidy.pp_mean * lowQ + I.tidy.pp_all * (ppSum / seats)
+      : SEAT_W.progress * (bestLoser / thr) + SEAT_W.safety * safety + SEAT_W.packing * (lost ? packing / lost : 1))
+      + (I.margin < 0 ? I.tidy.reach * (reach - lv1) : 0);
+    const tie = Math.min(0.999, Math.max(0, (rest + 1) / 4)); // squeezed below one seat, as in the pipeline
+    const base = I.margin !== 0 ? lv1 + (lv2 + tie) / (seats + 1) : lv1 + tie;
     if (excess > 0) return [-1000 - 100 * excess + 0.5 * Math.min(1, Math.max(0, base) / (seats + 1)), wins, false];
     return [base, wins, real];
   };

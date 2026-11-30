@@ -24,6 +24,7 @@ export interface OptEntry {
   pp_mean: number;
   county_splits: number;
   expected_seats?: number;
+  safer?: boolean; // a safer map listed after the near-optimal ones
 }
 
 export interface OptimizedMeta {

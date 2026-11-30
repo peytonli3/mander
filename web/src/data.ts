@@ -54,6 +54,8 @@ export interface StateData {
   enacted: Record<string, Chamber>;
   graph: Edge[];
   water: Set<number>; // graph edge indices whose boundary runs through water (water_edges.json)
+  /** Display-only borders through inland water (lake_borders.json): tile edge ids offset + k, between pairs[k]. */
+  lakeBorders: { offset: number; pairs: [number, number][] };
 }
 
 export async function getJSON<T>(url: string): Promise<T> {
@@ -67,14 +69,16 @@ export function dataUrl(code: string, file: string): string {
 }
 
 export async function loadState(code: string): Promise<StateData> {
-  const [precincts, enacted, graph, water] = await Promise.all([
+  const optional = <T>(file: string, empty: T) => fetch(dataUrl(code, file)).then((r) =>
+    r.ok && (r.headers.get("content-type") ?? "").includes("json") ? (r.json() as Promise<T>) : empty);
+  const [precincts, enacted, graph, water, lakeBorders] = await Promise.all([
     getJSON<Precincts>(dataUrl(code, "precincts.json")),
     getJSON<Record<string, Chamber>>(dataUrl(code, "enacted.json")),
     getJSON<Edge[]>(dataUrl(code, "graph.json")),
-    fetch(dataUrl(code, "water_edges.json")).then((r) =>
-      r.ok && (r.headers.get("content-type") ?? "").includes("json") ? (r.json() as Promise<number[]>) : []),
+    optional<number[]>("water_edges.json", []),
+    optional("lake_borders.json", { offset: 0, pairs: [] as [number, number][] }),
   ]);
-  return { code, precincts, enacted, graph, water: new Set(water) };
+  return { code, precincts, enacted, graph, water: new Set(water), lakeBorders };
 }
 
 /** Two-party Dem share per precinct after a uniform swing (fraction, e.g. 0.02). NaN if no votes. */

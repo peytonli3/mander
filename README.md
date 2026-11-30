@@ -20,9 +20,9 @@ shows its statewide 2024 result on the national map.
   near-optimal maps (the "1 of N" arrows). Gerrymander margins run from "Any" through +5 to +20 points,
   plus "In reach": seats won or within 5 points, counted by win chance (75% in a 5-point better year,
   25% today), so barely-won seats count less than safe ones; ties go to seats actually won. Ties within a
-  setting go to a tie-breaker that trades the safety of won seats against compactness (as a share of the most
-  compact map's: least compact quarter and least compact district first, then all districts). Compactness is the mean Polsby-Popper of the
-  least compact quarter of districts, and the compactness levels are fractions of the most compact map
+  setting go to a tie-breaker that trades the safety of won seats against compactness. Compactness is the
+  harmonic mean of the districts' Polsby-Popper scores (the average inverse score), and the compactness levels
+  are fractions of the most compact map
   found. Metrics: seats, efficiency gap, mean-median, partisan bias, competitive districts, expected
   seats, compactness, county splits; a uniform margin swing slider applies to the map and seat counts.
 - **Other elections:** where available ("Votes shown"), another 2026 statewide race (e.g. NC and MA

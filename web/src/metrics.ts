@@ -183,19 +183,16 @@ export function median(values: ArrayLike<number>): number {
 }
 
 /** Weights of the tie-breaker among gerrymanders with the same seats (pipeline/states.py "tidy_weights"). */
-/** Compactness of a plan: mean Polsby-Popper of its least compact quarter of districts (at least one), so with many
- *  seats a few very irregular districts can't hide behind a good average (as in the pipeline). pp is 1-based. */
+/** Compactness of a plan: harmonic mean of its districts' Polsby-Popper scores (see below). */
 export function lowQuarterMean(pp: ArrayLike<number>, seats: number): number {
-  const v: number[] = [];
-  for (let d = 1; d <= seats; d++) v.push(pp[d]);
-  v.sort((a, b) => a - b);
-  const q = Math.max(1, Math.floor((seats + 3) / 4));
-  let s = 0;
-  for (let i = 0; i < q; i++) s += v[i];
-  return s / q;
+  // compactness: harmonic mean of the districts' Polsby-Popper scores (the average inverse score on the 0-1 scale);
+  // the name is kept from the earlier least-compact-quarter measure
+  let inv = 0;
+  for (let d = 1; d <= seats; d++) inv += 1 / Math.max(pp[d], 1e-12);
+  return seats / inv;
 }
 
-export interface TidyWeights { safety: number; pp_min: number; pp_mean: number; water: number; water_cap: number; water_cap_min: number; pp_all?: number }
+export interface TidyWeights { safety: number; pp_min: number; pp_mean: number; water: number; water_cap: number; water_cap_min: number; pp_all?: number; reach?: number }
 export const DEFAULT_TIDY: TidyWeights = { safety: 0.4, pp_min: 0.3, pp_mean: 0.25, water: 0.25, water_cap: 2, water_cap_min: 30 };
 
 /** Detached pieces per district (index = district): land pieces beyond one per landmass the district touches,
@@ -254,7 +251,7 @@ export function gerryKey(ctx: PlanContext, assign: ArrayLike<number>, seats: num
   margin: number, w: TidyWeights = DEFAULT_TIDY): GerryKey {
   const r = evaluatePlan(ctx, assign, seats, makeShares0(ctx));
   const thr = 0.5 + margin;
-  let wins = 0, winsCount = 0, winsAny = 0, nAny = 0, safe = 0, ppMin = Infinity;
+  let wins = 0, winsCount = 0, winsAny = 0, nAny = 0, safe = 0, ppMin = Infinity; // safe: summed over won seats
   for (let d = 1; d <= seats; d++) {
     const s = r.share[d];
     const t = target === "dem" ? s : 1 - s;
@@ -275,9 +272,15 @@ export function gerryKey(ctx: PlanContext, assign: ArrayLike<number>, seats: num
   const cap = Math.max(1, Math.round(w.water_cap * seats), w.water_cap_min);
   let ppAll = 0;
   for (let d = 1; d <= seats; d++) ppAll += r.pp[d] / seats;
-  const value = w.safety * safety + w.pp_min * ppMin + w.pp_mean * ppMean + (w.pp_all ?? 0) * ppAll +
+  // safety summed over won seats (per seat); In reach has no safety term (its own term rewards safer seats)
+  let value = (margin < 0 ? 0 : w.safety * safe) + w.pp_min * ppMin + w.pp_mean * ppMean + (w.pp_all ?? 0) * ppAll +
     w.water * (1 - Math.min(crossings, cap) / cap);
-  if (margin < 0) wins = quantSeats(wins);
+  if (margin < 0) {
+    // In reach: rounded to whole seats; the rest of the win-chance count is a tie-breaker term (same rate everywhere)
+    const reach = wins;
+    wins = Math.floor(reach + 0.5);
+    value += (w.reach ?? 1) * (reach - wins);
+  }
   let maxDev = 0;
   for (let d = 1; d <= seats; d++) maxDev = Math.max(maxDev, Math.abs(r.pop[d] / r.ideal - 1));
   return { wins, winsCount, winsAny, value, safety, ppMin, ppMean, crossings, countySplits: r.countySplits, maxDev };

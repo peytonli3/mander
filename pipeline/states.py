@@ -60,33 +60,38 @@ STATES = {
             "seat_weights": {"progress": 0.35, "safety": 0.25, "packing": 0.14, "water": 0.25, "water_cap": 2.0,
                              "water_cap_min": 30},
             # final tidy-up of every selected gerrymander (and the tie-breaker when selecting): seats first, then
-            # safety of won seats traded against compactness, scored as a share of the most compact map's ("relative",
-            # see metrics.absolute_tidy), so it is on the same 0-1 scale as safety: the least compact quarter of
-            # districts and the least compact district first, then all districts (cheap smoothing elsewhere, e.g.
-            # borders between packed city districts), then detached pieces. The weights keep the fractional part
-            # below 1, so a seat is never traded away.
+            # safety of won seats traded against compactness and detached pieces.
             # water_cap_min: the crossing cap never drops below this, so maps with few districts (Maine: 2) still
             # feel each crossing (a cap of 2 x districts = 4 would let 13 crossings go unpenalized)
-            "tidy_weights": {"relative": True, "safety": 0.2, "pp_mean": 0.25, "pp_min": 0.15, "pp_all": 0.10,
+            # Fixed weights, the same in every chamber and setting: compactness (harmonic mean of the districts'
+            # Polsby-Popper scores, "pp_mean"); safety, summed over won seats (per seat, so it means the same in every
+            # state; not for In reach, whose own term rewards safety); detached pieces ("water"); and for In reach the
+            # win-chance count beyond its rounded seat level ("reach", per seat). Below the seat levels the
+            # tie-breaker is squeezed into (0, 1).
+            "tidy_weights": {"safety": 0.1, "pp_mean": 3.0, "pp_min": 0.0, "pp_all": 0.0, "reach": 1.0,
                              "water": 0.2, "water_cap": 2.0, "water_cap_min": 30},
             # near-optimal alternatives kept per gerrymander setting (the viewer's "1 of N" arrows): same seats,
-            # tidy value within value_slack of the best, and at least min_difference of residents in a
-            # different district from every map already kept; at most `max` maps including the best
+            # tidy value within value_slack of the best (0.25 for the fixed weights above), and at least min_difference
+            # of residents in a different district from every map already kept; at most `max` maps including the best
             # base_slack: how close other map kinds must be to their best -- compact: mean PP within 2%
             # (county-following: same number of splits too); competitive: score within 0.5 (about half a
             # fully competitive district); proportional: within 0.1 seats of mean gap
             # quick run after a user submission: settings within these thresholds of the site's best (see
             # optimize.closest_settings): at most `seats` margin seats short, or tied with a tie-breaker gap <= `value`
             "submission_followup": {"seats": 1, "value": 0.05},
-            # min_pp_ratio: an alternative's mean PP must be at least this fraction of the best map's
-            "alternatives": {"max": 5, "value_slack": 0.05, "min_difference": 0.15, "min_pp_ratio": 0.85,
+            # min_pp_ratio: an alternative's mean PP over all districts must be at least this fraction of the best map's
+            # safer: up to `max` more maps listed last -- the same seats, safer won seats, average compactness at least
+            # min_pp_ratio of the best map's (and the setting's floor)
+            "alternatives": {"max": 5, "value_slack": 0.25, "min_difference": 0.15, "min_pp_ratio": 0.85,
+                             "safer": {"max": 2, "min_pp_ratio": 0.3},
                              "base_slack": {"compact": 0.02, "competitive": 0.5, "proportional": 0.1}},
             "min_improvement": 1e-4,
             "patience": 2,  # consecutive non-improving chunks before stopping
             "restarts": 4,  # independent runs per base map (best kept)
             # budget scaling by map complexity: steps x min(1, max(min_factor, seats / reference_seats)); restarts
             # capped at one per 4 districts (a 2-district state: 1 restart at 15% of the steps)
-            "scale": {"reference_seats": 14, "min_factor": 0.15},
+            # search effort: seats / 14 x sqrt(precincts (or merged units) per district / 190), within 0.15..4
+            "scale": {"reference_seats": 14, "reference_units": 190, "min_factor": 0.15, "max_factor": 4.0},
             # county-mode gerrymander sweeps all start from the same county-following map, so U.S. House maps use
             # fewer restarts (2 found the most seats in 87% of NC U.S. House settings; legislatures keep 4)
             "county_restarts": {"congress": 2},

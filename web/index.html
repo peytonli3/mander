@@ -39,7 +39,7 @@
               <div class="range-ends"><span>no limit</span><span id="pp-floor-max"></span></div>
               <h2 class="sub-h"><span>Maximize seats won in 2024 by
                 <span class="info" tabindex="0" role="button" aria-label="About seat safety"
-                  data-tip="Seats are counted at the 2024 presidential result (Harris vs. Trump). Any: maximize seats won by any margin. +5 to +20: maximize the number of seats won by more than that margin (Harris minus Trump, or the reverse); other seats may still be won by less, they just don&#39;t count toward the goal. In reach: maximize the seats the party would win in a 5-point better year, each district counted by its chance of a win (a district right at the line counts half, one 2 points past it about 0.84), so maps don&#39;t park districts at the line. Then (all settings): seats actually won, then safer seats, compactness and fewer detached pieces."></span></span></h2>
+                  data-tip="Seats are counted at the 2024 presidential result. Any: most seats won. +5 to +20: most seats won by at least that margin. In reach: most seats winnable in a 5-point better year (counted by win chance). Ties go to seats actually won, then safer seats and compactness."></span></span></h2>
               <div class="seg small" id="margin-buttons" role="radiogroup" aria-label="Seat safety">
                 <button type="button" role="radio" data-margin="-0.025">In reach</button>
                 <button type="button" role="radio" data-margin="0">Any</button>
@@ -79,7 +79,7 @@
           </div>
           <select id="draw-alt" aria-label="Start from a near-optimal map" hidden></select>
           <h2 class="sub-h"><span>Brush <span class="info" tabindex="0" role="button" aria-label="About the brush"
-            data-tip="Drag on the map to paint precincts into the selected district. Select a district by right-clicking (or Shift+clicking) it on the map, with the [ and ] keys, or in the table below; Unassigned erases. Brush size is in screen pixels: 0 paints one precinct at a time; zoom out to paint large areas. Hold Space, or choose Pan, to move the map. Undo: Ctrl+Z; redo: Ctrl+Shift+Z or Ctrl+Y."></span></span>
+            data-tip="Paint with the selected district; right-click a precinct to pick its district. Brush size and whole-county painting change how much one stroke covers."></span></span>
             <span id="brush-label" class="value"></span></h2>
           <div class="seg small" id="draw-tool">
             <button type="button" role="radio" data-tool="paint">Paint</button>
@@ -105,7 +105,7 @@
           <p class="planline" id="draw-status"></p>
           <div id="draw-table"></div>
           <h2 class="sub-h"><span>Optimize this map <span class="info" tabindex="0" role="button" aria-label="About optimizing"
-            data-tip="Runs several searches in parallel in your browser (one per processor core), starting from your drawing, and keeps the best. It fills in unassigned precincts and reattaches stray pieces, then repeatedly merges two neighboring districts and re-splits them (ReCom short bursts). Population is balanced gradually, as in the site's own optimizer: the search starts with a loose population limit that tightens in stages to the real one, so a rough drawing is balanced while it improves. Goal: most seats won by the chosen margin at the chosen compactness level (the same levels as the View tab: shares of the most compact map found, measured on the least compact quarter of districts); ties go to progress toward the next seat, safer won seats and packed lost seats. The last quarter of the time polishes the best map with the site's own ranking (safety against compactness) and single-precinct border moves that straighten borders. The result is one undoable step."></span></span></h2>
+            data-tip="Searches for a better map starting from your drawing, on every processor core of your computer: most seats for the chosen party and margin at the chosen compactness level. Population is balanced along the way. The result is one undoable step."></span></span></h2>
           <div class="seg small" id="opt-target">
             <button type="button" role="radio" data-target="dem">Most D seats</button>
             <button type="button" role="radio" data-target="rep">Most R seats</button>
@@ -144,7 +144,7 @@
           <h2>
             <span><label for="election">Votes shown</label>
               <span class="info" tabindex="0" role="button" aria-label="About the votes shown"
-                data-tip="Which election's votes color the map and decide the district results, hovers and seat counts. Other races are mapped onto the same precincts through Census blocks; votes reported only by county or early-voting site are estimated (see the data notes). The metrics table, the random-plan comparisons and the optimized maps always use the 2024 presidential results, and Draw mode switches back to them."></span></span>
+                data-tip="Which election colors the map, hovers and seat counts. The metrics, random plans and optimized maps always use the 2024 presidential result."></span></span>
           </h2>
           <select id="election" aria-label="Election shown"></select>
         </section>
@@ -153,7 +153,7 @@
           <h2>
             <span><label for="swing">Uniform margin swing</label>
               <span class="info" tabindex="0" role="button" aria-label="About uniform swing"
-                data-tip="Shifts every precinct's margin (Harris minus Trump, two-party) by the same number of points: a 4-point margin swing moves each precinct's two-party Harris share by 2 points, capped at 0–100%. Applies to the map, the district hover and the seat counts; the metrics table stays at the 2024 result."></span></span>
+                data-tip="Shifts every precinct&#39;s margin by the same number of points. Applies to the map, hovers and seat counts; the metrics table stays at the 2024 result."></span></span>
             <span id="swing-label" class="value"></span>
           </h2>
           <input type="range" id="swing" min="-30" max="30" step="1" value="0" />

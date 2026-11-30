@@ -69,10 +69,10 @@ index a634c0f..a0ddacd 100644
  }
 diff --git a/src/objectives/mander.rs b/src/objectives/mander.rs
 new file mode 100644
-index 0000000..ea23188
+index 0000000..7136131
 --- /dev/null
 +++ b/src/objectives/mander.rs
-@@ -0,0 +1,826 @@
+@@ -0,0 +1,865 @@
 +//! `mander` objective: goal-seeking redistricting scores for the `mander` simulator
 +//! (seats with a durability margin, competitiveness, proportionality, compactness),
 +//! with an optional Polsby-Popper floor and county-split penalty / cap.
@@ -100,10 +100,13 @@ index 0000000..ea23188
 +//!   "swing_range": 0.06,                // proportional goal: if > 0, score proportionality across
 +//!   "swing_step": 0.01,                 //   uniform swings -range..+range (see `score_with`)
 +//!   "area_col": "area", "outer_col": "outer", "shared_perim_col": "shared_perim",
-+//!   "pp_floor": 0.0,                    // compactness (mean PP of the least compact quarter of districts)
++//!   "pp_floor": 0.0,                    // compactness (harmonic mean of the districts' PP)
 +//!                                       // must be >= this (0 = off)
 +//!   "pp_weight": 0.0,                   // adds pp_weight * that compactness to the score
 +//!   "pp_min_weight": 0.0,               // adds pp_min_weight * PP of the least compact district
++//!   "safety_per_seat": 0,               // 1: safety is summed over won seats instead of averaged
++//!   "reach_weight": 1.0,                // In reach: tie-breaker weight per seat of win-chance count beyond the
++//!                                       //   rounded first level
 +//!   "pp_all_weight": 0.0,               // adds pp_all_weight * mean PP of all districts (smooths borders between
 +//!                                       //   districts outside the least compact quarter, e.g. packed city districts)
 +//!   "water_weight": 0.0,                // adds water_weight * (1 - min(crossings, cap) / cap), where
@@ -159,6 +162,7 @@ index 0000000..ea23188
 +    pub safety_cap: f64,
 +    pub progress_weight: f64,
 +    pub safety_weight: f64,
++    pub safety_per_seat: bool,
 +    pub packing_weight: f64,
 +    pub packing_cap: f64,
 +    pub unpack_weight: f64,
@@ -180,6 +184,7 @@ index 0000000..ea23188
 +    pub pp_weight: f64,
 +    pub pp_min_weight: f64,
 +    pub pp_all_weight: f64,
++    pub reach_weight: f64,
 +    pub water_weight: f64,
 +    pub water_cap: f64,
 +    pub water_cap_min: f64,
@@ -245,6 +250,7 @@ index 0000000..ea23188
 +        safety_cap: f("safety_cap", 0.10),
 +        progress_weight: f("progress_weight", 0.6),
 +        safety_weight: f("safety_weight", 0.39),
++        safety_per_seat: f("safety_per_seat", 0.0) != 0.0,
 +        packing_weight: f("packing_weight", 0.0),
 +        packing_cap: f("packing_cap", 0.30),
 +        unpack_weight: f("unpack_weight", 0.0),
@@ -266,6 +272,7 @@ index 0000000..ea23188
 +        pp_weight: f("pp_weight", 0.0),
 +        pp_min_weight: f("pp_min_weight", 0.0),
 +        pp_all_weight: f("pp_all_weight", 0.0),
++        reach_weight: f("reach_weight", 1.0),
 +        water_weight: f("water_weight", 0.0),
 +        water_cap: f("water_cap", 1.0),
 +        water_cap_min: f("water_cap_min", 0.0),
@@ -336,14 +343,38 @@ index 0000000..ea23188
 +    static LAST: RefCell<Option<(usize, usize, Vec<usize>, Vec<usize>, Proposed)>> = RefCell::new(None);
 +    /// (visited stamp per node, current id) for counting a district's land pieces.
 +    static VISIT: RefCell<(Vec<u32>, u32)> = RefCell::new((Vec::new(), 0));
++    /// Every node's incident edges in both directions, (neighbor, edge index), built once per graph: `graph.edges`
++    /// holds each edge once, under its lower-numbered endpoint, so walking it alone misses lower neighbors.
++    static INCIDENT: RefCell<(usize, Vec<Vec<(usize, usize)>>)> = RefCell::new((0, Vec::new()));
++}
++
++fn with_incident<R>(graph: &Graph, f: impl FnOnce(&Vec<Vec<(usize, usize)>>) -> R) -> R {
++    INCIDENT.with(|cell| {
++        let mut c = cell.borrow_mut();
++        let key = graph as *const Graph as usize ^ graph.edges.len().rotate_left(17);
++        if c.0 != key || c.1.len() != graph.neighbors.len() {
++            let n = graph.neighbors.len();
++            let n_graph = graph.edges_start.len();
++            let mut inc: Vec<Vec<(usize, usize)>> = vec![Vec::new(); n];
++            for u in 0..n_graph {
++                let end = if u + 1 < n_graph { graph.edges_start[u + 1] } else { graph.edges.len() };
++                for e_idx in graph.edges_start[u]..end {
++                    let v = graph.edges[e_idx].1;
++                    inc[u].push((v, e_idx));
++                    inc[v].push((u, e_idx));
++                }
++            }
++            *c = (key, inc);
++        }
++        f(&c.1)
++    })
 +}
 +
 +/// Number of pieces of the district whose nodes carry STAMP id `id`, joined only through edges with a
 +/// shared boundary (shared > 0): its minimum number of water crossings is pieces - 1.
 +fn land_pieces(graph: &Graph, nodes: &[usize], id: u32, shared: &[f64], water: Option<&[f64]>,
 +               landmass: Option<&Vec<i32>>) -> i64 {
-+    let n_graph = graph.edges_start.len();
-+    STAMP.with(|sc| {
++    with_incident(graph, |inc| STAMP.with(|sc| {
 +        let st = sc.borrow();
 +        VISIT.with(|vc| {
 +            let mut vis = vc.borrow_mut();
@@ -366,10 +397,7 @@ index 0000000..ea23188
 +                vis.0[root] = vid;
 +                stack.push(root);
 +                while let Some(u) = stack.pop() {
-+                    let start = graph.edges_start[u];
-+                    let end = if u + 1 < n_graph { graph.edges_start[u + 1] } else { graph.edges.len() };
-+                    for e_idx in start..end {
-+                        let v = graph.edges[e_idx].1;
++                    for &(v, e_idx) in &inc[u] {
 +                        let land = shared[e_idx] > 0.0 && water.map_or(true, |w| w[e_idx] == 0.0);
 +                        if land && st.0[v] == id && vis.0[v] != vid {
 +                            vis.0[v] = vid;
@@ -389,7 +417,7 @@ index 0000000..ea23188
 +                None => pieces,
 +            }
 +        })
-+    })
++    }))
 +}
 +
 +/// (dem, rep, area, perimeter, county counts, land pieces) for a set of nodes forming one district.
@@ -668,12 +696,10 @@ index 0000000..ea23188
 +fn score_inner<F: Fn(usize) -> (f64, f64, f64, f64)>(p: &ManderParams, k: usize, get: F, adj: &dyn Fn(usize, usize) -> u32,
 +                                                     splits: i64, crossings: i64) -> f64 {
 +    let vals: Vec<(f64, f64, f64, f64)> = (0..k).map(&get).collect();
-+    // compactness: mean Polsby-Popper of the least compact quarter of districts (at least one), so with many seats
-+    // a few very irregular districts can't hide behind a good average
-+    let mut pps: Vec<f64> = vals.iter().map(|v| pp(v.2, v.3)).collect();
-+    pps.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-+    let q = ((k + 3) / 4).max(1);
-+    let pp_mean = pps[..q].iter().sum::<f64>() / q as f64;
++    let pps: Vec<f64> = vals.iter().map(|v| pp(v.2, v.3)).collect();
++    // compactness: harmonic mean of the districts' Polsby-Popper scores, 1 / mean(1 / PP) (the average inverse
++    // Polsby-Popper score on the 0-1 scale), so one very irregular district pulls it down hard
++    let pp_mean = k as f64 / pps.iter().map(|&x| 1.0 / x.max(1e-12)).sum::<f64>();
 +    let pp_min = if p.pp_min_weight != 0.0 { vals.iter().map(|v| pp(v.2, v.3)).fold(f64::INFINITY, f64::min) } else { 0.0 };
 +
 +    let mut violation = 0.0;
@@ -693,6 +719,7 @@ index 0000000..ea23188
 +        .collect();
 +    // seats goal: (seats won by the margin, total seats won) are lexicographic levels above the tie-breakers
 +    let mut lex: Option<(f64, f64)> = None;
++    let mut reach_frac = 0.0;
 +    let primary = match p.goal {
 +        ManderGoal::Seats => {
 +            // Wins by the target party with share > 0.5 + margin. Below one seat, two
@@ -723,7 +750,9 @@ index 0000000..ea23188
 +                    packing_sum += (((1.0 - t) - 0.5) / p.packing_cap).clamp(0.0, 1.0);
 +                }
 +            }
-+            let safety = if won_any > 0.0 { safety_sum / won_any } else { 0.0 };
++            // safety: the mean over won seats, or (safety_per_seat, the tie-break) the sum, so each won seat counts
++            // the same whatever the number of seats
++            let safety = if p.safety_per_seat { safety_sum } else if won_any > 0.0 { safety_sum / won_any } else { 0.0 };
 +            let lost = k as f64 - wins;
 +            let packing = if lost > 0.0 { packing_sum / lost } else { 1.0 };
 +            let unpack = if wins > 0.0 { 1.0 - surplus_sum / wins } else { 1.0 };
@@ -743,10 +772,16 @@ index 0000000..ea23188
 +            } else {
 +                wins
 +            };
-+            // In reach: the first level (soft) is rounded to 0.05 seats, so the next levels still decide between maps
-+            // whose win chances barely differ; the second level is the seats actually won today (a soft count there
-+            // would value a 49.9% loss almost like a 50.4% win; the first level already discourages razor-thin wins)
-+            lex = if p.margin < 0.0 { Some((quant_seats(wins_rank), won_any)) } else { Some((wins_rank, any)) };
++            // In reach: the first level is the win-chance count rounded to whole seats; what is left of it goes into the
++            // tie-breaker at reach_weight per seat (the same exchange rate against compactness in every setting); the
++            // second level is the seats actually won today
++            lex = if p.margin < 0.0 {
++                let level = (wins_rank + 0.5).floor();
++                reach_frac = wins_rank - level;
++                Some((level, won_any))
++            } else {
++                Some((wins_rank, any))
++            };
 +            let (spread, smooth) = if needs_adj(p) { spread_smooth(p, k, &shares, adj) } else { (1.0, 1.0) };
 +            // soft seats: a steep S-curve around the threshold (2 points wide), averaged over districts, so
 +            // partial progress in several districts at once counts, not only the closest one
@@ -811,13 +846,17 @@ index 0000000..ea23188
 +    let cap = (p.water_cap * k as f64).round().max(p.water_cap_min).max(1.0);
 +    let water = p.water_weight * (1.0 - (crossings as f64).min(cap) / cap);
 +    let pp_all = if p.pp_all_weight != 0.0 { pps.iter().sum::<f64>() / k as f64 } else { 0.0 };
-+    let rest = primary + p.pp_weight * pp_mean + p.pp_min_weight * pp_min + water + p.pp_all_weight * pp_all - p.split_penalty * splits as f64;
++    let rest = primary + p.pp_weight * pp_mean + p.pp_min_weight * pp_min + water + p.pp_all_weight * pp_all
++        + p.reach_weight * reach_frac - p.split_penalty * splits as f64;
++    // below the seat levels, the tie-breakers are squeezed into (0, 1) so they never outweigh a seat (monotone, so
++    // their ranking is unchanged)
++    let tie = ((rest + 1.0) / 4.0).clamp(0.0, 0.999);
 +    match lex {
 +        // margin > 0: seats won by the margin, then total seats won, then the tie-breakers (all < 1 seat)
 +        // margin != 0 (e.g. +10, or -5 = "won or lost by under 5 points"): seats counted at the margin, then actual
 +        // seats won, then the tie-breakers (all < 1 seat)
-+        Some((wins, any)) if p.margin != 0.0 => wins + (any + rest) / (k as f64 + 1.0),
-+        Some((wins, _)) => wins + rest,
++        Some((wins, any)) if p.margin != 0.0 => wins + (any + tie) / (k as f64 + 1.0),
++        Some((wins, _)) => wins + tie,
 +        None => rest,
 +    }
 +}

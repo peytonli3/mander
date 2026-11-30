@@ -193,6 +193,7 @@ footer a { color: inherit; }
 #draw-table td.empty { color: var(--ink-3); font-weight: 400; }
 #opt-time button.primary { background: var(--ink); color: #fff; border-color: var(--ink); font-weight: 600; }
 #opt-time button.primary.running { background: #b3261e; border-color: #b3261e; }
+#opt-note { display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; row-gap: 4px; }
 .alt-step { display: inline-flex; align-items: center; gap: 4px; margin: 0 4px; white-space: nowrap; color: var(--ink-2); }
 .alt-step button { border: 1px solid var(--line, #ccc); background: var(--surface); border-radius: 4px; padding: 0 7px;
   font: inherit; line-height: 1.4; cursor: pointer; }
@@ -203,6 +204,7 @@ footer a { color: inherit; }
   display: flex; gap: 10px; align-items: center; pointer-events: none; }
 #draw-chip .sw { display: inline-block; width: 14px; height: 14px; border-radius: 3px; vertical-align: -2px; margin-right: 4px; }
 #draw-chip b { font-weight: 600; }
+#draw-chip[hidden] { display: none; }
 #draw-chip .warn { color: #b3261e; font-weight: 600; }
 #draw-chip .muted { color: var(--ink-2); }
 .seg button[hidden] { display: none; }

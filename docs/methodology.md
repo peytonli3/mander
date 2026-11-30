@@ -1,0 +1,118 @@
+# Methodology
+
+How the maps on this site are built, scored, searched for and chosen. This is the source for the site's methods
+page; tooltips on the site stay short and point here.
+
+## Data
+
+- **Votes:** 2024 presidential results by precinct (Harris and Trump; other candidates count only in vote totals).
+  Partisan figures use the two-party share, Harris ÷ (Harris + Trump). Other elections (e.g. 2026 U.S. Senate) are
+  data views only: they recolor the map but never change which maps are found or chosen.
+- **Population:** 2020 Census, by block.
+- **Precincts:** each precinct is rebuilt from the Census blocks inside it, so precincts tile the land exactly. Small
+  inland water (up to 5 km²) belongs to the precincts around it; larger water is open.
+- **Enacted maps:** the plans in force for the 2026 elections, from Census block equivalency files or the state's own
+  files. A precinct split by an enacted line goes to the district holding most of its residents.
+- Sources per state: `DATA_SOURCES.md`.
+
+## The rules every map follows
+
+- **Population:** every district within ±1% of the ideal population for the U.S. House (±5% for legislatures, the
+  usual range courts accept). Districts are built from whole precincts, so exact equality is not possible; a last
+  polishing step lowers the average deviation where it can without changing anything else.
+- **Contiguity:** each state's own rule. Districts connect over land; across water only where the state allows it
+  (within 2 km, or the links the enacted plans themselves use, e.g. islands). Touching at a corner does not count.
+- **Not modeled:** the Voting Rights Act, communities of interest, incumbents, and most state-specific criteria.
+  These maps show what the numbers allow, not legally viable plans.
+
+## Seats
+
+- A district is won by the candidate with more of the two-party vote.
+- **Margin settings:** "Any" counts every seat won; "+5" to "+20" count seats won by at least that many points.
+- **In reach:** each district counts by its chance of being won, on a normal curve with a 2-point spread: 75% its
+  chance in a 5-point better year, 25% its chance today. A district at 50% counts about 0.80, at 52% about 0.95, at
+  55% essentially 1. The sum is rounded to whole seats for ranking; what is left over is part of the tie-breaker.
+- **Seat limit ("theoretically possible"):** the most seats the precinct votes allow if district shapes didn't matter:
+  k seats are only possible if the party's best precincts (most margin per resident), enough to fill k districts,
+  still clear the margin together. How concentrated a party's voters are decides how close a real map can get.
+
+## Compactness
+
+- **Polsby–Popper** of a district: 4π × area ÷ perimeter² (1 for a circle).
+- **A plan's compactness** is the harmonic mean of its districts' scores, 1 ÷ (average of 1 ÷ score), i.e. the
+  average inverse Polsby–Popper score (Chikina et al. 2017; Duchin 2018) put back on the 0–1 scale. One very
+  irregular district pulls it down hard, so a good average can't hide it.
+- **Why compactness is always relative:** Polsby–Popper depends on the state's own shape. Coastlines, lakes and
+  rivers count as perimeter, so a state like Maine or Massachusetts scores far lower than Pennsylvania even for its
+  most compact possible map. Comparing raw scores across states is meaningless; every compactness level here is a
+  share of the most compact map known for that chamber.
+- **Compactness levels** ("≥ 50%", etc.): a gerrymander at a level must be at least that share of the most compact
+  map known. The percentages are the same in every state.
+- **The most compact map known** is the best of: our own compact searches, weighted Voronoi maps (below), the
+  BDistricting plan for the chamber (bdistricting.com, Brian Olson; CC BY-SA 3.0), and every other map found,
+  all polished for compactness.
+
+## Ranking maps within a setting
+
+Maps are compared in this order; each step only breaks ties of the one before.
+
+1. **Seats** won by the setting's margin (In reach: its rounded win-chance count).
+2. **Seats actually won.**
+3. **A tie-breaker**, always less than one seat:
+   - compactness (weight 3.0);
+   - safety: 0.1 per won seat, √(margin over 50% ÷ (setting margin + 10 points)), capped at 1. Not used for In
+     reach, whose own count already rewards safer seats;
+   - In reach only: the win-chance count beyond its rounded seat level (1 per seat);
+   - detached pieces (0.2): parts of a district joined only across water, beyond one per landmass it touches.
+
+The same ranking runs in the search (Rust), the selection and polish (Python) and the site (TypeScript); a parity
+check (`pipeline/parity.py`) confirms all three give the same scores.
+
+### Alternatives ("1 of N")
+
+- Up to 5 clearly different maps per setting: same seats, tie-breaker within 0.25 of the best, average compactness
+  at least 85% of the best's, and at least 15% of residents in a different district from every map already shown.
+- Then up to 2 safer maps: same seats, safer won seats than the best, average compactness at least 30% of the
+  best's, and still meeting the setting's compactness level.
+
+## Searching for maps
+
+- **Random plans:** 1,000 per chamber from a ReCom Markov chain (merge two neighboring districts, re-split along a
+  random spanning tree), the neutral baseline for the metrics' percentiles.
+- **Optimized maps:** ReCom "short bursts": short runs from the best map so far, keeping improvements, scored by the
+  ranking above (with progress toward the next seat and packing as extra guidance during the search). Searches sweep
+  the compactness levels upward and start from many places: random plans, the enacted plan, submitted maps.
+  Large states search on merged precincts first. Effort scales with the number of districts and, more slowly,
+  with precincts per district.
+- **Weighted Voronoi starts** for compact maps: centers spread over the state; each precinct goes to the nearest
+  center after a weight per district, with the weights set by optimal transport so every district has an equal
+  share of the population; centers move to their district's population center and the process repeats. A
+  county-level version builds the cells from whole counties, so only counties on district borders are split.
+- **Polish** (every map kind): moves that a single-precinct search can't make —
+  - peninsula moves: peel 1–4 layers of precincts off a district; pieces that come off whole (bulbs on a narrow
+    neck) and thin tendrils are moved wholesale to a neighbor, alone, swapped with a similar-sized piece of that
+    neighbor, or rotated through three districts; population is then rebalanced among the districts involved;
+  - single-precinct annealing at the end;
+  - a move is kept only if seats are unchanged and the ranking improves.
+- **Population equalizing:** the last step for gerrymanders and compact maps (see Rules).
+- **Archive:** every map ever served is kept and competes again at each selection, so a map dropped by one rule
+  change can return under another.
+
+## Submitted maps
+
+- Maps drawn on the site can be submitted. A map is kept if it becomes the site's map (best or alternative) in some
+  setting, or if a quick search started from it produces one. A quick search runs only when the map is close to a
+  record (at most one seat short, or tied on seats with a small tie-breaker gap).
+- Served maps that are, or are derived from, a submitted map credit its author.
+
+## Other elections on the map
+
+- Results are mapped from their own precincts to the site's through Census blocks, by population. Votes reported
+  only for a county or an early-voting site are shared over its precincts with a uniform shift that keeps the
+  reported totals exact.
+
+## Display only
+
+- District lines run through inland lakes (split between the precincts on their shores by nearest shore) so the
+  map looks like official ones. The Great Lakes and the largest lakes (Champlain, Pontchartrain, Winnebago, the
+  Great Salt Lake, Okeechobee, St. Clair) stay open, like the ocean. None of this affects any number.

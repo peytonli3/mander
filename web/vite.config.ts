@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
@@ -21,22 +21,37 @@ function mergePlan(state: string, chamber: string, file: string): Promise<{ ok: 
   mergeQueue = p;
   return p;
 }
-/** After a merge: a quick optimization starting from the submitted map (all margins and compactness floors for the
- *  party it favors, a quarter of the usual budget). Maps it finds that win a setting are credited "based on" the
- *  submitter (optimize.py tracks lineage). Runs one at a time in the background; log in data/build/<STATE>/. */
+/** After a merge: a quick optimization starting from the submitted map, only for the settings it is close to
+ *  winning (optimize.py closest_settings; none close: nothing runs), a quarter of the usual budget. Maps it finds that
+ *  win a setting are credited "based on" the submitter (optimize.py tracks lineage). Resolves to how many served
+ *  maps came from it (0 if it did not run). Runs one at a time in the background; log in data/build/<STATE>/. */
 let followQueue: Promise<unknown> = Promise.resolve();
-function followUp(state: string, chamber: string, file: string) {
-  const run = () => new Promise<void>((done) => {
+function followUp(state: string, chamber: string, file: string): Promise<number> {
+  const run = () => new Promise<number>((done) => {
     const log = resolve(ROOT, "data/build", state, "submission_followups.log");
     appendFileSync(log, `=== ${new Date().toISOString()} quick run from ${file}\n`);
     execFile(resolve(ROOT, ".venv/bin/python"), ["-W", "ignore", "pipeline/optimize.py", state, chamber, "--reuse-base",
       "--only-submissions", "--submission", file, "--budget-factor", "0.25", "--pass", "9", "--pack-first-parties", "dem"],
     { cwd: ROOT, maxBuffer: 5e7 }, (err, stdout, stderr) => {
       appendFileSync(log, (stdout + stderr).slice(-6000) + `\n=== ${err ? "FAILED" : "done"} ${new Date().toISOString()}\n`);
-      done();
+      const line = stdout.split("\n").find((l) => l.startsWith("SUBMISSION_FOLLOWUP "));
+      done(err ? -1 : line ? Number(JSON.parse(line.slice("SUBMISSION_FOLLOWUP ".length)).credited) : 0);
     });
   });
-  followQueue = followQueue.then(run, run);
+  const p = followQueue.then(run, run);
+  followQueue = p;
+  return p;
+}
+
+/** Drop a submission that beat nothing: its saved file, its served copy and its entry in submissions.json. */
+function dropSubmission(state: string, id: string, file: string) {
+  rmSync(file, { force: true });
+  rmSync(resolve(ROOT, "web/public/data", state, "submissions", `${id}.json`), { force: true });
+  const index = resolve(ROOT, "web/public/data/submissions.json");
+  if (existsSync(index)) {
+    const records = JSON.parse(readFileSync(index, "utf8")) as { id: string; state: string }[];
+    writeFileSync(index, JSON.stringify(records.filter((r) => !(r.id === id && r.state === state)), null, 1));
+  }
 }
 
 function submitPlan(): Plugin {
@@ -91,7 +106,12 @@ function submitPlan(): Plugin {
                 r.alternatives = settings.length - r.best.length;
                 writeFileSync(index, JSON.stringify(now, null, 1));
               }
-              if (ok) followUp(j.state, j.chamber, file);
+              // kept only if it beats one of the site's maps, or the quick run from it does; not close to any: no run
+              if (ok) {
+                void followUp(j.state, j.chamber, file).then((credited) => {
+                  if (!settings.length && credited === 0) dropSubmission(j.state, id, file);
+                });
+              } else if (!settings.length) dropSubmission(j.state, id, file);
               reply(ok ? 200 : 500, { saved: file.slice(ROOT.length + 1), merged: ok, settings, followup: ok, log: ok ? "" : log });
             });
           } catch (err) {

@@ -25,6 +25,25 @@ Open work, roughly in priority order within each section. Done items are removed
   precinct-sorted file when the State Board publishes it (no early-vote allocation needed then).
 - **Open the PR** into `main` once the re-polish is committed.
 
+- **Order of work:** Voronoi/BDistricting/county starts -> levels re-set (user OK) -> re-select every chamber ->
+  population equalizing -> random-plan restats -> fresh search passes for all existing chambers (WI, CT, NY, PA,
+  NC x3; `queue_passes.sh`, queued) -> on the user's go-ahead: Florida (full process), then Michigan and Washington.
+- **Compactness levels after the Voronoi maps** (queued): one set of level percentages for every state, chosen so the
+  floors stay about where today's maps sit (median across chambers); confirm the numbers with the user before merging
+  and releasing the search passes (`touch scratchpad/levels_ok`).
+
+## Low priority (only when nothing else is waiting)
+
+- **Idle-time refinement by headroom:** when nothing is queued, refine the chambers furthest from their theoretical
+  seat limits (vote_bound) and still improving between passes; skip chambers already at or near the limit (e.g.
+  Rhode Island-like cases).
+- **Population equalizing:** single-precinct moves get mean deviation from ~0.62% to ~0.54% (PA); near-zero would
+  need chains of moves through several districts.
+
+- **Uneven compactness levels across states:** if, with the unified percentages, some states' floors end up much
+  higher or lower relative to their current maps than others', re-run those states' searches so the levels mean the
+  same thing everywhere.
+
 ## States
 
 - **U.S. House for all 50 states first**; legislatures get enacted maps only (no random or optimized plans) until

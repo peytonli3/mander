@@ -27,10 +27,12 @@ from pathlib import Path
 
 import networkx as nx
 import numpy as np
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 
 sys.path.insert(0, str(Path(__file__).parent))
 from ensemble import rustrecom_binary  # noqa: E402
-from metrics import (PlanContext, absolute_tidy, gerry_key, hard_wins, metrics_json, plan_difference, plan_metrics,  # noqa: E402
+from metrics import (PlanContext, absolute_tidy, gerry_key, seat_bound, hard_wins, metrics_json, plan_difference, plan_metrics,  # noqa: E402
                      polsby_popper, relabel_like, tidy_from_meta, water_crossings, water_edge_mask)
 from states import STATES  # noqa: E402
 
@@ -474,6 +476,78 @@ def proportional_value(s, statewide, swing_range, swing_step, pp_mean, pp_weight
     return -gap / (2 * n_steps + 1) + pp_weight * pp_mean
 
 
+ARCHIVE = ROOT / "data/archive"
+
+
+def _canonical(plan):
+    """A plan's partition independent of district numbers (labels renumbered by first appearance)."""
+    a = np.asarray(plan, dtype=np.int64)
+    _, first = np.unique(a, return_index=True)
+    order = np.argsort(first)
+    relabel = np.zeros(a.max() + 1, dtype=np.int64)
+    relabel[np.unique(a)[order]] = np.arange(1, len(order) + 1)
+    return relabel[a].astype(np.uint16).tobytes()
+
+
+def load_archive(code, chamber, n, credits=None):
+    """Every map ever served for this chamber (data/archive/<STATE>/<chamber>/*.bin.gz, one file per selection
+    with only the maps new to the archive). credits: a list to extend with each map's credit (the "author" or
+    "based_on" it was served with, or None; stored beside each file as <name>.credits.json)."""
+    d = ARCHIVE / code / chamber
+    out = []
+    for f in sorted(d.glob("*.bin.gz")) if d.exists() else []:
+        raw = gzip.open(f).read()
+        arr = np.frombuffer(raw, dtype=np.uint16).reshape(-1, n)
+        out.extend(arr.astype(np.int64))
+        if credits is not None:
+            side = f.with_name(f.name.replace(".bin.gz", ".credits.json"))
+            cr = json.loads(side.read_text()) if side.exists() else []
+            credits.extend(cr + [None] * (len(arr) - len(cr)))
+    return out
+
+
+def archive_plans(code, chamber, plans, credits=None):
+    """Add served plans not yet in the archive (a new file holding only those), with their credits."""
+    n = plans.shape[1]
+    have = {_canonical(pl) for pl in load_archive(code, chamber, n)}
+    credits = credits or [None] * len(plans)
+    new, new_credits, seen = [], [], set()
+    for pl, cr in zip(plans, credits):
+        k = _canonical(pl)
+        if k not in have and k not in seen:
+            seen.add(k)
+            new.append(np.asarray(pl, dtype=np.uint16))
+            new_credits.append(cr)
+    if new:
+        d = ARCHIVE / code / chamber
+        d.mkdir(parents=True, exist_ok=True)
+        stem = f"{time.strftime('%Y%m%d-%H%M%S')}-{len(new)}"
+        with gzip.open(d / f"{stem}.bin.gz", "wb", compresslevel=9) as f:
+            f.write(np.stack(new).tobytes())
+        if any(new_credits):
+            (d / f"{stem}.credits.json").write_text(json.dumps(new_credits))
+    return len(new)
+
+
+def valid_plans(plans, edges, pop, seats, tol):
+    """Plans that meet the current rules: every district present, contiguous in the graph, within tolerance."""
+    ea = np.array([e[0] for e in edges], dtype=np.int64)
+    eb = np.array([e[1] for e in edges], dtype=np.int64)
+    n, ideal = len(pop), pop.sum() / seats
+    out = []
+    for a in plans:
+        a = np.asarray(a, dtype=np.int64)
+        if a.min() < 1 or a.max() > seats:
+            continue
+        if np.abs(np.bincount(a, pop, seats + 1)[1:] / ideal - 1).max() > tol + 1e-9:
+            continue
+        same = a[ea] == a[eb]
+        ncomp, _ = connected_components(coo_matrix((np.ones(same.sum()), (ea[same], eb[same])), shape=(n, n)), directed=False)
+        if ncomp == seats:
+            out.append(a)
+    return out
+
+
 def assemble(code, chamber, cands, prop, out_dir, meta_extra, prov=None):
     """Select the final plans from candidate pools, validate them, and write the output files.
 
@@ -494,6 +568,18 @@ def assemble(code, chamber, cands, prop, out_dir, meta_extra, prov=None):
     g.add_nodes_from((i, {"pop": p["pop"][i]}) for i in range(p["n"]))
     g.add_edges_from((a, b) for a, b, _ in edges)
     cands.setdefault("proportional", [])
+    # every map served before (the archive) competes again, if it still meets the rules
+    arch_credits = []
+    arch = load_archive(code, chamber, p["n"], arch_credits)
+    ok = {id(x) for x in valid_plans(arch, edges, np.asarray(p["pop"], float), seats, tol)}
+    past = [x for x in arch if id(x) in ok]
+    if past:
+        cands["gerry"] = list(cands["gerry"]) + past
+        if prov is not None:  # archived maps keep the credit they were served with
+            for x, cr in zip(arch, arch_credits):
+                if cr and id(x) in ok:
+                    prov.setdefault(plan_key(x), cr)
+        print(f"[{chamber}] {len(past)} archived maps pooled", flush=True)
     if prop[0] is not None:
         cands["proportional"].insert(0, prop[0])
     prop_info = prop[1]
@@ -530,11 +616,13 @@ def assemble(code, chamber, cands, prop, out_dir, meta_extra, prov=None):
         return np.bincount(pl, weights=ctx.dem, minlength=seats + 1)[1:] / np.bincount(pl, weights=ctx.tp, minlength=seats + 1)[1:]
 
     chosen = {}
-    m = plan_metrics(cands["compact"], seats, ctx)
-    chosen["compact"] = choose(cands["compact"], list(m["pp_mean"]),
+    # the most compact maps compete with every map found (a polished gerrymander can be more compact than the
+    # Compact search's best), so no map is ever more compact than "the most compact" and the levels come from it
+    every = cands["compact"] + cands["compact_county"] + cands["gerry"] + cands["competitive"] + cands["proportional"]
+    m = plan_metrics(every, seats, ctx)
+    chosen["compact"] = choose(every, list(m["pp_mean"]),
                                lambda k, b: k >= b * (1 - base_slack["compact"]))
-    m = plan_metrics(cands["compact_county"], seats, ctx)
-    chosen["compact_county"] = choose(cands["compact_county"], list(zip(-m["county_splits"], m["pp_mean"])),
+    chosen["compact_county"] = choose(every, list(zip(-m["county_splits"], m["pp_mean"])),
                                       lambda k, b: k[0] == b[0] and k[1] >= b[1] * (1 - base_slack["compact"]))
     m = plan_metrics(cands["competitive"], seats, ctx)
     chosen["competitive"] = choose(cands["competitive"],
@@ -605,9 +693,11 @@ def assemble(code, chamber, cands, prop, out_dir, meta_extra, prov=None):
                     best_key = keys[best_k]
                     # near-optimal alternatives: same seats, tidy value within the slack, clearly different
                     # from every map already kept
-                    near = sorted((k for k, key in keys.items() if k != best_k and abs(key[0] - best_key[0]) < (0.25 if margin < 0 else 1e-9) and abs(key[1] - best_key[1]) < (0.25 if margin < 0 else 1e-9)
+                    near = sorted((k for k, key in keys.items() if k != best_k and key[0] == best_key[0] and key[1] == best_key[1]
                                    and key[2] >= best_key[2] - alt["value_slack"]
-                                   and pm["pp_mean"][k] >= alt.get("min_pp_ratio", 0) * pm["pp_mean"][best_k]),
+                                   # nearly as compact on average over all districts (the least compact ones
+                                   # are already weighed by the tidy value)
+                                   and pp_all[k].mean() >= alt.get("min_pp_ratio", 0) * pp_all[best_k].mean()),
                                   key=lambda k: keys[k], reverse=True)
                     kept = [best_k]
                     for k in near:
@@ -615,8 +705,24 @@ def assemble(code, chamber, cands, prop, out_dir, meta_extra, prov=None):
                             break
                         if all(plan_difference(pool[j], pool[k], pop_arr, seats) >= alt["min_difference"] for j in kept):
                             kept.append(k)
+                    # safer maps, listed last: the same seats, safer won seats than the best, average compactness
+                    # (all districts) at least a fraction of the best map's, and the setting's floor (only maps that
+                    # meet it are in `keys`); e.g. In reach style maps under Any
+                    sf = alt.get("safer", {"max": 2, "min_pp_ratio": 0.3})
+                    n_regular = len(kept)
+                    safer = sorted((k for k, key in keys.items() if k not in kept and key[0] == best_key[0]
+                                    and key[1] == best_key[1] and key[3] > best_key[3] + 0.01
+                                    and pp_all[k].mean() >= sf["min_pp_ratio"] * pp_all[best_k].mean()),
+                                   key=lambda k: (keys[k][3], keys[k][2]), reverse=True)
+                    for k in safer:
+                        if len(kept) >= n_regular + sf["max"]:
+                            break
+                        if all(plan_difference(pool[j], pool[k], pop_arr, seats) >= alt["min_difference"] for j in kept):
+                            kept.append(k)
                     for rank, k in enumerate(kept):
                         extra = {} if rank == 0 else {"rank": rank, "differs": round(plan_difference(pool[best_k], pool[k], pop_arr, seats), 3)}
+                        if rank >= n_regular:
+                            extra["safer"] = True
                         add("gerrymander", pool[k], target=target, margin=margin, county=county,
                             pp_floor=floor, wins=hard_wins(share_all[k], target, margin), **extra)
     plans = np.stack(plans).astype(np.uint8)
@@ -625,6 +731,9 @@ def assemble(code, chamber, cands, prop, out_dir, meta_extra, prov=None):
     enacted = json.loads((web / "enacted.json").read_text())[chamber]["district"]
     plans = relabel_like(plans, enacted, p["pop"], seats).astype(np.uint8)
     validate(plans, g, seats, tol, chamber)
+    added = archive_plans(code, chamber, plans, [e.get("author") or e.get("based_on") for e in entries])
+    if added:
+        print(f"[{chamber}] archived {added} new maps", flush=True)
     m = metrics_json(plan_metrics(plans, seats, ctx))
     for i, e in enumerate(entries):
         e.update({k: v[i] for k, v in m.items()})
@@ -637,9 +746,9 @@ def assemble(code, chamber, cands, prop, out_dir, meta_extra, prov=None):
         "max_pp_all": max_pp_all,
         "max_pp": max_pp_plain, "max_pp_county": max_pp_county, "min_county_splits": min_splits,
         "county_split_cap": split_cap, "proportional_target_seats": prop[1].get("target_seats"),
-        "vote_bound": {  # most seats each party could win at each margin ignoring geography
-            t: {str(mg): min(seats, math.floor((share * seats) / (0.5 + mg) + 1e-9)) for mg in margins_for(cfg, seats)}
-            for t, share in (("dem", dem_share), ("rep", 1 - dem_share))
+        "vote_bound": {  # most seats each party could win at each margin from precinct votes alone (seat_bound)
+            t: {str(mg): seat_bound(v, ctx.tp, p["pop"], seats, tol, max(mg, 0.0)) for mg in margins_for(cfg, seats)}
+            for t, v in (("dem", ctx.dem), ("rep", ctx.tp - ctx.dem))
         },
         "plans": entries,
     }
@@ -682,6 +791,8 @@ def merge(code, chamber, folders, out_dir, plan_files=()):
         if j["n_precincts"] != n or len(j["assignment"]) != n or min(j["assignment"]) < 1:
             raise SystemExit(f"{pf}: needs every one of the {n} precincts assigned")
         cands["gerry"].append(np.asarray(j["assignment"], dtype=np.uint8))
+        if j.get("credit"):  # e.g. maps polished from BDistricting's plans: served as "based on" that source
+            prov[plan_key(cands["gerry"][-1])] = j["credit"]
         print(f"[{chamber}] added drawn plan {pf}")
     first = None
     for f in folders:
@@ -815,8 +926,9 @@ def tidy_up(code, chamber, folder, out_dir, steps, tmp=None, margins=None, compa
             continue
         obj = {"objective": "mander", "goal": "seats", "target": e["target"], "margin": e["margin"],
                "pp_floor": e["pp_floor"], "progress_weight": 0.0, "packing_weight": 0.0,
-               "safety_weight": tw["safety"], "pp_min_weight": tw["pp_min"], "pp_weight": tw["pp_mean"],
-               "pp_all_weight": tw.get("pp_all", 0.0),
+               "safety_weight": 0.0 if e["margin"] < 0 else tw["safety"], "safety_per_seat": 1,
+               "pp_min_weight": tw["pp_min"], "pp_weight": tw["pp_mean"],
+               "pp_all_weight": tw.get("pp_all", 0.0), "reach_weight": tw.get("reach", 1.0),
                "water_weight": tw.get("water", 0.0) if has_water(cfg, p, edges) else 0.0,
                "water_cap": tw.get("water_cap", 1.0), "water_cap_min": tw.get("water_cap_min", 0.0)}
         if e["county"]:
@@ -860,8 +972,14 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
         return
     # budgets scale with the map's complexity: fewer districts -> fewer steps and restarts (a 2-district
     # state has little to search); the reference is cfg["scale_reference_seats"] (NC's 14 U.S. House seats)
+    # search effort grows with the number of districts (more pairs to re-split) and, more slowly, with precincts per
+    # district (more ways to draw each one; merged-unit searches count merged units): factor = seats / reference x
+    # sqrt(units per district / reference), between min_factor and max_factor; NC's U.S. House is 1
     sc = cfg.get("scale", {"reference_seats": seats, "min_factor": 1.0})
-    factor = min(1.0, max(sc["min_factor"], seats / sc["reference_seats"])) * budget_factor
+    units = min(p["n"] / seats, coarse_units or p["n"] / seats)
+    factor = (seats / sc["reference_seats"]) * math.sqrt(units / sc.get("reference_units", units))
+    factor = min(sc.get("max_factor", 1.0), max(sc["min_factor"], factor)) * budget_factor
+    print(f"[{chamber}] search effort x{factor:.2f} ({seats} districts, ~{units:.0f} units each)", flush=True)
     scaled = lambda x: max(1_000, int(round(x * factor / 1_000)) * 1_000)  # noqa: E731
     by_seats = lambda r: max(1, min(r, math.ceil(seats / 4)))  # noqa: E731  (1 restart per 4 districts, capped)
     steps = 4_000 if quick else scaled(cfg["steps"][chamber])
@@ -937,6 +1055,9 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
     if submission and submissions and (web / f"optimized_{chamber}.json").exists():
         focus = closest_settings(code, chamber, submissions[0][1], submissions[0][2], cfg, ctx, seats, web)
         print(f"[{chamber}] closest settings to win (margin, floor level): {sorted(focus.items())}", flush=True)
+        if not focus:  # not close to any of the site's maps: no quick run (the dev server then drops the submission)
+            print("SUBMISSION_FOLLOWUP " + json.dumps({"ran": False, "credited": 0}), flush=True)
+            return
     coarse = None
     if coarse_units:
         cp, cedges, cwater, f2c = coarsen(p, edges, water_edge_mask(p, len(edges)), seats, tol, coarse_units)
@@ -1064,6 +1185,14 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
     meta_extra.update(seat_weights=sw, pack_first_steps=pack_first_steps, pack_first_parties=sorted(pack_parties),
                       starts="partisan random plans" + (f"; AI first guesses for {', '.join(ai_used)}" if ai_used else ""))
     assemble(code, chamber, cands, prop, out_dir, meta_extra, prov)
+    if submission and only_submissions:
+        # served maps found by this quick run from the submission (the dev server keeps the submission only if > 0)
+        mine = {plan_key(pl) for jid, results in gres.items() if "#sub" in jid for _, pl, _ in results}
+        served = json.loads((out_dir / f"optimized_{chamber}.json").read_text())
+        with gzip.open(out_dir / f"optimized_{chamber}.bin.gz") as fh:
+            sp = np.frombuffer(fh.read(), dtype=np.uint8).reshape(len(served["plans"]), -1)
+        credited = sum(1 for pl in sp if plan_key(pl) in mine)
+        print("SUBMISSION_FOLLOWUP " + json.dumps({"ran": True, "credited": credited}), flush=True)
 
     # ---------------- final tidy-up of every selected gerrymander (see tidy_up)
     if not only_base and not only_submissions:  # quick submission runs skip the full tidy-up

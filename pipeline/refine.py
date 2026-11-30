@@ -16,6 +16,7 @@ JSON report of gains over time.
 """
 
 import argparse
+from collections import deque
 import gzip
 import json
 import math
@@ -29,11 +30,372 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
-from metrics import PlanContext, first_level, gerry_key, low_quarter_mean, second_level, tidy_from_meta  # noqa: E402
+from metrics import PlanContext, first_level, gerry_key, compactness, second_level, tidy_from_meta  # noqa: E402
 from states import STATES  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 CHECKPOINTS = (15, 30, 60, 120, 240, 480)
+
+
+def peninsulas(a, seats, target, margin, floor, cap, tol, tidy, data, seconds, rng):
+    """Peninsula swaps. Protrusions of each district: peel r = 1..4 layers of precincts; pieces of what is left other
+    than the largest are peninsulas (with the peeled precincts nearest them), and precincts not within r of what is
+    left are thin tendrils. Most border removed per precinct moved first, each piece is moved wholesale to a neighbor
+    it touches most: alone, swapped with a piece of that neighbor on its side (similar population), or in a three-way
+    rotation (d -> B -> C -> d). Population is then rebalanced among the districts involved (border precincts that
+    shorten the border most first), and the result is kept if the ranking key (seats, then the tidy tie-breaker)
+    improves and every constraint holds. Single-precinct moves cannot remove a long tendril (each step alone breaks
+    the population balance or costs safety); wholesale moves and exchanges can. Repeats until nothing improves or
+    time runs out. Land links only, so no move creates a detached piece."""
+    nbrs, elen_of, area, outer, pop, dem, tp, county, n_counties, land = data
+    n = len(a)
+    a = a.copy()
+    ideal = pop.sum() / seats
+    lo, hi = ideal * (1 - tol), ideal * (1 + tol)
+    t_end = time.time() + seconds
+    ea = np.array([u for u in range(n) for v in nbrs[u] if u < v], dtype=np.int64)
+    eb = np.array([v for u in range(n) for v in nbrs[u] if u < v], dtype=np.int64)
+    el = np.array([ln for u in range(n) for v, ln in zip(nbrs[u], elen_of[u]) if u < v], dtype=float)
+    land_len = [dict() for _ in range(n)]
+    for u in range(n):
+        for v, ln in zip(nbrs[u], elen_of[u]):
+            land_len[u][v] = ln
+    land_len = [{v: land_len[u].get(v, 0.0) for v in land[u]} for u in range(n)]
+
+    def key(b):
+        V = np.bincount(b, tp, seats + 1)[1:]
+        share = np.bincount(b, dem, seats + 1)[1:] / V
+        A = np.bincount(b, area, seats + 1)[1:]
+        per = np.bincount(b, outer, seats + 1)[1:]
+        cut = b[ea] != b[eb]
+        per += np.bincount(b[ea][cut], el[cut], seats + 1)[1:] + np.bincount(b[eb][cut], el[cut], seats + 1)[1:]
+        pp = 4 * math.pi * A / per ** 2
+        if floor and compactness(pp) + 1e-12 < floor:
+            return None
+        splits = 0
+        if cap >= 0:
+            cc = np.zeros((seats + 1, n_counties), dtype=bool)
+            cc[b, county] = True
+            splits = int(np.maximum(cc[1:].sum(axis=0) - 1, 0).sum())
+            if splits > cap:
+                return None
+        if target is None:  # compact maps: fewest county splits (county mode), then compactness
+            return (-splits, compactness(pp))
+        if isinstance(target, tuple):  # competitive / proportional maps: their own objective (optimize.py)
+            from optimize import competitive_value, proportional_value
+            if target[0] == "competitive":
+                return (competitive_value(share, compactness(pp)),)
+            _, statewide, swing_range, swing_step, pp_w = target
+            return (proportional_value(share, statewide, swing_range, swing_step, compactness(pp), pp_w),)
+        return gerry_key(share, target, margin, pp, tidy)[:3]
+
+    def connected(b, d, members):
+        if not members:
+            return False
+        seen = {members[0]}
+        q = deque([members[0]])
+        while q:
+            u = q.popleft()
+            for v in land[u]:
+                if b[v] == d and v not in seen:
+                    seen.add(v)
+                    q.append(v)
+        return len(seen) == len(members)
+
+    def protrusions(d, r):
+        nodes = np.flatnonzero(a == d).tolist()
+        depth, q = {}, deque()
+        for u in nodes:
+            if outer[u] > 0 or any(a[v] != d for v in nbrs[u]):
+                depth[u] = 0
+                q.append(u)
+        while q:
+            u = q.popleft()
+            for v in land[u]:
+                if a[v] == d and v not in depth:
+                    depth[v] = depth[u] + 1
+                    q.append(v)
+        core = [u for u in nodes if depth.get(u, 0) >= r]
+        if not core:
+            return []
+        back = {u: 0 for u in core}
+        q = deque(core)
+        while q:
+            u = q.popleft()
+            if back[u] < r:
+                for v in land[u]:
+                    if a[v] == d and v not in back:
+                        back[v] = back[u] + 1
+                        q.append(v)
+        thin = {u for u in nodes if u not in back}
+        comps, seen = [], set()
+        for s0 in thin:
+            if s0 in seen:
+                continue
+            comp, q = [s0], deque([s0])
+            seen.add(s0)
+            while q:
+                u = q.popleft()
+                for v in land[u]:
+                    if v in thin and v not in seen:
+                        seen.add(v)
+                        comp.append(v)
+                        q.append(v)
+            comps.append(comp)
+        # bulbs: if peeling r layers splits the core into pieces, every piece but the largest is a peninsula, together
+        # with the peeled precincts nearest to it (a wide area joined to the district by a neck narrower than 2r)
+        core_set, label, pieces = set(core), {}, []
+        for s0 in core:
+            if s0 in label:
+                continue
+            k = len(pieces)
+            label[s0] = k
+            comp, q = [s0], deque([s0])
+            while q:
+                u = q.popleft()
+                for v in land[u]:
+                    if v in core_set and v not in label:
+                        label[v] = k
+                        comp.append(v)
+                        q.append(v)
+            pieces.append(comp)
+        if len(pieces) > 1:
+            q = deque(core)
+            while q:  # the rest of the district goes to the nearest core piece
+                u = q.popleft()
+                for v in land[u]:
+                    if a[v] == d and v not in label:
+                        label[v] = label[u]
+                        q.append(v)
+            main = max(range(len(pieces)), key=lambda k: len(pieces[k]))
+            regions = {}
+            for u, k in label.items():
+                if k != main:
+                    regions.setdefault(k, []).append(u)
+            comps.extend(regions.values())
+        return comps
+
+    def gain(S, d):  # perimeter of d removed by moving S out of it
+        Ss, g = set(S), 0.0
+        for u in S:
+            g += outer[u]
+            for v, ln in zip(nbrs[u], elen_of[u]):
+                if v not in Ss:
+                    g += ln if a[v] != d else -ln
+        return g
+
+    def rebalance_many(b, ds):
+        """Bring districts ds within the population tolerance by moving border precincts among them (the most
+        border-shortening first), keeping each contiguous over land."""
+        pops = {x: float(pop[b == x].sum()) for x in ds}
+        for _ in range(800):
+            out = [x for x in ds if not lo <= pops[x] <= hi]
+            if not out:
+                return True
+            x = max(out, key=lambda y: max(pops[y] - hi, lo - pops[y]))
+            pairs = ([(x, y) for y in sorted(ds, key=lambda y: pops[y]) if y != x] if pops[x] > hi
+                     else [(y, x) for y in sorted(ds, key=lambda y: -pops[y]) if y != x])
+            moved = False
+            for frm, to in pairs:
+                cands = []
+                for u in np.flatnonzero(b == frm):
+                    c_to = sum(ln for v, ln in land_len[u].items() if b[v] == to)
+                    if c_to <= 0 or pops[frm] - pop[u] < lo * 0.97:
+                        continue
+                    c_fr = sum(ln for v, ln in land_len[u].items() if b[v] == frm)
+                    cands.append((c_to - c_fr, u))
+                for _, u in sorted(cands, reverse=True)[:8]:
+                    b[u] = to
+                    if connected(b, frm, np.flatnonzero(b == frm).tolist()):
+                        pops[frm] -= pop[u]
+                        pops[to] += pop[u]
+                        moved = True
+                        break
+                    b[u] = frm
+                if moved:
+                    break
+            if not moved:
+                return False
+        return all(lo <= pops[x] <= hi for x in ds)
+
+    def attempt(moves):
+        """Apply [(piece, to)] together, check contiguity, rebalance the districts involved; key or None."""
+        b = a.copy()
+        ds = set()
+        for S, to in moves:
+            ds.add(int(a[S[0]]))
+            ds.add(to)
+            b[list(S)] = to
+        for x in ds:
+            if not connected(b, x, np.flatnonzero(b == x).tolist()):
+                return None, None
+        if not rebalance_many(b, sorted(ds)):
+            return None, None
+        return key(b), b
+
+    cur = key(a)
+    if cur is None:
+        return a, 0, 0
+    tried = accepted = 0
+    failed = set()  # move tries that failed; skipped until a pass accepts nothing
+    improved, retry = True, True
+    while (improved or retry) and time.time() < t_end:
+        if not improved:  # nothing left but earlier failures: one more pass with them (the map has changed since)
+            failed.clear()
+            retry = False
+        improved = False
+        # priority: border removed per precinct moved (cheap pieces first; tested against size / layers peeled, which
+        # tries big bulbs first: those rarely move without costing a seat, and cheap-first ended more compact in 8 of 10
+        # PA settings). Big bulbs are still tried once the cheap moves run out.
+        found = {}
+        for d in range(1, seats + 1):
+            size = int((a == d).sum())
+            for r in (1, 2, 3, 4):
+                for S in protrusions(d, r):
+                    key_s = (d, tuple(sorted(S)))
+                    if key_s not in found and len(S) <= 0.45 * size:
+                        g = gain(S, d)
+                        if g > 0:
+                            found[key_s] = g / len(S)
+        # every piece by district, with its population and the districts it touches (for exchanges)
+        pieces_of = {}
+        for (d, S), _pr in found.items():
+            t = {}
+            for u in S:
+                for v, ln in land_len[u].items():
+                    if a[v] != d:
+                        t[int(a[v])] = t.get(int(a[v]), 0.0) + ln
+            pieces_of.setdefault(d, []).append((S, float(pop[list(S)].sum()), t))
+        info = {(d, S): (ps, t) for d, lst in pieces_of.items() for S, ps, t in lst}
+        cands = sorted(((pr, d, S) for (d, S), pr in found.items()), reverse=True)
+        for g, d, S in cands:
+            if time.time() >= t_end:
+                break
+            if any(a[u] != d for u in S):
+                continue
+            pS, touch = info[(d, S)]
+            Sset = set(S)
+            for B, _ in sorted(touch.items(), key=lambda x: -x[1])[:2]:
+                # 1. move S alone; 2. swap with a piece of B that touches d (similar population); 3. rotate
+                # S: d -> B, T: B -> C, U: C -> d (pieces of similar population)
+                options = [("one", ((S, B),))]
+                pairs = [(abs(pT - pS), T) for T, pT, tT in pieces_of.get(B, []) if d in tT and not Sset & set(T)
+                         and abs(pT - pS) <= 0.6 * pS]
+                options += [("pair", ((S, B), (T, d))) for _, T in sorted(pairs)[:3]]
+                rots = []
+                for T, pT, tT in pieces_of.get(B, []):
+                    if abs(pT - pS) > 0.6 * pS or Sset & set(T):
+                        continue
+                    for C in tT:
+                        if C in (d, B):
+                            continue
+                        for U, pU, tU in pieces_of.get(C, []):
+                            if d in tU and abs(pU - pS) <= 0.6 * pS and not (Sset | set(T)) & set(U):
+                                rots.append((abs(pT - pS) + abs(pU - pS), ((S, B), (T, C), (U, d))))
+                options += [("rot", mv) for _, mv in sorted(rots, key=lambda x: x[0])[:3]]
+                for kind, mv in options:
+                    fk = tuple((tuple(P), to) for P, to in mv)
+                    if fk in failed or time.time() >= t_end:
+                        continue
+                    tried += 1
+                    failed.add(fk)
+                    kb, b = attempt(mv)
+                    if kb is not None and kb > cur:
+                        a, cur = b, kb
+                        accepted += 1
+                        improved, retry = True, True
+                        failed.discard(fk)
+                        break
+                if improved:
+                    break
+            if improved:
+                break
+    return a, tried, accepted
+
+
+def equalize(a, seats, target, margin, floor, cap, tol, tidy, data, eps=0.002, max_moves=3000):
+    """Last step: single-precinct border moves that lower the mean absolute population deviation, keeping the seat
+    levels, every constraint (contiguity over land, tolerance, floor, county cap) and the tie-breaker within eps of
+    where it started (target None: compact maps, compactness within eps). Returns (plan, deviation before, after)."""
+    nbrs, elen_of, area, outer, pop, dem, tp, county, n_counties, land = data
+    n = len(a)
+    a = np.array(a, dtype=np.int64)
+    ideal = pop.sum() / seats
+    lo, hi = ideal * (1 - tol), ideal * (1 + tol)
+    ea = np.array([u for u in range(n) for v in nbrs[u] if u < v], dtype=np.int64)
+    eb = np.array([v for u in range(n) for v in nbrs[u] if u < v], dtype=np.int64)
+    el = np.array([ln for u in range(n) for v, ln in zip(nbrs[u], elen_of[u]) if u < v], dtype=float)
+
+    def key(b):
+        A = np.bincount(b, area, seats + 1)[1:]
+        per = np.bincount(b, outer, seats + 1)[1:]
+        cut = b[ea] != b[eb]
+        per += np.bincount(b[ea][cut], el[cut], seats + 1)[1:] + np.bincount(b[eb][cut], el[cut], seats + 1)[1:]
+        pp = 4 * math.pi * A / per ** 2
+        if floor and compactness(pp) + 1e-12 < floor:
+            return None
+        if cap >= 0:
+            cc = np.zeros((seats + 1, n_counties), dtype=bool)
+            cc[b, county] = True
+            if int(np.maximum(cc[1:].sum(axis=0) - 1, 0).sum()) > cap:
+                return None
+        if target is None:
+            return (0, 0, compactness(pp))
+        share = np.bincount(b, dem, seats + 1)[1:] / np.bincount(b, tp, seats + 1)[1:]
+        return gerry_key(share, target, margin, pp, tidy)[:3]
+
+    def land_ok(b, d, u):  # d stays connected over land without u
+        rest = [v for v in land[u] if b[v] == d]
+        if len(rest) <= 1:
+            return len(rest) == 1
+        seen, q, want = {rest[0], u}, deque([rest[0]]), set(rest[1:])
+        while q and want:
+            x = q.popleft()
+            for y in land[x]:
+                if b[y] == d and y not in seen:
+                    seen.add(y); want.discard(y); q.append(y)
+        return not want
+
+    base = key(a)
+    if base is None:
+        return a, None, None
+    P = np.bincount(a, pop, seats + 1).astype(float)
+    dev0 = float(np.abs(P[1:] - ideal).mean() / ideal)
+    for _ in range(max_moves):
+        # the best move overall: lowest total deviation after it, among border precincts on land links
+        moves = []
+        for d in np.argsort(-np.abs(P[1:] - ideal)) + 1:
+            over = P[d] > ideal
+            for u in np.flatnonzero(a == d) if over else []:
+                for v in land[u]:
+                    e = a[v]
+                    if e != d and P[e] < P[d]:
+                        gain = abs(P[d] - ideal) + abs(P[e] - ideal) - abs(P[d] - pop[u] - ideal) - abs(P[e] + pop[u] - ideal)
+                        if gain > 1e-9 and lo <= P[d] - pop[u] and P[e] + pop[u] <= hi:
+                            moves.append((gain, u, d, e))
+            if not over:
+                for u in np.flatnonzero(np.isin(a, [x for x in range(1, seats + 1) if x != d])):
+                    if not any(a[v] == d for v in land[u]):
+                        continue
+                    e = a[u]
+                    if P[e] > P[d]:
+                        gain = abs(P[d] - ideal) + abs(P[e] - ideal) - abs(P[d] + pop[u] - ideal) - abs(P[e] - pop[u] - ideal)
+                        if gain > 1e-9 and lo <= P[e] - pop[u] and P[d] + pop[u] <= hi:
+                            moves.append((gain, u, e, d))
+        done = False
+        for gain, u, frm, to in sorted(moves, reverse=True)[:40]:
+            if not land_ok(a, frm, u):
+                continue
+            a[u] = to
+            k = key(a)
+            if k is not None and k[:2] == base[:2] and k[2] >= base[2] - eps:
+                P[frm] -= pop[u]; P[to] += pop[u]
+                done = True
+                break
+            a[u] = frm
+        if not done:
+            break
+    return a, dev0, float(np.abs(P[1:] - ideal).mean() / ideal)
 
 
 def refine_one(job):
@@ -44,6 +406,21 @@ def refine_one(job):
     rng = random.Random(seed)
     n = len(plan)
     a = np.array(plan, dtype=np.int64)
+    if isinstance(target, tuple):  # competitive / proportional maps: peninsula swaps for their own objective only
+        if tidy_only == "equalize":
+            return idx, a.astype(np.uint8), [], 0, 0
+        a, tried, accepted = peninsulas(a, seats, target, 0.0, floor, cap, tol, tidy, data, seconds, rng)
+        return idx, a.astype(np.uint8), [], tried, accepted
+    if tidy_only == "equalize":  # only the last step: population equalizing
+        a, _, _ = equalize(a, seats, target, margin, floor, cap, tol, tidy, data)
+        return idx, a.astype(np.uint8), [], 0, 0
+    if target is None:  # a compact map: peninsula swaps for compactness only, then population equalizing
+        a, tried, accepted = peninsulas(a, seats, None, 0.0, 0.0, cap, tol, tidy, data, seconds, rng)
+        a, _, _ = equalize(a, seats, None, 0.0, 0.0, cap, tol, tidy, data)
+        return idx, a.astype(np.uint8), [], tried, accepted
+    if tidy_only:  # peninsula swaps first (most of the gain), then single-precinct annealing for the rest
+        a, _, _ = peninsulas(a, seats, target, margin, floor, cap, tol, tidy, data, 0.6 * seconds, rng)
+        seconds = 0.4 * seconds
     k = seats + 1
     P = np.bincount(a, weights=pop, minlength=k).astype(float)
     D = np.bincount(a, weights=dem, minlength=k).astype(float)
@@ -64,9 +441,10 @@ def refine_one(job):
 
     def score(Dv, Vv, Av, Pv, w):
         # levels: (seats won by the margin, total seats won); the score orders them above the tie-breaker
-        def total(levels, frac):
+        def total(levels, frac):  # tie-breakers squeezed into (0, 1) below the seat levels (as in the Rust objective)
             wins, any_ = levels
-            return wins + (any_ + frac) / (k + 1) if margin != 0 else wins + frac
+            tie = min(max((frac + 1.0) / 4.0, 0.0), 0.999)
+            return wins + (any_ + tie) / (k + 1) if margin != 0 else wins + tie
         if w is None:  # tidy: seats, then safety traded against compactness
             wins, any_, value, safety = gerry_key(Dv[1:] / Vv[1:], target, margin, 4 * math.pi * Av[1:] / Pv[1:] ** 2, tidy)
             return total((wins, any_), value), (wins, any_), value
@@ -82,7 +460,7 @@ def refine_one(job):
         return total(levels, w[0] * progress + w[1] * safety + w[2] * packing), levels, safety
 
     def pp_mean(Av, Pv):
-        return low_quarter_mean(4 * math.pi * Av[1:] / Pv[1:] ** 2)
+        return compactness(4 * math.pi * Av[1:] / Pv[1:] ** 2)
 
     def land_connected_without(d, u):
         """u's land neighbors in d stay connected over land without u (else the move splits a piece)."""
@@ -198,7 +576,8 @@ def refine_one(job):
                 per[src] -= dper_src; per[dst] -= dper_dst
     while cp:
         history.append((cp.pop(0), best[0][0], round(best[1], 4)))
-    return idx, best[2].astype(np.uint8), history, tried, accepted
+    final, _, _ = equalize(best[2], seats, target, margin, floor, cap, tol, tidy, data)  # last step
+    return idx, final.astype(np.uint8), history, tried, accepted
 
 
 def main():
@@ -212,7 +591,11 @@ def main():
     ap.add_argument("--margins", default=None, help="only gerrymanders with these margins (comma-separated)")
     ap.add_argument("--tidy-only", action="store_true",
                     help="score with the tidy key throughout (compactness and safety at the same seat count)")
+    ap.add_argument("--equalize", action="store_true",
+                    help="only the last step on every served map: lower the mean population deviation (refine.equalize)")
     a = ap.parse_args()
+    if a.equalize:
+        a.all_ranks, a.tidy_only = True, "equalize"
     st = STATES[a.state]
     ch = st["chambers"][a.chamber]
     seats, tol = ch["seats"], ch["pop_tolerance"]
@@ -244,6 +627,23 @@ def main():
     tw = tidy_from_meta(st["optimize"], meta, plans, ctx)
     jobs = []
     for i, e in enumerate(meta["plans"]):
+        if e["kind"] in ("compact", "compact_county") and not e.get("rank") and not a.margins:
+            # the most compact maps get the peninsula swaps too (compactness only; county mode: no more splits)
+            cc = np.zeros((seats + 1, ctx.n_counties), dtype=bool)
+            cc[plans[i].astype(np.int64), ctx.county] = True
+            cap = int(np.maximum(cc[1:].sum(axis=0) - 1, 0).sum()) if e["kind"] == "compact_county" else -1
+            jobs.append((i, plans[i], None, 0.0, 0.0, cap, seats, tol, seconds, weights, tw, 1000 + i, data,
+                         "equalize" if a.tidy_only == "equalize" else True))
+            continue
+        if e["kind"] in ("competitive", "proportional") and not a.margins and (not e.get("rank") or a.all_ranks):
+            # competitive and proportional maps get the peninsula swaps too, scored by their own objective
+            statewide = float(ctx.dem.sum() / ctx.tp.sum())
+            pc = st["optimize"]["proportional"]
+            tgt = ("competitive",) if e["kind"] == "competitive" else \
+                ("proportional", statewide, e.get("swing_range", pc["swing_range"]), pc["swing_step"], pc["pp_weight"])
+            jobs.append((i, plans[i], tgt, 0.0, e.get("pp_floor", 0.0) if e["kind"] == "proportional" else 0.0, -1,
+                         seats, tol, seconds, weights, tw, 1000 + i, data, a.tidy_only))
+            continue
         if e["kind"] != "gerrymander" or (e.get("rank") and not a.all_ranks):  # alternatives only with --all-ranks
             continue
         if a.margins and not any(abs(e["margin"] - float(m)) < 1e-9 for m in a.margins.split(",")):
@@ -258,6 +658,8 @@ def main():
         for idx, plan, history, tried, accepted in pool.imap_unordered(refine_one, jobs):
             e = meta["plans"][idx]
             plans[idx] = plan
+            if e["kind"] != "gerrymander":
+                continue
             report.append({"target": e["target"], "margin": e["margin"], "county": e["county"],
                            "pp_floor": e["pp_floor"], "wins_before": e["wins"], "history": history,
                            "moves_tried": tried, "moves_accepted": accepted})
@@ -266,7 +668,7 @@ def main():
         f.write(plans.tobytes())
     (a.out / f"optimized_{a.chamber}.json").write_text(json.dumps(meta))
     (a.out / f"refine_report_{a.chamber}.json").write_text(json.dumps(report, indent=1))
-    gained = sum(r["history"][-1][1] > r["wins_before"] for r in report)
+    gained = sum(bool(r["history"]) and r["history"][-1][1] > r["wins_before"] for r in report)
     print(f"done in {(time.time() - t0) / 60:.1f} min; seats gained in {gained} of {len(report)} settings")
 
 
