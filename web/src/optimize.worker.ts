@@ -174,6 +174,9 @@ function run(I: OptInput) {
   const ppD = new Float64Array(seats);
   let popTarget = I.tol; // the score's population target (tightens in stages)
   let tidyMode = false;
+  // seat-first (default): an unbalanced or not-compact-enough plan ranks below a feasible one with the same seats but
+  // above any plan with fewer seats, so balancing never gives a seat away; off only for the last-resort fallback
+  let seatFirst = true;
   /** [score, wins by the margin, feasible at the real tolerance] for the tallied plan. */
   const score = (): [number, number, boolean] => {
     // compactness: harmonic mean of the districts' PP (as metrics.ts lowQuarterMean)
@@ -191,7 +194,8 @@ function run(I: OptInput) {
       excess += Math.max(0, dev - popTarget);
       if (dev > I.tol + 1e-12) real = false;
     }
-    if (I.ppFloor > 0 && lowQ < I.ppFloor) return [-2000 - 100 * (I.ppFloor - lowQ) - 100 * excess, 0, false];
+    const ppShort = I.ppFloor > 0 && lowQ < I.ppFloor ? (I.ppFloor - lowQ) / I.ppFloor : 0;
+    if (ppShort > 0 && !seatFirst) return [-2000 - 100 * (I.ppFloor - lowQ) - 100 * excess, 0, false];
     let wins = 0, won = 0, safe = 0, bestLoser = 0, packing = 0, lost = 0, any = 0, good = 0;
     for (let d = 1; d <= seats; d++) {
       const s = D[d] + R[d] > 0 ? D[d] / (D[d] + R[d]) : 0.5;
@@ -199,19 +203,26 @@ function run(I: OptInput) {
       if (t > 0.5) { won++; safe += Math.sqrt(Math.min((t - 0.5) / (I.margin + SAFETY_CAP), 1)); }
       if (t > thr) wins++;
       else { lost++; bestLoser = Math.max(bestLoser, t); packing += Math.min(1, Math.max(0, ((1 - t) - 0.5) / PACKING_CAP)); }
-      if (I.margin < 0) { any += normCdf((t - 0.5) / SPREAD); good += normCdf((t - thr) / SPREAD); }
+      if (I.margin !== 0) { any += normCdf((t - 0.5) / SPREAD); good += normCdf((t - thr) / SPREAD); }
     }
     if (I.margin >= 0) any = won;
-    const reach = 0.75 * good + 0.25 * any;
-    const lv1 = I.margin < 0 ? Math.floor(reach + 0.5) : wins;
-    const lv2 = won; // seats actually won (In reach too)
+    // expected seats (every setting but "Any"): In reach 85/10/5, +5..+20 the win chance at the line
+    const reach = I.margin < 0 ? 0.85 * good + 0.1 * any + 0.05 * won : good;
+    const lv1 = I.margin !== 0 ? Math.floor(4 * reach + 0.5) / 4 : wins; // quarter seats outside "Any"
     const safety = won ? safe / won : 0;
     const rest = (tidyMode
-      ? (I.margin < 0 ? 0 : I.tidy.safety * safe) + I.tidy.pp_min * ppMin + I.tidy.pp_mean * (I.tidy.pp_cap > 0 ? Math.min(lowQ, I.tidy.pp_cap) + I.tidy.pp_cap_slope * Math.max(0, lowQ - I.tidy.pp_cap) : lowQ) + I.tidy.pp_all * (ppSum / seats)
-      : SEAT_W.progress * (bestLoser / thr) + SEAT_W.safety * safety + SEAT_W.packing * (lost ? packing / lost : 1))
-      + (I.margin < 0 ? I.tidy.reach * (reach - lv1) : 0);
+      ? (I.margin !== 0 ? 0 : I.tidy.safety * safe) + I.tidy.pp_min * ppMin + I.tidy.pp_mean * (I.tidy.pp_cap > 0 ? Math.min(lowQ, I.tidy.pp_cap) + I.tidy.pp_cap_slope * Math.max(0, lowQ - I.tidy.pp_cap) : lowQ) + I.tidy.pp_all * (ppSum / seats)
+      : SEAT_W.progress * (bestLoser / thr) + (I.margin !== 0 ? 0 : SEAT_W.safety * safety) + SEAT_W.packing * (lost ? packing / lost : 1))
+      + (I.margin !== 0 ? I.tidy.reach * (reach - lv1) : 0);
     const tie = 0.5 + 0.5 * rest / (1 + Math.abs(rest)); // squeezed into (0, 1) without saturating, as in the pipeline
-    const base = I.margin !== 0 ? lv1 + (lv2 + tie) / (seats + 1) : lv1 + tie;
+    const base = I.margin !== 0 ? lv1 + 0.25 * tie : lv1 + tie; // quarter-seat levels outside "Any"
+    if (seatFirst) {
+      // seats first; at the same seats, feasible (tie-breaker in the upper half) beats infeasible (closeness to
+      // balance and to the compactness level in the lower half)
+      const bad = excess > 0 || ppShort > 0;
+      const frac = bad ? 0.5 / (1 + 50 * excess + 10 * ppShort) : 0.5 + 0.5 * tie;
+      return [I.margin !== 0 ? lv1 + 0.25 * frac : lv1 + frac, wins, !bad && real];
+    }
     if (excess > 0) return [-1000 - 100 * excess + 0.5 * Math.min(1, Math.max(0, base) / (seats + 1)), wins, false];
     return [base, wins, real];
   };
@@ -338,6 +349,7 @@ function run(I: OptInput) {
   };
 
   // ---------------------------------------------------------------- search
+  const notes: string[] = [];
   let steps = 0, lastPost = 0;
   let best = Int32Array.from(a);
   tally(best);
@@ -393,9 +405,14 @@ function run(I: OptInput) {
   lo = ideal * (1 - I.tol); hi = ideal * (1 + I.tol);
   rescoreBest();
   if (!bestOk) {
-    // still unbalanced: single-precinct moves toward balance (target 0 excess), then the tidy phase
+    // the seat search did not balance population in time: single-precinct moves toward balance (they ignore seats,
+    // so this is the one step that can cost one), then the tidy phase
+    const winsBefore = bestWins;
+    seatFirst = false;
     balance(best);
+    seatFirst = true;
     rescoreBest();
+    if (bestWins < winsBefore) notes.push(`population could not be balanced without losing a seat (${winsBefore} -> ${bestWins})`);
   }
   while (performance.now() < deadline && !stopFlag) {
     bursts(Math.min(deadline, performance.now() + 300), "tidy");
@@ -405,7 +422,6 @@ function run(I: OptInput) {
     if (s >= bestScore) { best = Int32Array.from(cur); rescoreBest(); }
     report("tidy");
   }
-  const notes: string[] = [];
   if (fixedPieces) notes.push(`${fixedPieces} stray piece${fixedPieces > 1 ? "s" : ""} reattached`);
   if (dev0 > I.tol) notes.push(`population balanced from ${(dev0 * 100).toFixed(1)}% off`);
   post({ type: "done", assign: best, steps, feasible: bestOk, note: notes.join("; ") });
@@ -425,7 +441,8 @@ function run(I: OptInput) {
       const x = D[d] + dd, y = R[d] + rr, sh = x + y > 0 ? x / (x + y) : 0.5;
       return I.target === "dem" ? sh : 1 - sh;
     };
-    const reachOf = (t: number) => (I.margin < 0 ? 0.75 * normCdf((t - thr) / SPREAD) + 0.25 * normCdf((t - 0.5) / SPREAD) : 0);
+    const reachOf = (t: number) => (I.margin < 0 ? 0.85 * normCdf((t - thr) / SPREAD) + 0.1 * normCdf((t - 0.5) / SPREAD) + (t > 0.5 ? 0.05 : 0)
+      : I.margin > 0 ? normCdf((t - thr) / SPREAD) : 0);
     const bound = new Float64Array(seats + 1);
     let maxBound = I.tol;
     for (let d = 1; d <= seats; d++) {
@@ -444,8 +461,8 @@ function run(I: OptInput) {
       }
     };
     recountAll();
-    const lv1 = (w: number, r: number) => (I.margin < 0 ? Math.floor(r + 0.5) : w);
-    const need1 = lv1(wins, reach), need2 = won;
+    const lv1 = (w: number, r: number) => (I.margin !== 0 ? Math.floor(4 * r + 0.5) / 4 : w);
+    const need1 = lv1(wins, reach), need2 = I.margin === 0 ? won : -1; // seats won kept only in "Any"
     const tabu = new Int32Array(n);
     const climbEnd = tAt + 0.5 * (deadline - tAt);
     let iter = 0, lastShown = 0;
@@ -558,20 +575,27 @@ function run(I: OptInput) {
       for (let d = 1; d <= seats; d++) { const v = ex(dPop[d]); if (v > wv) { wv = v; worst = d; } }
       if (!worst) return;
       const over = dPop[worst] > hi2;
+      // moves that keep every district's winner first; only if none helps, any move
+      const won = (dd: number, rr: number) => { const t = dd + rr > 0 ? dd / (dd + rr) : 0.5; return (I.target === "dem" ? t : 1 - t) > thr; };
       let mv: [number, number] | null = null, bestGain = 0;
-      for (let u = 0; u < n; u++) {
-        const du = asg[u];
-        if (over ? du !== worst : du === worst) continue;
-        if ((tabu.get(u) ?? -1) > iter) continue;
-        for (let k = start[u]; k < start[u + 1]; k++) {
-          const dv = asg[nbr[k]];
-          if (dv === du || (!over && dv !== worst)) continue;
-          const gain = ex(dPop[du]) + ex(dPop[dv]) - ex(dPop[du] - pop[u]) - ex(dPop[dv] + pop[u]) + 1e-6 * rand();
-          if (gain > bestGain) { bestGain = gain; mv = [u, dv]; }
+      for (const keepSeats of [true, false]) {
+        for (let u = 0; u < n; u++) {
+          const du = asg[u];
+          if (over ? du !== worst : du === worst) continue;
+          if ((tabu.get(u) ?? -1) > iter) continue;
+          for (let k = start[u]; k < start[u + 1]; k++) {
+            const dv = asg[nbr[k]];
+            if (dv === du || (!over && dv !== worst)) continue;
+            if (keepSeats && (won(D[du] - I.dem[u], R[du] - I.rep[u]) !== won(D[du], R[du]) ||
+                won(D[dv] + I.dem[u], R[dv] + I.rep[u]) !== won(D[dv], R[dv]))) continue;
+            const gain = ex(dPop[du]) + ex(dPop[dv]) - ex(dPop[du] - pop[u]) - ex(dPop[dv] + pop[u]) + 1e-6 * rand();
+            if (gain > bestGain) { bestGain = gain; mv = [u, dv]; }
+          }
         }
+        if (mv) break;
       }
       if (!mv) return;
-      const [u, to] = mv;
+      const [u, to] = mv as [number, number];
       if (!connectedWithout(asg, asg[u], u)) { tabu.set(u, iter + 50); continue; }
       applyMove(asg, u, to);
       tabu.set(u, iter + 5);

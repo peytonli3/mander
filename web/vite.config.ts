@@ -21,8 +21,8 @@ function mergePlan(state: string, chamber: string, file: string): Promise<{ ok: 
   mergeQueue = p;
   return p;
 }
-/** After a merge: a quick optimization starting from the submitted map, only for the settings it is close to
- *  winning (optimize.py closest_settings; none close: nothing runs), a quarter of the usual budget. Maps it finds that
+/** After a merge: a quick scheduler round starting from the submitted map (pipeline/scheduler.py --submission),
+ *  only for the settings it is close to winning (optimize.py closest_settings; none close: nothing runs). Maps it finds that
  *  win a setting are credited "based on" the submitter (optimize.py tracks lineage). Resolves to how many served
  *  maps came from it (0 if it did not run). Runs one at a time in the background; log in data/build/<STATE>/. */
 let followQueue: Promise<unknown> = Promise.resolve();
@@ -30,8 +30,7 @@ function followUp(state: string, chamber: string, file: string): Promise<number>
   const run = () => new Promise<number>((done) => {
     const log = resolve(ROOT, "data/build", state, "submission_followups.log");
     appendFileSync(log, `=== ${new Date().toISOString()} quick run from ${file}\n`);
-    execFile(resolve(ROOT, ".venv/bin/python"), ["-W", "ignore", "pipeline/optimize.py", state, chamber, "--reuse-base",
-      "--only-submissions", "--submission", file, "--budget-factor", "0.25", "--pass", "9", "--pack-first-parties", "dem"],
+    execFile(resolve(ROOT, ".venv/bin/python"), ["-W", "ignore", "pipeline/scheduler.py", state, chamber, "--submission", file],
     { cwd: ROOT, maxBuffer: 5e7 }, (err, stdout, stderr) => {
       appendFileSync(log, (stdout + stderr).slice(-6000) + `\n=== ${err ? "FAILED" : "done"} ${new Date().toISOString()}\n`);
       const line = stdout.split("\n").find((l) => l.startsWith("SUBMISSION_FOLLOWUP "));

@@ -32,7 +32,7 @@ from scipy.sparse.csgraph import connected_components
 
 sys.path.insert(0, str(Path(__file__).parent))
 from ensemble import rustrecom_binary  # noqa: E402
-from metrics import (PlanContext, absolute_tidy, gerry_key, seat_bound, hard_wins, metrics_json, plan_difference, plan_metrics,  # noqa: E402
+from metrics import (PlanContext, absolute_tidy, gerry_key, seat_bound, reach_bound, hard_wins, shown_wins, metrics_json, plan_difference, plan_metrics,  # noqa: E402
                      polsby_popper, relabel_like, tidy_from_meta, water_crossings, water_edge_mask)
 from states import STATES  # noqa: E402
 
@@ -328,7 +328,15 @@ def run_job(job):
         job = {**job, "start": repair_plan(cstart, cg, job["seats"], job["tol"], seed=job["seed"], label=job["id"])}
         gdata = graph_dict(coarse["p"], coarse["edges"], coarse["water"])
     else:
-        gdata = graph_dict(job["p"], job["edges"])
+        gdata = graph_dict(job["p"], job["edges"], job.get("water"))  # water: for a sub-graph, its own edge mask
+        # a start with a district in pieces (e.g. an archived map from before precincts were split) can't load:
+        # reattach the pieces and rebalance first
+        s = np.asarray(job["start"], dtype=np.int64)
+        fg = nx.Graph()
+        fg.add_nodes_from((i, {"pop": job["p"]["pop"][i]}) for i in range(len(s)))
+        fg.add_edges_from((a, b) for a, b, _ in job["edges"])
+        if any(not nx.is_connected(fg.subgraph(np.flatnonzero(s == d).tolist())) for d in range(1, job["seats"] + 1)):
+            job = {**job, "start": repair_plan(s, fg, job["seats"], job["tol"], seed=job["seed"], label=job["id"])}
     plan = np.asarray(job["start"], dtype=np.uint8)
     for node, label in zip(gdata["nodes"], plan):  # the graph needs a valid "start" column to load
         node["start"] = int(label)
@@ -568,7 +576,46 @@ def valid_plans(plans, edges, pop, seats, tol):
     return out
 
 
+_LOCK_DEPTH = {}
+
+
+def chamber_lock(code, chamber):
+    """Exclusive lock on a chamber's served maps (data/build/<STATE>/select_<chamber>.lock): selections from the
+    scheduler, merges, the dev server's submissions and refine merges run one at a time per chamber. Re-entrant
+    within a process."""
+    import contextlib
+    import fcntl
+
+    @contextlib.contextmanager
+    def _lock():
+        key = (code, chamber)
+        if _LOCK_DEPTH.get(key):
+            _LOCK_DEPTH[key] += 1
+            try:
+                yield
+            finally:
+                _LOCK_DEPTH[key] -= 1
+            return
+        path = ROOT / "data/build" / code / f"select_{chamber}.lock"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "w") as fh:
+            fcntl.flock(fh, fcntl.LOCK_EX)
+            _LOCK_DEPTH[key] = 1
+            try:
+                yield
+            finally:
+                _LOCK_DEPTH[key] = 0
+                fcntl.flock(fh, fcntl.LOCK_UN)
+    return _lock()
+
+
 def assemble(code, chamber, cands, prop, out_dir, meta_extra, prov=None):
+    """assemble_unlocked under the chamber's lock."""
+    with chamber_lock(code, chamber):
+        return assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov)
+
+
+def assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov=None):
     """Select the final plans from candidate pools, validate them, and write the output files.
 
     cands: {"compact": [...], "compact_county": [...], "competitive": [...], "proportional": [...], "gerry": [...]}
@@ -751,7 +798,7 @@ def assemble(code, chamber, cands, prop, out_dir, meta_extra, prov=None):
                         if rank >= n_regular:
                             extra["safer"] = True
                         add("gerrymander", pool[k], target=target, margin=margin, county=county,
-                            pp_floor=floor, wins=hard_wins(share_all[k], target, margin), **extra)
+                            pp_floor=floor, wins=shown_wins(share_all[k], target, margin), **extra)
     plans = np.stack(plans).astype(np.uint8)
     attribute(code, chamber, entries, plans, np.asarray(p["pop"], float), seats, prov or {})
     # number districts like the most similar enacted district (labels only)
@@ -780,16 +827,23 @@ def assemble(code, chamber, cands, prop, out_dir, meta_extra, prov=None):
         "max_pp_all": max_pp_all,
         "max_pp": max_pp_plain, "max_pp_county": max_pp_county, "min_county_splits": min_splits,
         "county_split_cap": split_cap, "proportional_target_seats": prop[1].get("target_seats"),
-        "vote_bound": {  # most seats each party could win at each margin from precinct votes alone (seat_bound)
-            t: {str(mg): seat_bound(v, ctx.tp, p["pop"], seats, tol, max(mg, 0.0)) for mg in margins_for(cfg, seats)}
+        "vote_bound": {  # most seats each party could win at each margin from precinct votes alone (seat_bound;
+            # In reach: the bound of its win-chance count, reach_bound)
+            t: {str(mg): (reach_bound(v, ctx.tp, p["pop"], seats, tol, mg) if mg != 0
+                          else seat_bound(v, ctx.tp, p["pop"], seats, tol, mg)) for mg in margins_for(cfg, seats)}
             for t, v in (("dem", ctx.dem), ("rep", ctx.tp - ctx.dem))
         },
         "plans": entries,
     }
     out_dir.mkdir(parents=True, exist_ok=True)
-    with gzip.open(out_dir / f"optimized_{chamber}.bin.gz", "wb", compresslevel=9) as f:
+    record_fallen(code, chamber, out_dir, levels, ctx, seats)
+    # written to temporary files and renamed, so a reader never sees half a file or a mismatched pair
+    tmp_bin, tmp_json = out_dir / f".optimized_{chamber}.bin.gz.tmp", out_dir / f".optimized_{chamber}.json.tmp"
+    with gzip.open(tmp_bin, "wb", compresslevel=9) as f:
         f.write(plans.tobytes())
-    (out_dir / f"optimized_{chamber}.json").write_text(json.dumps(meta, separators=(",", ":")))
+    tmp_json.write_text(json.dumps(meta, separators=(",", ":")))
+    os.replace(tmp_bin, out_dir / f"optimized_{chamber}.bin.gz")
+    os.replace(tmp_json, out_dir / f"optimized_{chamber}.json")
     print(f"[{chamber}] wrote {len(entries)} plans to {out_dir}")
     for e in entries[:4]:
         print(f"   {e['kind']:15s} D {e['dem_seats']:3d}  competitive {e['competitive']:3d}  "
@@ -801,6 +855,46 @@ def assemble(code, chamber, cands, prop, out_dir, meta_extra, prov=None):
                        and e["margin"] == mg and e["county"] == county]
                 print(f"   {t} gerrymander, margin {mg}, county {county}: wins by floor " +
                       " ".join(f"{e['pp_floor']:.3f}:{e['wins']}" for e in row))
+
+
+def record_fallen(code, chamber, out_dir, levels, ctx, seats):
+    """When the levels rise (the most compact map improved), the maps served at a level that no longer meet it are
+    listed in data/build/<STATE>/fallen_<chamber>.npz with the setting they fell out of (at its new floor); the
+    scheduler climbs and polishes every one of them first, to see if they get back up."""
+    mf, bf = out_dir / f"optimized_{chamber}.json", out_dir / f"optimized_{chamber}.bin.gz"
+    if not mf.exists() or not bf.exists():
+        return
+    old = json.loads(mf.read_text())
+    old_lv = old.get("pp_floor_levels")
+    if not old_lv or old.get("n_precincts") != len(ctx.dem):
+        return
+    if old_lv.get("off") == levels[False] and old_lv.get("county") == levels[True]:
+        return
+    with gzip.open(bf) as f:
+        old_plans = np.frombuffer(f.read(), dtype=np.uint8).reshape(len(old["plans"]), len(ctx.dem))
+    pp = plan_metrics(list(old_plans), seats, ctx)["pp_mean"]
+    out_f = ROOT / "data/build" / code / f"fallen_{chamber}.npz"
+    have = dict(np.load(out_f, allow_pickle=True)) if out_f.exists() else {"plans": np.zeros((0, len(ctx.dem)), np.uint8), "keys": np.array([])}
+    plans_l, keys_l = list(have["plans"]), list(have["keys"])
+    seen = {(k, np.asarray(pl, np.uint8).tobytes()) for k, pl in zip(keys_l, plans_l)}
+    added = 0
+    for e, pl, v in zip(old["plans"], old_plans, pp):
+        if e["kind"] != "gerrymander" or not e.get("pp_floor"):
+            continue
+        lv_old = old_lv["county" if e["county"] else "off"]
+        if e["pp_floor"] not in lv_old:
+            continue
+        new_floor = levels[bool(e["county"])][lv_old.index(e["pp_floor"])]
+        if v + 1e-9 >= new_floor:
+            continue
+        key = f"{e['target']}|{e['margin']}|{int(e['county'])}|{new_floor}"
+        if (key, pl.tobytes()) in seen:
+            continue
+        seen.add((key, pl.tobytes()))
+        plans_l.append(pl.copy()); keys_l.append(key); added += 1
+    if added:
+        np.savez_compressed(out_f, plans=np.asarray(plans_l, np.uint8).reshape(-1, len(ctx.dem)), keys=np.asarray(keys_l))
+        print(f"[{chamber}] levels rose: {added} served maps fell below their level; listed for climbing back", flush=True)
 
 
 def _valid(plan, g, seats, tol):

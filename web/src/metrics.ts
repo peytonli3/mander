@@ -244,6 +244,29 @@ export const EXPECTED_SPREAD = 0.02;
 export const quantSeats = (x: number) => Math.round(x / 0.05) * 0.05;
 
 /** Standard normal CDF (Abramowitz-Stegun 7.1.26 erf, |error| < 1.5e-7; same formula as the Rust objective). */
+/** One district's expected-seat value, for every setting but "Any" (margin != 0), as metrics.reach_count in the
+ *  pipeline: +5..+20 its win chance at the setting's line; In reach 85% the win chance in a better year (centered
+ *  on 50% + margin) + 10% the win chance today + 5% if won today. */
+export function seatValue(t: number, margin: number): number {
+  return margin > 0
+    ? normCdf((t - 0.5 - margin) / EXPECTED_SPREAD)
+    : 0.85 * normCdf((t - 0.5 - margin) / EXPECTED_SPREAD) + 0.1 * normCdf((t - 0.5) / EXPECTED_SPREAD) + (t > 0.5 ? 0.05 : 0);
+}
+
+/** Quarter-seat level of an expected count (the ranking's first level outside "Any"). */
+export const quarterLevel = (x: number) => Math.floor(4 * x + 0.5) / 4;
+
+/** Expected seats of a plan (every setting but "Any"), unrounded. */
+export function reachCount(ctx: PlanContext, assign: ArrayLike<number>, seats: number, target: "dem" | "rep", margin: number): number {
+  const r = evaluatePlan(ctx, assign, seats, makeShares0(ctx));
+  let s = 0;
+  for (let d = 1; d <= seats; d++) {
+    const t = target === "dem" ? r.share[d] : 1 - r.share[d];
+    s += seatValue(t, margin);
+  }
+  return s;
+}
+
 export function normCdf(x: number): number {
   const z = Math.abs(x) / Math.SQRT2;
   const t = 1 / (1 + 0.3275911 * z);
@@ -262,14 +285,12 @@ export function gerryKey(ctx: PlanContext, assign: ArrayLike<number>, seats: num
     const s = r.share[d];
     const t = target === "dem" ? s : 1 - s;
     if (t > thr) winsCount++;
-    // In reach (margin < 0): soft count, 75% win chance in a 5-point better year + 25% win chance today
-    wins += margin < 0
-      ? 0.75 * normCdf((t - thr) / EXPECTED_SPREAD) + 0.25 * normCdf((t - 0.5) / EXPECTED_SPREAD)
-      : t > thr ? 1 : 0;
+    // every setting but "Any": expected seats (seatValue); "Any": seats won
+    wins += margin !== 0 ? seatValue(t, margin) : t > thr ? 1 : 0;
     // safety: every seat won, by its overall margin over 50% (capped at margin + 10 points)
     if (t > 0.5) { nAny++; safe += Math.sqrt(Math.min((t - 0.5) / (margin + 0.1), 1)); }
-    // second level: seats actually won (In reach too: a soft count would value a 49.9% loss almost like a 50.4% win)
-    winsAny += t > 0.5 ? 1 : 0;
+    // second level: seats actually won (none for In reach: it would beat a better win-chance count)
+    winsAny += t > 0.5 && margin === 0 ? 1 : 0;
     ppMin = Math.min(ppMin, r.pp[d]);
   }
   const safety = nAny ? safe / nAny : 0;
@@ -279,12 +300,12 @@ export function gerryKey(ctx: PlanContext, assign: ArrayLike<number>, seats: num
   let ppAll = 0;
   for (let d = 1; d <= seats; d++) ppAll += r.pp[d] / seats;
   // safety summed over won seats (per seat); In reach has no safety term (its own term rewards safer seats)
-  let value = (margin < 0 ? 0 : w.safety * safe) + w.pp_min * ppMin + w.pp_mean * capped(ppMean, w) + (w.pp_all ?? 0) * ppAll +
+  let value = (margin !== 0 ? 0 : w.safety * safe) + w.pp_min * ppMin + w.pp_mean * capped(ppMean, w) + (w.pp_all ?? 0) * ppAll +
     w.water * (1 - Math.min(crossings, cap) / cap);
-  if (margin < 0) {
-    // In reach: rounded to whole seats; the rest of the win-chance count is a tie-breaker term (same rate everywhere)
+  if (margin !== 0) {
+    // expected seats: rounded to quarter seats; the rest is a tie-breaker term (same rate everywhere)
     const reach = wins;
-    wins = Math.floor(reach + 0.5);
+    wins = quarterLevel(reach);
     value += (w.reach ?? 1) * (reach - wins);
   }
   let maxDev = 0;

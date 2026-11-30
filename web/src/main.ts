@@ -11,7 +11,7 @@ import { histogramSvg, loadEnsemble, percentileOfPlan, planAssignment, planAtPer
 import type { Ensemble, EnsembleStats } from "./ensemble";
 import { OPT_KINDS, choiceLabel, findPlan, findPlans, floorLevels, forgetOptimized, loadOptimized, optAssignment } from "./optimized";
 import type { OptChoice, OptEntry, Optimized } from "./optimized";
-import { COMPETITIVE_HI, COMPETITIVE_LO, DEFAULT_TIDY, compareKeys, detachedByDistrict, evaluatePlan, gerryKey, makeContext, median, percentileOf } from "./metrics";
+import { COMPETITIVE_HI, COMPETITIVE_LO, DEFAULT_TIDY, compareKeys, detachedByDistrict, evaluatePlan, gerryKey, makeContext, median, percentileOf, reachCount } from "./metrics";
 import type { GerryKey, PlanContext, PlanResult, TidyWeights } from "./metrics";
 import { DISTRICT_PALETTE, Drawing, UNASSIGNED_COLOR, adjacency, colorDistricts, decodePlan, encodePlan } from "./draw";
 import type { Adjacency, PlanFile } from "./draw";
@@ -387,7 +387,7 @@ function buildUsButtons() {
   }
 }
 
-const STATE_LAYERS = ["precinct-fill", "hover-fill", "precinct-lines", "district-lines", "state-outline", "precinct-hover"];
+const STATE_LAYERS = ["precinct-fill", "hover-fill", "precinct-lines", "district-casing", "district-lines", "state-outline", "precinct-hover"];
 
 function removeStateLayers() {
   ++viewGen; // stop pending retries for the state being left
@@ -714,6 +714,17 @@ function addLayers() {
     {
       id: "precinct-lines", type: "line", source: SRC, "source-layer": "precincts",
       paint: { "line-color": "#ffffff", "line-width": 0.5, "line-opacity": ["interpolate", ["linear"], ["zoom"], 6, 0, 9, 0.6] },
+    },
+    {
+      // a white casing under the district lines, shown in draw mode's by-precinct colors, where the precinct
+      // patchwork otherwise hides the districts (see applyDrawStyle)
+      id: "district-casing", type: "line", source: SRC, "source-layer": "edges",
+      layout: { "line-join": "round", "line-cap": "round" },
+      paint: {
+        "line-color": "#ffffff",
+        "line-opacity": 0,
+        "line-width": ["interpolate", ["linear"], ["zoom"], 5, 3.5, 10, 7] as never,
+      },
     },
     {
       id: "district-lines", type: "line", source: SRC, "source-layer": "edges",
@@ -1154,8 +1165,16 @@ function renderOptimizedControls(show: boolean) {
   let line = "", tip = "";
   if (gerry && e) {
     const bound = Object.entries(meta.vote_bound[c.target]).find(([k]) => Math.abs(Number(k) - c.margin) < 1e-9)?.[1] ?? "?";
-    line = `${e.wins} ${c.target === "rep" ? "R" : "D"} seats${byMargin(c.margin)}` +
-      (typeof bound === "number" ? `, ${bound > (e.wins ?? 0) ? `theoretical maximum ${bound}` : "the theoretical maximum"} ${info(
+    const today = c.target === "rep" ? meta.seats - e.dem_seats : e.dem_seats;
+    const party = c.target === "rep" ? "R" : "D";
+    // In reach: the expected-seat count itself, unrounded (the ranking rounds it to whole seats)
+    const expected = c.margin !== 0 && optimized ? reachCount(ctx, optAssignment(optimized, optIndex), meta.seats, c.target, c.margin) : 0;
+    const fmtB = (b: number) => (c.margin !== 0 && !Number.isInteger(b) ? b.toFixed(2) : String(b));
+    const year = `${Math.round(Math.abs(c.margin) * 200)}-point ${c.margin < 0 ? "better" : "worse"} year`;
+    line = (c.margin !== 0
+      ? `${expected.toFixed(2)} ${party} seats expected in a ${year} · ${today} won today`
+      : `${e.wins} ${party} seats${byMargin(c.margin)}`) +
+      (typeof bound === "number" ? `, ${bound > (c.margin !== 0 ? expected + 1e-9 : e.wins ?? 0) ? `theoretical maximum ${fmtB(bound)}` : "the theoretical maximum"} ${info(
         `The most seats the precinct votes allow if district shapes didn't matter: the party's best precincts grouped ` +
         `into equal-population districts. How concentrated its voters are (e.g. packed into cities) decides how close ` +
         `a real map can get. The displayed map is the best found so far, not a proven optimum.`, "About the seat limit")}` : "");
@@ -1220,7 +1239,7 @@ function renderSummary() {
 
 /** " won by 10+" (positive margin), " won or within 5 points" (negative margin: districts the party wins or loses by
  *  less, i.e. that flip in a good year for it), "" for any margin. */
-const byMargin = (m: number) => m > 0 ? ` won by ${Math.round(m * 200)}+` : m < 0 ? ` in reach (won or within ${Math.round(-m * 200)} points)` : "";
+const byMargin = (m: number) => m > 0 ? ` won by ${Math.round(m * 200)}+` : m < 0 ? ` in reach (expected in a ${Math.round(-m * 200)}-point better year)` : "";
 
 /** Two candidate rows: votes and percentage of all votes cast (third parties included in the total).
  *  The leader is bold. `swung` labels swing estimates. */
@@ -1453,6 +1472,16 @@ function applyDrawStyle() {
   const districtColors = drawing && colorBy === "district";
   map.setPaintProperty("precinct-fill", "fill-color", districtColors ? drawFill() : shareColorExpression("v") as never);
   map.setPaintProperty("precinct-fill", "fill-opacity", districtColors ? 0.78 : 0.82);
+  // by precinct: each precinct has its own color, so districts show only by their borders -- make those bold
+  // (white casing, thicker dark line) and the precinct lines fainter
+  const byPrecinct = drawing && colorBy === "precinct";
+  const cut = ["boolean", ["feature-state", "cut"], false];
+  const hl = ["boolean", ["feature-state", "hl"], false];
+  map.setPaintProperty("district-casing", "line-opacity", (byPrecinct ? ["case", cut, 0.9, 0] : 0) as never);
+  map.setPaintProperty("district-lines", "line-width", (byPrecinct
+    ? ["interpolate", ["linear"], ["zoom"], 5, ["case", hl, 3, 1.6], 10, ["case", hl, 4.5, 3]]
+    : ["interpolate", ["linear"], ["zoom"], 5, ["case", hl, 3, 0.9], 10, ["case", hl, 4.5, 2]]) as never);
+  if (byPrecinct) map.setPaintProperty("precinct-lines", "line-opacity", ["interpolate", ["linear"], ["zoom"], 6, 0, 9, 0.3] as never);
   if (drawing && tool === "paint" && !spaceDown) map.dragPan.disable();
   else map.dragPan.enable();
   if (!drawing || tool !== "paint") $("brush-cursor").hidden = true;
@@ -1701,7 +1730,9 @@ function moveBrushCursor(x: number, y: number) {
 function endStroke() {
   if (!painting) return;
   painting = false;
-  const changed = drawings.get(view)?.endStroke() ?? [];
+  const dr = drawings.get(view);
+  if (dr && ($("auto-clean") as HTMLInputElement).checked) dr.cleanSmallPieces(adj); // same undo step
+  const changed = dr?.endStroke() ?? [];
   if (changed.length) afterDrawChange();
 }
 
@@ -2196,7 +2227,7 @@ function compareWithSite(): string {
     : s.status === "tie" ? `Your map ties the site's best${by}.`
     : `The site's best wins${by}: ${s.detail}.`;
   const parts = (k: GerryKey) =>
-    `${k.wins.toFixed(margin < 0 ? 2 : 0)} ${party} seats, safety ${k.safety.toFixed(3)}, compactness ${k.ppMean.toFixed(3)} (least ${k.ppMin.toFixed(3)}), ${k.crossings} detached pieces`;
+    `${k.wins.toFixed(margin !== 0 ? 2 : 0)} ${party} seats, safety ${k.safety.toFixed(3)}, compactness ${k.ppMean.toFixed(3)} (least ${k.ppMin.toFixed(3)}), ${k.crossings} detached pieces`;
   const tip = `Ranked by seats, then the tie-breaker (safety against compactness). Yours: ${parts(s.mine)}. ` +
     `Site's: ${parts(s.site)}.`;
   return `${note}${verdict} ${info(tip, "About the comparison")}`;
@@ -2233,7 +2264,7 @@ function toggleOptimize() {
   // parallel searches from different seeds; the best is kept, ranked like the site
   const nW = Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
   const party = target === "dem" ? "D" : "R", by = byMargin(margin);
-  const fmtW = (x: number) => (margin < 0 ? x.toFixed(2) : String(x));
+  const fmtW = (x: number) => (margin !== 0 ? x.toFixed(2) : String(x));
   const latest: { score: number; wins: number; steps: number; phase: string }[] = Array.from({ length: nW }, () => ({ score: -Infinity, wins: 0, steps: 0, phase: "" }));
   const results: { assign: Int32Array; feasible: boolean; steps: number; note: string; climbFailed?: { reached: number; wins: number } }[] = [];
   const snapshots: ({ assign: Int32Array; feasible: boolean; steps: number } | null)[] = Array.from({ length: nW }, () => null);

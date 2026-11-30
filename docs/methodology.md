@@ -37,13 +37,28 @@ page; tooltips on the site stay short and point here.
 ## Seats
 
 - A district is won by the candidate with more of the two-party vote.
-- **Margin settings:** "Any" counts every seat won; "+5" to "+20" count seats won by at least that many points.
-- **In reach:** each district counts by its chance of being won, on a normal curve with a 2-point spread: 75% its
-  chance in a 10-point better year, 25% its chance today. A district at 46% counts about 0.52, at 48% about 0.74,
-  at 50% about 0.87, at 52% about 0.96, at 55% essentially 1, so two districts at 48% (1.48) beat one safe seat. The sum is rounded to whole seats for ranking; what is left over is part of the tie-breaker.
+- **Margin settings:** "Any" counts every seat won, by any margin (a map that wins everywhere by half a point
+  counts in full). "+5" to "+20" are worse years for the party: each counts **expected seats** in a year that many
+  points worse, every district by its win chance on a normal curve with a 2-point spread (of two-party share)
+  centered on the setting's line, e.g. 52.5% for "+5". A district right on the line counts 0.5, one 2 points
+  above it about 0.84, 4 points above about 0.98, so a seat at +4.9 counts about as much as one at +5.0 and a map
+  is never shut out of a setting by one seat a tenth of a point short; seats with a real cushion count more. The
+  spread matches how far districts' presidential swings strayed from their state's swing from 2020 to 2024
+  (about 1.7 points). Public tools count fractional seats the same way (Dave's Redistricting App with a wider
+  curve, PlanScore from a model of past House results). The site shows the expected count itself (e.g. "11.53
+  seats expected in a 5-point worse year").
+- **In reach:** each district counts by its chance of being won, on a normal curve with a 2-point spread: 85% its
+  chance in a 10-point better year, 10% its chance today, plus 5% if it is won today. A district at 44% counts about
+  0.26, at 46% about 0.59, at 48% about 0.81, at 49.7% about 0.89, at 50.3% about 0.95, at 55% essentially 1, so two
+  districts at 46% (1.18) beat one safe seat, winning today matters only a little, and a district lost by a fraction
+  of a point is worth carrying over the line. The site shows the sum itself (e.g. "16.29 seats expected in a 10-point
+  better year"); for ranking it is rounded to quarter seats, and what is left over is part of the tie-breaker. Seats
+  won today are not a separate ranking level here.
 - **Seat limit ("theoretical maximum"):** the most seats the precinct votes allow if district shapes didn't matter:
   k seats are only possible if the party's best precincts (most margin per resident), enough to fill k districts,
   still clear the margin together. How concentrated a party's voters are decides how close a real map can get.
+  For the expected-seat settings: the j-th best district can do no better than the best pool of j districts'
+  worth of the party's precincts, so the limit is the sum over j of the win-chance curve at those pooled shares.
 
 ## Compactness
 
@@ -72,15 +87,15 @@ page; tooltips on the site stay short and point here.
 
 Maps are compared in this order; each step only breaks ties of the one before.
 
-1. **Seats** won by the setting's margin (In reach: its rounded win-chance count).
-2. **Seats actually won.**
+1. **Seats:** "Any": seats won; every other setting: its expected-seat count rounded to quarter seats.
+2. **Seats actually won** ("Any" only; elsewhere the expected count alone decides).
 3. **A tie-breaker**, always less than one seat:
    - compactness (weight 3.0), in full up to 30% of the chamber's most compact map and at a tenth of its weight
      above that, so among maps that are compact enough, safety decides. Settings that need more compact maps use
      the compactness levels (50%, 70%, 90%), which are hard requirements;
-   - safety: 0.1 per won seat, √(margin over 50% ÷ (setting margin + 10 points)), capped at 1. Not used for In
-     reach, whose own count already rewards safer seats;
-   - In reach only: the win-chance count beyond its rounded seat level (1 per seat);
+   - safety ("Any" only): 0.1 per won seat, √(margin over 50% ÷ 10 points), capped at 1. The other settings'
+     expected counts already reward safer seats;
+   - every setting but "Any": the expected count beyond its quarter-seat level (1 per seat);
    - detached pieces (0.2): parts of a district joined only across water, beyond one per landmass it touches.
 
 The same ranking runs in the search (Rust), the selection and polish (Python) and the site (TypeScript); a parity
@@ -118,6 +133,27 @@ check (`pipeline/parity.py`) confirms all three give the same scores.
 - **Population equalizing:** the last step for gerrymanders and compact maps (see Rules).
 - **Archive:** every map ever served is kept and competes again at each selection, so a map dropped by one rule
   change can return under another.
+- **Scheduler** (the main search from 2026-11-30): rounds of many short tries, each setting picked more often the
+  more seats it is short of the theoretical maximum and the more recently it improved, less often after rounds
+  without a gain. A try starts from the setting's own map, a neighboring setting's map (climbing to its level
+  without losing a seat), a map from the variety pool, or a favorable random plan. Some tries first **crack**: an
+  opponent district next to the party's won districts (the one it comes closest to winning first) is merged with
+  one or two of its safest won neighbors, and many balanced re-splits of that area are drawn, keeping one that wins
+  every new district; then a short push (toward the next seat, conceded districts unpacked, safety ignored), then
+  the regular search. Every try's map competes at selection; maps new on the site are polished.
+- **Sorting crack:** when no re-split works, the lost district closest to winning is regrown precinct by precinct
+  from inside its own area, kept just above the threshold (taking the most favorable bordering precinct while below
+  it, the least favorable while above), so it collects the party's precincts scattered through an unfavorable area;
+  its leftovers go to the neighbors, and single-precinct moves among the districts within two or three steps then
+  spread votes from safe districts to marginal ones (also through chains of districts), population first, never
+  losing a won seat.
+- **Variety pool:** maps up to two seats short of the party's best but at least 25% different (share of residents in
+  another district) from every best map and from each other, kept as starts so the search does not get stuck.
+- **When the levels rise** (the most compact map improved), every map that fell below its level is climbed back
+  first, seats kept, and polished.
+- **New chambers:** base maps (compact, county-following, competitive, proportional), BDistricting's plan and
+  weighted Voronoi starts, then scheduler rounds (mostly from random plans at first), a full polish and population
+  equalizing.
 
 ## Submitted maps
 

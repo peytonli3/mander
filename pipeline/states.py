@@ -477,7 +477,8 @@ STATES["FL"] = _state("Florida", "12", "FL", "EPSG:3087", 21_538_187, {
     "congress": _chamber("U.S. House", 28, "2026 congressional plan (EOGPCRP2026, SB 8-D)", "2026-04-29",
                          "Florida Office of Economic and Demographic Research, EOGPCRP2026 block equivalency file",
                          "https://www.edr.state.fl.us/Content/redistricting/2026redistricting/EOGPCRP2026.txt",
-                         None, 0.01, strict=True),
+                         None, 0.01),  # Florida's precincts are large: whole-precinct rounding of the enacted
+                                       # plan lands at ±1.1% (a warning; optimizer starts rebalance it)
     "senate": _chamber("FL Senate", 40, "2022 Senate plan (SJR 100)", "2022-02-03", _BEF22, _SLDU22, r"12_FL_SLDU22\.txt$", 0.05),
     "house": _chamber("FL House", 120, "2022 House plan (SJR 100)", "2022-02-03", _BEF22, _SLDL22, r"12_FL_SLDL22\.txt$", 0.05),
 }, _ens(28, 111))

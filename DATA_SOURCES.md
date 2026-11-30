@@ -153,6 +153,21 @@ plus the enacted-plan links cover this.
 Contiguity: "compact and contiguous territory" (*League of Women Voters v. Commonwealth*, 2018; Pa. Const. art. II
 sec. 16 for the legislature).
 
+## Florida (FL)
+
+| what | URL | notes |
+|---|---|---|
+| precincts + 2024 votes | https://int.nyt.com/newsgraphics/elections/map-data/2024/national/FL-precincts-with-results.geojson.gz | 5,583 NYT precincts (4,319 with official boundaries), rebuilt from Census blocks into 6,050 units (populated pieces split off). Harris and Trump totals within 0.04% of the FEC official results. |
+| U.S. House plan | https://www.edr.state.fl.us/Content/redistricting/2026redistricting/EOGPCRP2026.txt | 2026 mid-decade plan EOGPCRP2026 (SB 8-D), Office of Economic and Demographic Research plain block file. |
+| FL Senate, FL House plans | `sldu_2022.zip`, `sldl_2022.zip` | 2022 plans (SJR 100). |
+| 2020 presidential (data view) | The Upshot 2020 precinct results | Biden 48.31% two-party. |
+
+Validation note: the enacted U.S. House plan, rounded to whole precincts (each to the district holding most of its
+residents), lands at up to ±1.12% population deviation (Florida's precincts are large), so the ±1% check is a
+warning for Florida rather than a build failure (the FL House likewise reaches +6.03% against ±5%). The plan is
+shown as rounded; optimizer starts rebalance it. Contiguity: no part isolated by another district, corner contact
+not enough, water allowed (*In re Senate Joint Resolution 1176*, 2012).
+
 ## States set up, enacted maps pending build (MI, WI, TX, CT, HI, AK, WA)
 
 Configured in `pipeline/states.py`; each gets a full section here once built and checked.

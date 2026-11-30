@@ -191,17 +191,29 @@ def _win_chances(t, center):
 
 
 def reach_count(t, margin):
-    """In reach (margin < 0): the sum of each district's win chance in a good year (normal curve centered on
-    50% + margin, 2-point spread), weighted 75%, plus its win chance today, 25% (as in the Rust objective)."""
-    return 0.75 * _win_chances(t, 0.5 + margin) + 0.25 * _win_chances(t, 0.5)
+    """Expected seats, for every setting but "Any" (margin != 0), as in the Rust objective. +5..+20 (margin > 0):
+    the sum of each district's win chance at the setting's line (normal curve centered on 50% + margin, 2-point
+    spread). In reach (margin < 0): the win chance in a good year (centered on 50% + margin), weighted 85%, plus the
+    win chance today, 10%, plus 5% if won today."""
+    if margin > 0:
+        return round(_win_chances(t, 0.5 + margin), 6)
+    return round(0.85 * _win_chances(t, 0.5 + margin) + 0.1 * _win_chances(t, 0.5)
+                 + 0.05 * int((np.asarray(t, dtype=float) > 0.5).sum()), 6)
 
 
 def first_level(t, margin):
-    """First ranking level: seats won by more than the margin; In reach (margin < 0): reach_count rounded to whole
-    seats (what is left of it counts in the tie-breaker, see gerry_key)."""
-    if margin < 0:
-        return int(math.floor(reach_count(t, margin) + 0.5))
-    return int((np.asarray(t) > 0.5 + margin).sum())
+    """First ranking level: "Any" (margin 0): seats won; every other setting: reach_count rounded to quarter seats
+    (what is left of it counts in the tie-breaker, see gerry_key)."""
+    if margin != 0:
+        return math.floor(4 * reach_count(t, margin) + 0.5) / 4
+    return int((np.asarray(t) > 0.5).sum())
+
+
+def shown_wins(share, target, margin):
+    """Seat count shown and stored for a served gerrymander: seats won by more than the margin; In reach (margin <
+    0): the rounded win-chance count (the ranking's first level, as the theoretical maximum for In reach)."""
+    t = np.asarray(share, dtype=float) if target == "dem" else 1 - np.asarray(share, dtype=float)
+    return first_level(t, margin)
 
 
 def hard_wins(share, target, margin):
@@ -211,8 +223,10 @@ def hard_wins(share, target, margin):
 
 
 def second_level(t, margin):
-    """Second ranking level of a gerrymander: total seats actually won (also for In reach, margin < 0: a soft count
-    there would value a 49.9% loss almost like a 50.4% win; as in the Rust objective)."""
+    """Second ranking level of a gerrymander ("Any", margin 0): total seats actually won (the same as the first
+    there). None for the other settings: seats won would beat a better expected count (as in the Rust objective)."""
+    if margin != 0:
+        return 0
     return int((np.asarray(t) > 0.5).sum())
 
 
@@ -249,6 +263,44 @@ def seat_bound(votes, two_party, pop, seats, tol, margin):
         if s + base >= 0:
             best = k
     return best
+
+
+def _pool_ok(votes, two_party, pop, k, ideal, tol, thr):
+    """Can some set of precincts with population in [k x ideal x (1 - tol), k x ideal x (1 + tol)] have the party's
+    share >= thr? (the check in seat_bound, for one k)"""
+    sur = votes - thr * two_party
+    free = pop <= 0
+    base = float(sur[free & (sur > 0)].sum())
+    m = ~free
+    dens = sur[m] / pop[m]
+    order = np.argsort(-dens)
+    cp, cs = np.cumsum(pop[m][order]), np.cumsum(sur[m][order])
+    lo, hi = k * ideal * (1 - tol), k * ideal * (1 + tol)
+    peak = float(cp[np.searchsorted(-dens[order], 0, side="left") - 1]) if (dens > 0).any() else 0.0
+    P = min(max(peak, lo), hi)
+    j = int(np.searchsorted(cp, P))
+    if j >= len(cp):
+        s = float(cs[-1])
+    else:
+        s = (float(cs[j - 1]) if j else 0.0) + (P - (float(cp[j - 1]) if j else 0.0)) * float(dens[order][j])
+    return s + base >= 0
+
+
+def reach_bound(votes, two_party, pop, seats, tol, margin):
+    """Theoretical maximum of the expected-seat count (every setting but "Any"), to 0.01 seats. The j-th
+    most favorable district's share is at most the share of the top j districts together, which is at most S_j, the
+    best share any set of precincts of j districts' population can have (seat_bound's pooling, solved for the
+    share); the win-chance curve rises with the share, so the count is at most the sum over j of its value at S_j."""
+    votes, two_party, pop = (np.asarray(x, float) for x in (votes, two_party, pop))
+    ideal = pop.sum() / seats
+    total = 0.0
+    for k in range(1, seats + 1):
+        lo, hi = 0.0, 1.0
+        for _ in range(30):  # largest share a pool of k districts can reach
+            mid = (lo + hi) / 2
+            lo, hi = (mid, hi) if _pool_ok(votes, two_party, pop, k, ideal, tol, mid) else (lo, mid)
+        total += reach_count([lo], margin)
+    return round(total, 2)  # unrounded (to 0.01), as the site shows the In reach count
 
 
 def absolute_tidy(tw, max_pp, max_pp_all):
@@ -297,14 +349,14 @@ def gerry_key(share, target, margin, pp, tidy, crossings=0):
     safety = float(per_seat.mean()) if any_won.any() else 0.0  # returned for reference (e.g. "safer" alternatives)
     # tie-breaker: safety summed over won seats (each seat counts the same in every state); In reach has none, its
     # own term already rewards safer seats
-    value = (0.0 if margin < 0 else tidy["safety"] * float(per_seat.sum()))
+    value = (0.0 if margin != 0 else tidy["safety"] * float(per_seat.sum()))
     c = compactness(pp)
     cap = tidy.get("pp_cap", 0.0)  # full weight up to the bar, pp_cap_slope of it above
     value += tidy["pp_mean"] * (min(c, cap) + tidy.get("pp_cap_slope", 0.1) * max(0.0, c - cap) if cap > 0 else c)
     cap = max(1, round(tidy.get("water_cap", 1.0) * len(share)), tidy.get("water_cap_min", 0))  # as in the Rust objective
     value += tidy.get("water", 0.0) * (1 - min(crossings, cap) / cap)
     lv1 = first_level(t, margin)
-    if margin < 0:  # In reach: the win-chance count beyond the rounded level, at the same rate in every setting
+    if margin != 0:  # the expected count beyond the rounded level, at the same rate in every setting
         value += tidy.get("reach", 1.0) * (reach_count(t, margin) - lv1)
     # (seats won by the margin, total seats won, tie-breaker value, safety): compared in that order
     return lv1, second_level(t, margin), value, safety

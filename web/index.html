@@ -89,6 +89,8 @@
           </div>
           <input type="range" id="brush" min="0" max="60" step="2" value="0" aria-label="Brush size (pixels)" />
           <label class="check"><input type="checkbox" id="whole-county" /> Paint whole counties</label>
+          <label class="check"><input type="checkbox" id="auto-clean" checked /> Auto-clean <span class="info" tabindex="0" role="button"
+            aria-label="About auto-clean" data-tip="After each stroke, a detached piece of one or two precincts joins the neighboring district it borders most (population balance is not considered). Undo reverts it with the stroke."></span></label>
           <h2 class="sub-h">Color by</h2>
           <div class="seg small" id="draw-color">
             <button type="button" role="radio" data-color="district">District</button>

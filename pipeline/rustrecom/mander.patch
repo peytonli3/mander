@@ -69,10 +69,10 @@ index a634c0f..a0ddacd 100644
  }
 diff --git a/src/objectives/mander.rs b/src/objectives/mander.rs
 new file mode 100644
-index 0000000..7a665c3
+index 0000000..4ca4d74
 --- /dev/null
 +++ b/src/objectives/mander.rs
-@@ -0,0 +1,895 @@
+@@ -0,0 +1,921 @@
 +//! `mander` objective: goal-seeking redistricting scores for the `mander` simulator
 +//! (seats with a durability margin, competitiveness, proportionality, compactness),
 +//! with an optional Polsby-Popper floor and county-split penalty / cap.
@@ -687,6 +687,11 @@ index 0000000..7a665c3
 +}
 +
 +/// The objective, reading district d's (dem, rep, area, perimeter) through `get`.
++/// Size of one seat level: whole seats for "Any" (margin 0), quarter seats of the expected count otherwise.
++fn level_step(p: &ManderParams) -> f64 {
++    if p.margin != 0.0 { 0.25 } else { 1.0 }
++}
++
 +fn score_with<F: Fn(usize) -> (f64, f64, f64, f64)>(p: &ManderParams, k: usize, get: F, adj: &dyn Fn(usize, usize) -> u32,
 +                                                    pop: &dyn Fn(usize) -> f64, ideal: f64, splits: i64,
 +                                                    crossings: i64) -> f64 {
@@ -695,6 +700,17 @@ index 0000000..7a665c3
 +        // staged population balance (searches run with a loose ReCom tolerance): deviation beyond the current
 +        // target comes first; the plan's own score is a small tie-breaker, so rebalancing keeps what it can
 +        let excess: f64 = (0..k).map(|d| ((pop(d) / ideal - 1.0).abs() - p.pop_target_tol).max(0.0)).sum();
++        if matches!(p.goal, ManderGoal::Seats) && base > -500.0 {
++            // seats first: the plan's seat levels stay on top (rebalancing never gives a seat away); at the same
++            // seats a balanced plan (tie-breaker in the upper half) beats an unbalanced one (closeness to balance in
++            // the lower half)
++            // levels: whole seats for "Any" (margin 0), quarter seats of the expected count otherwise
++            let step = level_step(p);
++            let l1 = (base / step).floor() * step;
++            let tie = (base - l1) / step;
++            let frac = if excess > 0.0 { 0.5 / (1.0 + 50.0 * excess) } else { 0.5 + 0.5 * tie };
++            return l1 + step * frac;
++        }
 +        if excess > 0.0 {
 +            return -1000.0 - 100.0 * excess + 0.5 * (base.max(0.0) / (k as f64 + 1.0)).min(1.0);
 +        }
@@ -761,7 +777,9 @@ index 0000000..7a665c3
 +            }
 +            // safety: the mean over won seats, or (safety_per_seat, the tie-break) the sum, so each won seat counts
 +            // the same whatever the number of seats
-+            let safety = if p.safety_per_seat { safety_sum } else if won_any > 0.0 { safety_sum / won_any } else { 0.0 };
++            // settings other than "Any" (margin != 0): no safety term, in the search guidance as in the ranking (their
++            // expected-seat count already rewards safer seats)
++            let safety = if p.margin != 0.0 { 0.0 } else if p.safety_per_seat { safety_sum } else if won_any > 0.0 { safety_sum / won_any } else { 0.0 };
 +            let lost = k as f64 - wins;
 +            let packing = if lost > 0.0 { packing_sum / lost } else { 1.0 };
 +            let unpack = if wins > 0.0 { 1.0 - surplus_sum / wins } else { 1.0 };
@@ -774,20 +792,26 @@ index 0000000..7a665c3
 +            };
 +            // -5 (margin < 0): the first level is soft too -- each district's win chance in a good year (normal curve
 +            // centered on the threshold, 2-point spread), so districts parked exactly at the threshold count half;
-+            // weighted 75% good year + 25% win chance today, so seats barely won today still pay for safety
++            // weighted 85% good year + 10% win chance today + 5% won today (winning today matters a little, near 50%;
++            // the flat 5% makes a district barely lost worth carrying over the line)
++            // +5..+20 (margin > 0): expected seats at the setting's line, each district's win chance on the same curve
++            // (a seat at +4.9 counts about as much as one at +5.0)
 +            let wins_rank = if p.margin < 0.0 {
-+                0.75 * shares.iter().map(|&s| norm_cdf(((if p.target_rep { 1.0 - s } else { s }) - thr) / 0.02)).sum::<f64>()
-+                    + 0.25 * any
++                0.85 * shares.iter().map(|&s| norm_cdf(((if p.target_rep { 1.0 - s } else { s }) - thr) / 0.02)).sum::<f64>()
++                    + 0.1 * any + 0.05 * won_any
++            } else if p.margin > 0.0 {
++                shares.iter().map(|&s| norm_cdf(((if p.target_rep { 1.0 - s } else { s }) - thr) / 0.02)).sum::<f64>()
 +            } else {
 +                wins
 +            };
 +            // In reach: the first level is the win-chance count rounded to whole seats; what is left of it goes into the
-+            // tie-breaker at reach_weight per seat (the same exchange rate against compactness in every setting); the
-+            // second level is the seats actually won today
-+            lex = if p.margin < 0.0 {
-+                let level = (wins_rank + 0.5).floor();
++            // tie-breaker at reach_weight per seat (the same exchange rate against compactness in every setting); no
++            // second level (seats won today would otherwise beat a better win-chance count)
++            // (every setting but "Any": the expected count rounded to quarter seats, the rest into the tie-breaker)
++            lex = if p.margin != 0.0 {
++                let level = (wins_rank * 4.0 + 0.5).floor() / 4.0;
 +                reach_frac = wins_rank - level;
-+                Some((level, won_any))
++                Some((level, 0.0))
 +            } else {
 +                Some((wins_rank, any))
 +            };
@@ -872,7 +896,8 @@ index 0000000..7a665c3
 +            } else {
 +                0.5 + 0.5 * tie
 +            };
-+            return if p.margin != 0.0 { l1 + (l2 + frac) / (k as f64 + 1.0) } else { l1 + frac };
++            let _ = l2; // no second level outside "Any"
++            return l1 + level_step(p) * frac;
 +        }
 +    }
 +    if pp_violation > 0.0 {
@@ -885,7 +910,8 @@ index 0000000..7a665c3
 +        // margin > 0: seats won by the margin, then total seats won, then the tie-breakers (all < 1 seat)
 +        // margin != 0 (e.g. +10, or -5 = "won or lost by under 5 points"): seats counted at the margin, then actual
 +        // seats won, then the tie-breakers (all < 1 seat)
-+        Some((wins, any)) if p.margin != 0.0 => wins + (any + tie) / (k as f64 + 1.0),
++        // margin != 0: expected seats in quarter-seat levels, then the tie-breakers (all < a quarter seat)
++        Some((wins, _)) if p.margin != 0.0 => wins + 0.25 * tie,
 +        Some((wins, _)) => wins + tie,
 +        None => rest,
 +    }
