@@ -2143,7 +2143,8 @@ function toggleOptimize() {
     pop: Float64Array.from(p.pop), dem: Float64Array.from(p.dem), rep: Float64Array.from(p.rep),
     area: Float64Array.from(p.area), outer: Float64Array.from(p.outer_len),
     assign: Int32Array.from(dr.assign), tol, target, margin, ppFloor,
-    tidy: { safety: tw.safety, pp_min: tw.pp_min, pp_mean: tw.pp_mean, pp_all: tw.pp_all ?? 0, reach: tw.reach ?? 1 },
+    tidy: { safety: tw.safety, pp_min: tw.pp_min, pp_mean: tw.pp_mean, pp_all: tw.pp_all ?? 0, reach: tw.reach ?? 1,
+      pp_cap: tw.pp_cap ?? 0, pp_cap_slope: tw.pp_cap_slope ?? 0.1 },
     seconds: optSettings.seconds, seed: 0,
   };
   const startKey = dr.count[0] === 0 ? gerryKey(ctx, dr.assign, dr.seats, target, margin, tw) : null;

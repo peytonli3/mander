@@ -69,10 +69,10 @@ index a634c0f..a0ddacd 100644
  }
 diff --git a/src/objectives/mander.rs b/src/objectives/mander.rs
 new file mode 100644
-index 0000000..7136131
+index 0000000..7e4b6e7
 --- /dev/null
 +++ b/src/objectives/mander.rs
-@@ -0,0 +1,865 @@
+@@ -0,0 +1,874 @@
 +//! `mander` objective: goal-seeking redistricting scores for the `mander` simulator
 +//! (seats with a durability margin, competitiveness, proportionality, compactness),
 +//! with an optional Polsby-Popper floor and county-split penalty / cap.
@@ -104,6 +104,8 @@ index 0000000..7136131
 +//!                                       // must be >= this (0 = off)
 +//!   "pp_weight": 0.0,                   // adds pp_weight * that compactness to the score
 +//!   "pp_min_weight": 0.0,               // adds pp_min_weight * PP of the least compact district
++//!   "pp_cap": 0.0,                      // compactness counts in full up to this value (e.g. 75% of the most
++//!   "pp_cap_slope": 0.1,                //   compact map), then at pp_cap_slope of its weight (0 = no cap)
 +//!   "safety_per_seat": 0,               // 1: safety is summed over won seats instead of averaged
 +//!   "reach_weight": 1.0,                // In reach: tie-breaker weight per seat of win-chance count beyond the
 +//!                                       //   rounded first level
@@ -184,6 +186,8 @@ index 0000000..7136131
 +    pub pp_weight: f64,
 +    pub pp_min_weight: f64,
 +    pub pp_all_weight: f64,
++    pub pp_cap: f64,
++    pub pp_cap_slope: f64,
 +    pub reach_weight: f64,
 +    pub water_weight: f64,
 +    pub water_cap: f64,
@@ -272,6 +276,8 @@ index 0000000..7136131
 +        pp_weight: f("pp_weight", 0.0),
 +        pp_min_weight: f("pp_min_weight", 0.0),
 +        pp_all_weight: f("pp_all_weight", 0.0),
++        pp_cap: f("pp_cap", 0.0),
++        pp_cap_slope: f("pp_cap_slope", 0.1),
 +        reach_weight: f("reach_weight", 1.0),
 +        water_weight: f("water_weight", 0.0),
 +        water_cap: f("water_cap", 1.0),
@@ -846,11 +852,14 @@ index 0000000..7136131
 +    let cap = (p.water_cap * k as f64).round().max(p.water_cap_min).max(1.0);
 +    let water = p.water_weight * (1.0 - (crossings as f64).min(cap) / cap);
 +    let pp_all = if p.pp_all_weight != 0.0 { pps.iter().sum::<f64>() / k as f64 } else { 0.0 };
-+    let rest = primary + p.pp_weight * pp_mean + p.pp_min_weight * pp_min + water + p.pp_all_weight * pp_all
++    let compact_term = if p.pp_cap > 0.0 {
++        pp_mean.min(p.pp_cap) + p.pp_cap_slope * (pp_mean - p.pp_cap).max(0.0)
++    } else { pp_mean };
++    let rest = primary + p.pp_weight * compact_term + p.pp_min_weight * pp_min + water + p.pp_all_weight * pp_all
 +        + p.reach_weight * reach_frac - p.split_penalty * splits as f64;
 +    // below the seat levels, the tie-breakers are squeezed into (0, 1) so they never outweigh a seat (monotone, so
 +    // their ranking is unchanged)
-+    let tie = ((rest + 1.0) / 4.0).clamp(0.0, 0.999);
++    let tie = 0.5 + 0.5 * rest / (1.0 + rest.abs()); // in (0, 1) for any value, never saturates
 +    match lex {
 +        // margin > 0: seats won by the margin, then total seats won, then the tie-breakers (all < 1 seat)
 +        // margin != 0 (e.g. +10, or -5 = "won or lost by under 5 points"): seats counted at the margin, then actual

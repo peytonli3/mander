@@ -252,15 +252,15 @@ def seat_bound(votes, two_party, pop, seats, tol, margin):
 
 
 def absolute_tidy(tw, max_pp, max_pp_all):
-    """Tie-breaker weights for gerry_key / the Rust objective. Config weights marked "relative" score compactness as
-    a share of the most compact map's (least compact quarter and least compact district: of its least-compact-quarter
-    value `max_pp`; all districts: of its all-district mean `max_pp_all`), on the same 0-1 scale as safety."""
-    if not tw.get("relative"):
-        return tw
+    """Tie-breaker weights for gerry_key / the Rust objective, for one chamber: adds the compactness bar
+    ("pp_cap" = pp_cap_fraction x the most compact map's compactness `max_pp`), above which compactness counts at
+    pp_cap_slope of its weight. (Legacy "relative" configs also scale the compactness weights by max_pp.)"""
     out = {k: v for k, v in tw.items() if k != "relative"}
-    out["pp_mean"] = tw["pp_mean"] / max_pp
-    out["pp_min"] = tw["pp_min"] / max_pp
-    out["pp_all"] = tw.get("pp_all", 0.0) / max_pp_all
+    if tw.get("relative"):
+        out["pp_mean"] = tw["pp_mean"] / max_pp
+        out["pp_min"] = tw["pp_min"] / max_pp
+        out["pp_all"] = tw.get("pp_all", 0.0) / max_pp_all
+    out["pp_cap"] = tw.get("pp_cap_fraction", 0.0) * max_pp
     return out
 
 
@@ -298,7 +298,9 @@ def gerry_key(share, target, margin, pp, tidy, crossings=0):
     # tie-breaker: safety summed over won seats (each seat counts the same in every state); In reach has none, its
     # own term already rewards safer seats
     value = (0.0 if margin < 0 else tidy["safety"] * float(per_seat.sum()))
-    value += tidy["pp_mean"] * compactness(pp)
+    c = compactness(pp)
+    cap = tidy.get("pp_cap", 0.0)  # full weight up to the bar, pp_cap_slope of it above
+    value += tidy["pp_mean"] * (min(c, cap) + tidy.get("pp_cap_slope", 0.1) * max(0.0, c - cap) if cap > 0 else c)
     cap = max(1, round(tidy.get("water_cap", 1.0) * len(share)), tidy.get("water_cap_min", 0))  # as in the Rust objective
     value += tidy.get("water", 0.0) * (1 - min(crossings, cap) / cap)
     lv1 = first_level(t, margin)

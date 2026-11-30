@@ -59,7 +59,9 @@ Maps are compared in this order; each step only breaks ties of the one before.
 1. **Seats** won by the setting's margin (In reach: its rounded win-chance count).
 2. **Seats actually won.**
 3. **A tie-breaker**, always less than one seat:
-   - compactness (weight 3.0);
+   - compactness (weight 3.0), in full up to 75% of the chamber's most compact map and at a tenth of its weight
+     above that, so among maps that are compact enough, safety decides (this matters most for small delegations,
+     where a few seats' safety would otherwise never outweigh compactness);
    - safety: 0.1 per won seat, √(margin over 50% ÷ (setting margin + 10 points)), capped at 1. Not used for In
      reach, whose own count already rewards safer seats;
    - In reach only: the win-chance count beyond its rounded seat level (1 per seat);
@@ -92,8 +94,11 @@ check (`pipeline/parity.py`) confirms all three give the same scores.
   - peninsula moves: peel 1–4 layers of precincts off a district; pieces that come off whole (bulbs on a narrow
     neck) and thin tendrils are moved wholesale to a neighbor, alone, swapped with a similar-sized piece of that
     neighbor, or rotated through three districts; population is then rebalanced among the districts involved;
-  - single-precinct annealing at the end;
-  - a move is kept only if seats are unchanged and the ranking improves.
+  - single-precinct moves, best first: every border move is scored exactly and the best one that keeps
+    contiguity, population and seats is applied, until none improves;
+  - a move is kept only if seats are unchanged and the ranking improves;
+  - safer alternatives are polished with safety counting ten times as much, so they only take gains that cost no
+    safety.
 - **Population equalizing:** the last step for gerrymanders and compact maps (see Rules).
 - **Archive:** every map ever served is kept and competes again at each selection, so a map dropped by one rule
   change can return under another.

@@ -192,7 +192,7 @@ export function lowQuarterMean(pp: ArrayLike<number>, seats: number): number {
   return seats / inv;
 }
 
-export interface TidyWeights { safety: number; pp_min: number; pp_mean: number; water: number; water_cap: number; water_cap_min: number; pp_all?: number; reach?: number }
+export interface TidyWeights { safety: number; pp_min: number; pp_mean: number; water: number; water_cap: number; water_cap_min: number; pp_all?: number; reach?: number; pp_cap?: number; pp_cap_slope?: number }
 export const DEFAULT_TIDY: TidyWeights = { safety: 0.4, pp_min: 0.3, pp_mean: 0.25, water: 0.25, water_cap: 2, water_cap_min: 30 };
 
 /** Detached pieces per district (index = district): land pieces beyond one per landmass the district touches,
@@ -223,6 +223,12 @@ export function waterCrossings(ctx: PlanContext, assign: ArrayLike<number>): num
 }
 
 export interface GerryKey { wins: number; winsCount: number; winsAny: number; value: number; safety: number; ppMin: number; ppMean: number; crossings: number; countySplits: number; maxDev: number }
+
+/** Compactness as the tie-breaker counts it: in full up to the chamber's bar (w.pp_cap), then at a tenth. */
+export function capped(c: number, w: TidyWeights): number {
+  const cap = w.pp_cap ?? 0;
+  return cap > 0 ? Math.min(c, cap) + (w.pp_cap_slope ?? 0.1) * Math.max(0, c - cap) : c;
+}
 
 /** Compare two gerrymander keys: seats won by the margin, then total seats won, then the tie-breaker. > 0: a is better. */
 export function compareKeys(a: GerryKey, b: GerryKey): number {
@@ -273,7 +279,7 @@ export function gerryKey(ctx: PlanContext, assign: ArrayLike<number>, seats: num
   let ppAll = 0;
   for (let d = 1; d <= seats; d++) ppAll += r.pp[d] / seats;
   // safety summed over won seats (per seat); In reach has no safety term (its own term rewards safer seats)
-  let value = (margin < 0 ? 0 : w.safety * safe) + w.pp_min * ppMin + w.pp_mean * ppMean + (w.pp_all ?? 0) * ppAll +
+  let value = (margin < 0 ? 0 : w.safety * safe) + w.pp_min * ppMin + w.pp_mean * capped(ppMean, w) + (w.pp_all ?? 0) * ppAll +
     w.water * (1 - Math.min(crossings, cap) / cap);
   if (margin < 0) {
     // In reach: rounded to whole seats; the rest of the win-chance count is a tie-breaker term (same rate everywhere)

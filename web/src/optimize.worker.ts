@@ -31,7 +31,7 @@ export interface OptInput {
   target: "dem" | "rep";
   margin: number; // two-party share above 50% (0.05 = 10-point margin; -0.025 = In reach)
   ppFloor: number; // 0 = no limit
-  tidy: { safety: number; pp_min: number; pp_mean: number; pp_all: number; reach: number };
+  tidy: { safety: number; pp_min: number; pp_mean: number; pp_all: number; reach: number; pp_cap: number; pp_cap_slope: number };
   seconds: number;
   seed: number;
 }
@@ -205,10 +205,10 @@ function run(I: OptInput) {
     const lv2 = won; // seats actually won (In reach too)
     const safety = won ? safe / won : 0;
     const rest = (tidyMode
-      ? (I.margin < 0 ? 0 : I.tidy.safety * safe) + I.tidy.pp_min * ppMin + I.tidy.pp_mean * lowQ + I.tidy.pp_all * (ppSum / seats)
+      ? (I.margin < 0 ? 0 : I.tidy.safety * safe) + I.tidy.pp_min * ppMin + I.tidy.pp_mean * (I.tidy.pp_cap > 0 ? Math.min(lowQ, I.tidy.pp_cap) + I.tidy.pp_cap_slope * Math.max(0, lowQ - I.tidy.pp_cap) : lowQ) + I.tidy.pp_all * (ppSum / seats)
       : SEAT_W.progress * (bestLoser / thr) + SEAT_W.safety * safety + SEAT_W.packing * (lost ? packing / lost : 1))
       + (I.margin < 0 ? I.tidy.reach * (reach - lv1) : 0);
-    const tie = Math.min(0.999, Math.max(0, (rest + 1) / 4)); // squeezed below one seat, as in the pipeline
+    const tie = 0.5 + 0.5 * rest / (1 + Math.abs(rest)); // squeezed into (0, 1) without saturating, as in the pipeline
     const base = I.margin !== 0 ? lv1 + (lv2 + tie) / (seats + 1) : lv1 + tie;
     if (excess > 0) return [-1000 - 100 * excess + 0.5 * Math.min(1, Math.max(0, base) / (seats + 1)), wins, false];
     return [base, wins, real];

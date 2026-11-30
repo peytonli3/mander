@@ -443,7 +443,7 @@ def refine_one(job):
         # levels: (seats won by the margin, total seats won); the score orders them above the tie-breaker
         def total(levels, frac):  # tie-breakers squeezed into (0, 1) below the seat levels (as in the Rust objective)
             wins, any_ = levels
-            tie = min(max((frac + 1.0) / 4.0, 0.0), 0.999)
+            tie = 0.5 + 0.5 * frac / (1.0 + abs(frac))  # in (0, 1), never saturates (as in the Rust objective)
             return wins + (any_ + tie) / (k + 1) if margin != 0 else wins + tie
         if w is None:  # tidy: seats, then safety traded against compactness
             wins, any_, value, safety = gerry_key(Dv[1:] / Vv[1:], target, margin, 4 * math.pi * Av[1:] / Pv[1:] ** 2, tidy)
@@ -497,8 +497,119 @@ def refine_one(job):
                     stack.append(y)
         return not need
 
+    def tallies(b):
+        """District sums (D, V, A, perimeter) for plan b."""
+        Db = np.bincount(b, weights=dem, minlength=k).astype(float)
+        Vb = np.bincount(b, weights=tp, minlength=k).astype(float)
+        Ab = np.bincount(b, weights=area, minlength=k).astype(float)
+        pb = np.bincount(b, weights=outer, minlength=k).astype(float)
+        for u in range(n):
+            for v, ln in zip(nbrs[u], elen_of[u]):
+                if b[v] != b[u]:
+                    pb[b[u]] += ln
+        return Db, Vb, Ab, pb
+
+    def gain_search(b, budget):
+        """Best-improvement border moves (Kernighan-Lin / Fiduccia-Mattheyses style, without the uphill run): every
+        border precinct move to a neighboring district gets its exact change in the tidy score; the best move that
+        keeps contiguity (over land: no new detached piece), population, the compactness floor and the county cap is
+        applied; moves touching a changed district are re-scored lazily (district versions); when nothing improves,
+        all moves are re-scored once more before stopping."""
+        import heapq
+        nonlocal a
+        a = b
+        Db, Vb, Ab, pb = tallies(b)
+        Pb = np.bincount(b, weights=pop, minlength=k).astype(float)
+        ccb = np.zeros((k, n_counties), dtype=np.int64)
+        np.add.at(ccb, (b, county), 1)
+        pres = (ccb[1:] > 0).sum(axis=0)
+        spl = int(np.maximum(pres - 1, 0).sum())
+        cur = score(Db, Vb, Ab, pb, tidy_w)[0]
+        ver = np.zeros(k, dtype=np.int64)
+        t_end = time.time() + budget
+
+        def delta(u, dst):
+            src = b[u]
+            if abs((Pb[src] - pop[u]) / ideal - 1) > tol or abs((Pb[dst] + pop[u]) / ideal - 1) > tol:
+                return None
+            ds = -outer[u]; dd = outer[u]
+            for x, ln in zip(nbrs[u], elen_of[u]):
+                if b[x] == src:
+                    ds += ln; dd += ln
+                elif b[x] == dst:
+                    ds -= ln; dd -= ln
+                else:
+                    ds -= ln; dd += ln
+            c = county[u]
+            if cap >= 0:
+                newp = pres[c] - (ccb[src, c] == 1) + (ccb[dst, c] == 0)
+                if spl + max(0, newp - 1) - max(0, pres[c] - 1) > cap:
+                    return None
+            Db[src] -= dem[u]; Db[dst] += dem[u]; Vb[src] -= tp[u]; Vb[dst] += tp[u]
+            Ab[src] -= area[u]; Ab[dst] += area[u]; pb[src] += ds; pb[dst] += dd
+            ok = floor <= 0 or pp_mean(Ab, pb) >= floor
+            new = score(Db, Vb, Ab, pb, tidy_w)[0] if ok else None
+            Db[src] += dem[u]; Db[dst] -= dem[u]; Vb[src] += tp[u]; Vb[dst] -= tp[u]
+            Ab[src] += area[u]; Ab[dst] -= area[u]
+            pb[src] -= ds; pb[dst] -= dd
+            return None if new is None else (new - cur, ds, dd)
+
+        def push_moves(heap, us):
+            for u in us:
+                seen = set()
+                for v in land[u]:
+                    dst = b[v]
+                    if dst != b[u] and dst not in seen:
+                        seen.add(dst)
+                        r = delta(u, dst)
+                        if r is not None and r[0] > 1e-12:
+                            heapq.heappush(heap, (-r[0], u, dst, int(ver[b[u]]), int(ver[dst])))
+
+        border = [u for u in range(n) if any(b[v] != b[u] for v in land[u])]
+        heap = []
+        push_moves(heap, border)
+        rescanned = False
+        while time.time() < t_end:
+            if not heap:
+                if rescanned:
+                    break
+                rescanned = True
+                push_moves(heap, [u for u in range(n) if any(b[v] != b[u] for v in land[u])])
+                continue
+            g, u, dst, vs, vd = heapq.heappop(heap)
+            src = b[u]
+            if src == dst or vs != ver[src] or vd != ver[dst]:  # stale: re-score and requeue
+                r = delta(u, dst) if src != dst and any(b[v] == dst for v in land[u]) else None
+                if r is not None and r[0] > 1e-12:
+                    heapq.heappush(heap, (-r[0], u, dst, int(ver[src]), int(ver[dst])))
+                continue
+            if not (connected_without(src, u) and land_connected_without(src, u)):
+                continue
+            r = delta(u, dst)
+            if r is None or r[0] <= 1e-12:
+                continue
+            _, ds, dd = r
+            b[u] = dst
+            Db[src] -= dem[u]; Db[dst] += dem[u]; Vb[src] -= tp[u]; Vb[dst] += tp[u]
+            Ab[src] -= area[u]; Ab[dst] += area[u]; pb[src] += ds; pb[dst] += dd
+            Pb[src] -= pop[u]; Pb[dst] += pop[u]
+            c = county[u]
+            ccb[src, c] -= 1; ccb[dst, c] += 1
+            pres[c] = (ccb[1:, c] > 0).sum()
+            spl = int(np.maximum(pres - 1, 0).sum())
+            cur = score(Db, Vb, Ab, pb, tidy_w)[0]
+            ver[src] += 1; ver[dst] += 1
+            rescanned = False
+            push_moves(heap, [u] + [v for v in land[u]])
+        return b
+
     full_w = weights
     tidy_w = None  # score() with w=None is the tidy key
+    if tidy_only:  # deterministic, gain-driven border moves with the tidy key (see gain_search)
+        a = gain_search(a, seconds)
+        final, _, _ = equalize(a, seats, target, margin, floor, cap, tol, tidy, data)  # last step
+        _, wins, safety = score(*tallies(final), tidy_w)
+        return idx, final.astype(np.uint8), [(seconds, wins[0], round(safety, 4))], 0, 0
     cur = score(D, V, A, per, full_w)[0]
     _, wins, safety = score(D, V, A, per, tidy_w)
     best = (wins, safety, a.copy())
@@ -649,8 +760,11 @@ def main():
         if a.margins and not any(abs(e["margin"] - float(m)) < 1e-9 for m in a.margins.split(",")):
             continue
         cap = meta["county_split_cap"] if e["county"] else -1
+        # safer maps keep their safety: it counts 10x (In reach: its own count 3x), so only gains that cost no safety
+        # (e.g. free compactness) are taken
+        tw_e = {**tw, "safety": 10 * tw["safety"], "reach": 3 * tw.get("reach", 1.0)} if e.get("safer") else tw
         jobs.append((i, plans[i], e["target"], e["margin"], e["pp_floor"], cap, seats, tol, seconds,
-                     weights, tw, 1000 + i, data, a.tidy_only))
+                     weights, tw_e, 1000 + i, data, a.tidy_only))
     print(f"refining {len(jobs)} gerrymanders for {seconds:.0f} s each on {os.cpu_count()} threads", flush=True)
     t0 = time.time()
     report = []

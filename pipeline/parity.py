@@ -19,7 +19,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
 from ensemble import rustrecom_binary  # noqa: E402
-from metrics import PlanContext, gerry_key, polsby_popper, water_crossings  # noqa: E402
+from metrics import PlanContext, gerry_key, polsby_popper, tidy_from_meta, water_crossings  # noqa: E402
 from optimize import graph_dict, has_water, run_chunk  # noqa: E402
 from states import STATES  # noqa: E402
 
@@ -28,14 +28,13 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def squeeze(levels, value, margin, k):
     """The scalar score: seat levels, then the tie-breaker squeezed into (0, 1) (as in the Rust objective)."""
-    tie = min(max((value + 1.0) / 4.0, 0.0), 0.999)
+    tie = 0.5 + 0.5 * value / (1.0 + abs(value))
     return levels[0] + (levels[1] + tie) / (k + 1) if margin != 0 else levels[0] + tie
 
 
 def main(code, chamber, n_maps=8):
     st = STATES[code]
     cfg = st["optimize"]
-    tw = cfg["tidy_weights"]
     web = ROOT / "web/public/data" / code
     p = json.loads((web / "precincts.json").read_text())
     edges = json.loads((web / "graph.json").read_text())
@@ -44,6 +43,7 @@ def main(code, chamber, n_maps=8):
     dt = np.uint16 if meta.get("dtype") == "uint16" else np.uint8
     plans = np.frombuffer(gzip.open(web / f"optimized_{chamber}.bin.gz").read(), dt).reshape(len(meta["plans"]), -1)
     seats, tol = meta["seats"], st["chambers"][chamber]["pop_tolerance"]
+    tw = tidy_from_meta(cfg, meta, plans, ctx)  # with the chamber's compactness bar
     water_on = has_water(cfg, p, edges)
     picks = [i for i, e in enumerate(meta["plans"]) if e["kind"] == "gerrymander" and not e.get("rank")]
     picks = picks[:: max(1, len(picks) // n_maps)][:n_maps]
@@ -73,7 +73,8 @@ def main(code, chamber, n_maps=8):
                    "pp_floor": 0.0, "progress_weight": 0.0, "packing_weight": 0.0,
                    "safety_weight": 0.0 if e["margin"] < 0 else tw["safety"], "safety_per_seat": 1,
                    "pp_min_weight": tw["pp_min"], "pp_weight": tw["pp_mean"], "pp_all_weight": tw.get("pp_all", 0.0),
-                   "reach_weight": tw.get("reach", 1.0), "water_weight": tw["water"] if water_on else 0.0,
+                   "reach_weight": tw.get("reach", 1.0), "pp_cap": tw.get("pp_cap", 0.0),
+                   "pp_cap_slope": tw.get("pp_cap_slope", 0.1), "water_weight": tw["water"] if water_on else 0.0,
                    "water_cap": tw.get("water_cap", 1.0), "water_cap_min": tw.get("water_cap_min", 0.0),
                    "water_col": "water", "landmass_col": "landmass"}
             job = {"tmp": str(tmp), "id": f"p{i}", "binary": rustrecom_binary(), "tol": tol, "burst_length": 10,
