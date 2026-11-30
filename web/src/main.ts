@@ -36,7 +36,15 @@ const info = (tip: string, label = "More information") =>
 const gapDigits = (dem: number, rep: number, total: number) => {
   const gap = total > 0 ? (Math.abs(dem - rep) / total) * 100 : 0;
   if (gap >= 1 || gap === 0) return 1;
-  return Math.min(6, Math.floor(-Math.log10(gap)) + 2);
+  return Math.min(3, Math.floor(-Math.log10(gap)) + 2);
+};
+/** Two-party margin from a Harris share, e.g. "D+3.2" / "R+0.45": 1 decimal, 2 under 1 point, 3 under 0.1;
+ *  truncated, never rounded up. */
+const marginLabel = (share: number) => {
+  // rounded toward zero, so "D+20.0" always means at least 20 points (thresholds like +20 are exact)
+  const m = (2 * share - 1) * 100, a = Math.abs(m);
+  const d = a >= 1 ? 1 : a >= 0.1 ? 2 : 3, f = 10 ** d;
+  return `${m >= 0 ? "D" : "R"}+${(Math.floor(a * f + 1e-9) / f).toFixed(d)}`;
 };
 const pct = (x: number, digits = 1) => `${(x * 100).toFixed(digits)}%`;
 const int = (x: number) => Math.round(x).toLocaleString("en-US");
@@ -47,7 +55,9 @@ const ordinal = (x: number) => {
   return `${n}${s}`;
 };
 
-type View = "precincts" | string; // "precincts" or a chamber key
+type View = "precincts" | "counties" | string; // "precincts", "counties" or a chamber key
+/** Views that show results, not a plan: precincts, or the same precincts colored by their county. */
+const isRaw = (v: View) => v === "precincts" || v === "counties";
 type PlanMode = "enacted" | "ensemble" | "optimized";
 
 let data: StateData;
@@ -740,15 +750,15 @@ function setView(v: View) {
     b.setAttribute("aria-checked", String(b.dataset.view === v));
   }
   if (!map?.getSource(SRC)) return; // map not ready; the load handler calls setView again
-  if (drawing && v === "precincts") { setView(Object.keys(data.enacted)[0]); return; }
+  if (drawing && isRaw(v)) { setView(Object.keys(data.enacted)[0]); return; }
   if (drawing) ensureDrawing(v);
-  $("plan-section").hidden = v === "precincts" || drawing;
+  $("plan-section").hidden = isRaw(v) || drawing;
   applyPrecinctLines();
-  $("metrics-section").hidden = v === "precincts";
+  $("metrics-section").hidden = isRaw(v);
   ensemble = null;
   optimized = null;
   refreshPlan();
-  if (v !== "precincts") {
+  if (!isRaw(v)) {
     // results still being computed are missing for now: check again every minute, so the Random plans
     // and Optimized buttons switch on as each stage finishes (no reload needed)
     const gen = ++viewGen;
@@ -791,7 +801,7 @@ function staleData() {
 
 /** The assignment currently on the map (null in precinct view). */
 function currentAssignment(): ArrayLike<number> | null {
-  if (view === "precincts") return null;
+  if (isRaw(view)) return null;
   if (drawing && drawings.has(view)) return drawings.get(view)!.assign;
   if (planMode[view] === "ensemble" && ensemble && ensembleIndex >= 0) return planAssignment(ensemble, ensembleIndex);
   if (planMode[view] === "optimized" && optimized && optIndex >= 0) return optAssignment(optimized, optIndex);
@@ -799,18 +809,19 @@ function currentAssignment(): ArrayLike<number> | null {
 }
 
 function refreshPlan(forceIndex?: number) {
-  if (view !== "precincts" && ensemble) {
+  if (!isRaw(view) && ensemble) {
     ensembleIndex = forceIndex ?? planAtPercentile(ensemble, planPct[view]);
   } else {
     ensembleIndex = -1;
   }
-  optIndex = view !== "precincts" && optimized ? findPlan(optimized, optChoice[view]) : -1;
+  optIndex = !isRaw(view) && optimized ? findPlan(optimized, optChoice[view]) : -1;
   const assign = currentAssignment();
   // district lines: an edge is drawn when its two precincts are in different districts
   districtEdges = new Map();
+  const cty = data.precincts.county;
   for (let k = 0; k < bA.length; k++) {
     const a = bA[k], b = bB[k], id = bId[k];
-    const cut = assign ? assign[a] !== assign[b] : false;
+    const cut = assign ? assign[a] !== assign[b] : view === "counties" ? cty[a] !== cty[b] : false;
     if (cut !== Boolean(edgeCut[k])) {
       edgeCut[k] = cut ? 1 : 0;
       map.setFeatureState({ source: SRC, sourceLayer: "edges", id }, { cut });
@@ -831,9 +842,11 @@ function recompute() {
   shares = swing === 0 ? sharesView0 : precinctShares(vp, swing);
   const assign = currentAssignment();
   result = assign ? evaluatePlan(ctxView, assign, data.enacted[view].seats, shares) : null;
+  const byCounty = view === "counties" ? countyShares() : null;
   if (map?.getSource(SRC)) {
     for (let i = 0; i < p.n; i++) {
       let v = drawing && colorBy === "precinct" ? shares[i]
+        : byCounty ? byCounty.get(p.county[i]) ?? NaN
         : result && assign ? (assign[i] ? result.share[assign[i]] : NaN) : shares[i];
       if (Number.isNaN(v)) v = -1;
       if (v !== shownValue[i]) {
@@ -849,11 +862,22 @@ function recompute() {
   renderSummary();
 }
 
+/** Two-party Harris share of each county (with the current swing). */
+function countyShares(): Map<string, number> {
+  const p = vp, out = new Map<string, number>();
+  for (const [c, ids] of countyPids) {
+    let d = 0, t = 0;
+    for (const i of ids) { const tp = p.dem[i] + p.rep[i]; if (tp > 0 && !Number.isNaN(shares[i])) { d += shares[i] * tp; t += tp; } }
+    out.set(c, t > 0 ? d / t : NaN);
+  }
+  return out;
+}
+
 // ------------------------------------------------------------------ panels
 
 function renderPlanNote() {
   const note = $("plan-note");
-  if (view === "precincts") {
+  if (isRaw(view)) {
     note.innerHTML = "";
     return;
   }
@@ -922,7 +946,7 @@ const METRICS: MetricRow[] = [
 ];
 
 function renderPlanSection() {
-  if (view === "precincts") return;
+  if (isRaw(view)) return;
   const ch = data.enacted[view];
   if (drawing) {
     renderSeatHero(ch.seats);
@@ -1057,6 +1081,13 @@ function renderSeatHero(seats: number) {
     <div class="hero-caption">${esc(which)}${esc(credit)} · ${esc(at)}</div>`;
 }
 
+/** The county setting's split limit, in words. */
+function countyLimitText(meta: { county_split_cap: number; min_county_splits: number }): string {
+  return meta.county_split_cap === 0
+    ? "Counties kept whole: no county may be split (maps with whole counties exist for this chamber)."
+    : `At most ${meta.county_split_cap} county splits: 25% above the fewest any map has (${meta.min_county_splits}).`;
+}
+
 function renderOptimizedControls(show: boolean) {
   $("optimized-box").hidden = !show;
   if (!show || !optimized) return;
@@ -1099,15 +1130,18 @@ function renderOptimizedControls(show: boolean) {
   for (const b of document.querySelectorAll<HTMLButtonElement>("#county-buttons button")) {
     b.setAttribute("aria-checked", String((b.dataset.county === "1") === c.county));
     if (b.dataset.county === "1") {
-      b.title = `At most ${meta.county_split_cap} county splits (the fewest found is ${meta.min_county_splits})`;
+      b.title = countyLimitText(meta);
     }
   }
+  const cn = $("county-note");
+  cn.hidden = !(gerry && c.county);
+  cn.textContent = countyLimitText(meta);
   const e = optIndex >= 0 ? meta.plans[optIndex] : null;
   let line = "", tip = "";
   if (gerry && e) {
     const bound = Object.entries(meta.vote_bound[c.target]).find(([k]) => Math.abs(Number(k) - c.margin) < 1e-9)?.[1] ?? "?";
     line = `${e.wins} ${c.target === "rep" ? "R" : "D"} seats${byMargin(c.margin)}` +
-      (typeof bound === "number" ? `, ${bound > (e.wins ?? 0) ? `${bound} theoretically possible` : "the most possible"} ${info(
+      (typeof bound === "number" ? `, ${bound > (e.wins ?? 0) ? `theoretical maximum ${bound}` : "the theoretical maximum"} ${info(
         `The most seats the precinct votes allow if district shapes didn't matter: the party's best precincts grouped ` +
         `into equal-population districts. How concentrated its voters are (e.g. packed into cities) decides how close ` +
         `a real map can get. The displayed map is the best found so far, not a proven optimum.`, "About the seat limit")}` : "");
@@ -1210,8 +1244,8 @@ function onHover(e: MapLayerMouseEvent) {
   map.getCanvas().style.cursor = "default";
   const assign = currentAssignment();
   let html: string;
-  if (drawing && assign && colorBy !== "precinct" && assign[pid]) {
-    // while drawing, colored by district: the whole district under the cursor and its vote totals
+  if (drawing && assign && colorBy === "partisan" && assign[pid]) {
+    // while drawing, colored by Harris share by district: the whole district under the cursor and its vote totals
     const d = assign[pid], dr = drawings.get(view)!, p = data.precincts;
     setHoverPrecinct(null);
     const ids: number[] = [];
@@ -1238,7 +1272,7 @@ function onHover(e: MapLayerMouseEvent) {
         <span>District</span><span>${d ? d : "unassigned"}</span></div>` + (d ? (() => {
         const s = drawStats(d);
         return `<div class="muted tt-note">District ${d}: ${int(s.pop)} people (${signedPct(s.dev)})` +
-          `${Number.isNaN(s.share) ? "" : `, Harris ${pct(s.share)}`}. Right-click to paint with it.</div>`;
+          `${Number.isNaN(s.share) ? "" : `, ${marginLabel(s.share)}`}. Right-click to paint with it.</div>`;
       })() : "");
   } else if (assign && result) {
     const ch = data.enacted[view];
@@ -1260,6 +1294,22 @@ function onHover(e: MapLayerMouseEvent) {
         <span>Population</span><span>${int(result.pop[d])}</span>
         <span>Competitive</span><span>${share >= COMPETITIVE_LO && share <= COMPETITIVE_HI ? "yes (45–55%)" : "no"}</span>
         ${shiftRows(members)}
+      </div>`;
+  } else if (view === "counties") {
+    const p = vp, c = p.county[pid], ids = countyPids.get(c) ?? [pid];
+    setHighlight([]);
+    setHoverPrecinct(null);
+    setLit(`c${c}`, () => ids);
+    let dem = 0, rep = 0, total = 0, pop = 0;
+    for (const i of ids) { dem += p.dem[i]; rep += p.rep[i]; total += p.total[i]; pop += p.pop[i]; }
+    const sh = countyShares().get(c) ?? NaN, tp = dem + rep;
+    html = `
+      <div class="tt-title">${esc(p.county_names[c] ?? c)}</div>
+      ${swing && tp > 0 && !Number.isNaN(sh) ? voteRows(sh * tp, (1 - sh) * tp, total, true) : voteRows(dem, rep, total, false)}
+      <div class="tt-grid">
+        <span>All candidates</span><span>${int(total)} votes</span>
+        <span>Population</span><span>${int(pop)}</span>
+        ${shiftRows(ids)}
       </div>`;
   } else {
     setHighlight([]);
@@ -1346,7 +1396,7 @@ function ensureDrawing(v: string, init?: ArrayLike<number>) {
 function setDrawMode(on: boolean) {
   if (on && !STATE) return;
   if (on === drawing) return;
-  const startFrom = on && view !== "precincts" ? viewAssignment(view) : undefined;
+  const startFrom = on && !isRaw(view) ? viewAssignment(view) : undefined;
   if (on && electionId !== BASE_ELECTION) void setElection(BASE_ELECTION); // Draw compares maps on 2024 votes
   drawing = on;
   $<HTMLSelectElement>("election").disabled = on;
@@ -1359,7 +1409,7 @@ function setDrawMode(on: boolean) {
   if (!on) $("draw-chip").hidden = true;
   placeUserMapsButton();
   if (on) {
-    const v = view === "precincts" ? Object.keys(data.enacted)[0] : view;
+    const v = isRaw(view) ? Object.keys(data.enacted)[0] : view;
     ensureDrawing(v, startFrom);
     shownColor = new Int32Array(data.precincts.n).fill(-2);
     distColors = new Int32Array(0);
@@ -1435,14 +1485,14 @@ function renderDrawPanel() {
       <td><span class="sw" style="background:${swatch(k)}"></span>${k}</td>
       <td>${int(dr.pop[k])}</td>
       <td class="${devBad ? "warn" : ""}">${empty ? "" : signedPct(dev)}</td>
-      <td style="color:${Number.isNaN(sh) ? "inherit" : sh > 0.5 ? DEM : REP}">${Number.isNaN(sh) ? "" : pct(sh)}</td>
+      <td style="color:${Number.isNaN(sh) ? "inherit" : sh > 0.5 ? DEM : REP}">${Number.isNaN(sh) ? "" : marginLabel(sh)}</td>
       <td class="${empty ? "empty" : split ? "warn" : "detached"}" title="${split ? "Not contiguous" : detached[k] ? "Parts of the same landmass joined only across open water" : ""}">${warn}</td></tr>`);
   }
   rows.push(`<tr class="row${selDistrict === 0 ? " sel" : ""}" data-d="0">
     <td><span class="sw" style="background:${UNASSIGNED_COLOR}"></span>Unassigned</td>
     <td>${int(dr.pop[0])}</td><td></td><td></td><td class="muted">${dr.count[0] ? int(dr.count[0]) + " precincts" : "eraser"}</td></tr>`);
   $("draw-table").innerHTML = `<table>
-    <thead><tr><th>District</th><th>Population</th><th>Deviation</th><th>Harris</th><th></th></tr></thead>
+    <thead><tr><th>District</th><th>Population</th><th>Deviation</th><th>Margin</th><th></th></tr></thead>
     <tbody>${rows.join("")}</tbody></table>`;
   $("draw-status").innerHTML =
     (dr.count[0] ? `${int(dr.count[0])} precincts (${int(dr.pop[0])} people) unassigned. ` : "Every precinct is assigned. ") +
@@ -1510,7 +1560,7 @@ function renderDrawChip() {
   const tol = ensemble?.stats.pop_tolerance ?? (view === "congress" ? 0.01 : 0.05);
   chip.innerHTML = `<span><span class="sw" style="background:${DISTRICT_PALETTE[distColors[selDistrict] ?? 0]}"></span><b>District ${selDistrict}</b></span>` +
     `<span>${int(s.pop)} <span class="${Math.abs(s.dev) > tol ? "warn" : "muted"}">${s.count ? signedPct(s.dev) : "empty"}</span></span>` +
-    (Number.isNaN(s.share) ? "" : `<span style="color:${s.share > 0.5 ? DEM : REP}"><b>Harris ${pct(s.share)}</b></span>`) +
+    (Number.isNaN(s.share) ? "" : `<span style="color:${s.share > 0.5 ? DEM : REP}"><b>${marginLabel(s.share)}</b></span>`) +
     (s.pieces > 1 ? `<span class="warn">⚠ ${s.pieces} pieces</span>` : "") +
     `<span class="muted">right-click: pick · [ ]: cycle</span>`;
 }
@@ -1774,7 +1824,7 @@ function showSubmissionNotice(settings: UsedSetting[], before: Standing[]) {
     (!settings.length && !close.length && !missed.length ? "<p>Another map ranks higher in every setting.</p>" : "");
   $("notice-body").insertAdjacentHTML("beforeend", settings.length || close.length
     ? `<p class="muted">A quick optimization starting from your map is now running in the background (a few minutes) ` +
-      `for the settings it came close in. Any setting where it finds a better map will show "based on" your name.` +
+      `for the settings it won or came close in. Any setting where it finds a better map will show "based on" your name.` +
       (settings.length ? "" : " If it finds none, your map isn't kept.") + `</p>`
     : `<p class="muted">Your map isn't close to the site's maps in any setting, so it isn't kept and no follow-up ` +
       `optimization runs.</p>`);
@@ -2243,13 +2293,13 @@ function wireDrawMap() {
 function buildViewButtons() {
   const box = $("view-buttons");
   box.innerHTML = "";
-  // the first chamber (U.S. House) gets the full-width button on top; the rest share the row below
+  // results (precincts, counties) on the top row; the chambers side by side below
   const chambers = Object.entries(data.enacted).map(([k, c]) => [k, c.label] as [View, string]);
   const unit = data.precincts.unit_label ?? "precinct";
-  const views: [View, string][] = [chambers[0], ["precincts", `${unit[0].toUpperCase()}${unit.slice(1)}s`], ...chambers.slice(1)];
+  const views: [View, string][] = [["precincts", `${unit[0].toUpperCase()}${unit.slice(1)}s`], ["counties", "Counties"], ...chambers];
   for (const [key, label] of views) {
     const b = document.createElement("button");
-    if (key === chambers[0][0]) b.classList.add("wide");
+    if (isRaw(key)) b.classList.add("half");
     b.type = "button";
     b.setAttribute("role", "radio");
     b.dataset.view = key;

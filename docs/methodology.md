@@ -11,6 +11,10 @@ page; tooltips on the site stay short and point here.
 - **Population:** 2020 Census, by block.
 - **Precincts:** each precinct is rebuilt from the Census blocks inside it, so precincts tile the land exactly. Small
   inland water (up to 5 km²) belongs to the precincts around it; larger water is open.
+- **Precincts in several pieces:** rebuilding precincts from blocks can leave a precinct in separate pieces. Empty
+  pieces that touch other precincts go to the neighbor they share the most border with. A remaining piece across
+  water from its precinct's main part (where most residents live) makes connections through it count as water
+  connections; a piece cut off by other precincts' land may never be what holds a district together.
 - **Enacted maps:** the plans in force for the 2026 elections, from Census block equivalency files or the state's own
   files. A precinct split by an enacted line goes to the district holding most of its residents.
 - Sources per state: `DATA_SOURCES.md`.
@@ -22,6 +26,9 @@ page; tooltips on the site stay short and point here.
   polishing step lowers the average deviation where it can without changing anything else.
 - **Contiguity:** each state's own rule. Districts connect over land; across water only where the state allows it
   (within 2 km, or the links the enacted plans themselves use, e.g. islands). Touching at a corner does not count.
+- **No crossing water connections:** two districts may not each depend on water links that cross each other (a
+  district's water connection is needed if the district falls apart without it; if every link that could provide it
+  crosses a needed link of another district, the map is not allowed).
 - **Not modeled:** the Voting Rights Act, communities of interest, incumbents, and most state-specific criteria.
   These maps show what the numbers allow, not legally viable plans.
 
@@ -32,7 +39,7 @@ page; tooltips on the site stay short and point here.
 - **In reach:** each district counts by its chance of being won, on a normal curve with a 2-point spread: 75% its
   chance in a 5-point better year, 25% its chance today. A district at 50% counts about 0.80, at 52% about 0.95, at
   55% essentially 1. The sum is rounded to whole seats for ranking; what is left over is part of the tie-breaker.
-- **Seat limit ("theoretically possible"):** the most seats the precinct votes allow if district shapes didn't matter:
+- **Seat limit ("theoretical maximum"):** the most seats the precinct votes allow if district shapes didn't matter:
   k seats are only possible if the party's best precincts (most margin per resident), enough to fill k districts,
   still clear the margin together. How concentrated a party's voters are decides how close a real map can get.
 
@@ -51,6 +58,13 @@ page; tooltips on the site stay short and point here.
 - **The most compact map known** is the best of: our own compact searches, weighted Voronoi maps (below), the
   BDistricting plan for the chamber (bdistricting.com, Brian Olson; CC BY-SA 3.0), and every other map found,
   all polished for compactness.
+
+## Keeping counties whole
+
+- In the county setting, a map may split at most ⌈1.25 × the fewest splits found⌉ counties (so none where whole-county plans exist), counting a
+  county divided among n districts as n − 1 splits. No state we cover sets a numeric limit for these chambers
+  (North Carolina's legislative Whole County Provisions minimize splits within county clusters rather than cap
+  them), so the cap is relative to the most county-respecting map known.
 
 ## Ranking maps within a setting
 

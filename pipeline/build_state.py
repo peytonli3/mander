@@ -750,9 +750,20 @@ def main(code):
         n = len(prec)
     if st.get("estimated_all"):  # every unit's votes include an allocated share (Alaska early/absentee ballots)
         estimated = list(range(n))
+    block_pts = block_pop = None
     if st.get("precinct_shapes") == "blocks":
         prec, inland_water = shapes_from_blocks(prec, blocks, bl, log, fill_holes=st.get("fill_holes", False),
                                                 water_max_km2=st.get("inland_water_km2", 0.0))
+        # precincts in several pieces (precinct_pieces.py): empty pieces touching other precincts go to their
+        # longest-bordered neighbor, then the shapes are rebuilt
+        from precinct_pieces import merge_empty_pieces
+        block_pts = shapely.point_on_surface(blocks.geometry.values)
+        block_pop = bl.POP20.values.astype(float)
+        pid_new = bl.pid.values.astype(np.int64).copy()
+        if merge_empty_pieces(prec.geometry.values, block_pts, block_pop, pid_new, log):
+            bl["pid"] = pid_new
+            prec, inland_water = shapes_from_blocks(prec, blocks, bl, log, fill_holes=st.get("fill_holes", False),
+                                                    water_max_km2=st.get("inland_water_km2", 0.0))
     pop = bl.groupby("pid").POP20.sum().reindex(range(n), fill_value=0).values.astype(int)
     prec["pop"] = pop
     prec["area"] = shapely.area(prec.geometry.values)
@@ -880,6 +891,26 @@ def main(code):
     (web / "graph.json").write_text(json.dumps([[a, b, round(l, 1)] for a, b, l in edges], separators=(",", ":")))
     # boundaries through water (indices into graph.json): drawn as district lines, but a district joined only
     # through them still counts as crossing water
+    piece_land, piece_links = [], {}
+    if block_pts is not None:
+        # connections through a precinct's extra piece: across water -> a water connection (gap = its segment for
+        # the crossing rule); through other precincts' land -> a district may not rely on it (listed for monitoring)
+        from precinct_pieces import classify_pieces, edge_flags
+        classes = classify_pieces(prec.geometry.values, block_pts, block_pop, bl.pid.values.astype(np.int64))
+        flags = edge_flags(edges, prec.geometry.values, classes)
+        for e, (kind, seg) in sorted(flags.items()):
+            a_, b_, _ = edges[e]
+            if kind == "water":
+                water_ids = sorted(set(water_ids) | {e})
+                piece_links[str(e)] = [list(c) for c in seg.coords]
+            else:
+                piece_land.append(e)
+            log(f"      precinct piece link ({kind}): {prec.geoid.iat[a_]} - {prec.geoid.iat[b_]}")
+        log(f"precinct pieces: {len(classes)} precincts in several pieces; {sum(1 for k, _ in flags.values() if k == 'water')} "
+            f"connections through a piece across water (water links), {len(piece_land)} through a separate land piece "
+            f"(districts may not rely on these)")
+    (web / "piece_land_edges.json").write_text(json.dumps(piece_land))
+    (web / "piece_links.json").write_text(json.dumps(piece_links))
     (web / "water_edges.json").write_text(json.dumps(water_ids))
     enacted_json = {
         ch: {"label": c["label"], "seats": c["seats"], "plan": c["plan"], "enacted": c["enacted"],

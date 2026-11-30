@@ -583,11 +583,18 @@ def assemble(code, chamber, cands, prop, out_dir, meta_extra, prov=None):
     if prop[0] is not None:
         cands["proportional"].insert(0, prop[0])
     prop_info = prop[1]
+    # no two districts may rely on crossing water links (water_cross.py)
+    from water_cross import crossing_pairs, piece_land_edges, violations
+    from precinct_pieces import piece_land_violations
+    crosses = crossing_pairs(code, edges, np.asarray(ctx.land, bool))
+    piece_land = piece_land_edges(code)  # districts may not rely on a precinct's separate land piece
     for name, pool in cands.items():  # only valid plans compete; identical plans count once
         seen, keep = set(), []
         for pl in pool:
             h = np.asarray(pl, dtype=np.uint16).tobytes()
-            if h not in seen and _valid(pl, g, seats, tol):
+            if h not in seen and _valid(pl, g, seats, tol) and \
+                    not violations(np.asarray(pl, dtype=np.int64), ctx.ea, ctx.eb, np.asarray(ctx.land, bool), crosses) and \
+                    not piece_land_violations(pl, ctx.ea, ctx.eb, piece_land):
                 seen.add(h)
                 keep.append(pl)
         pool[:] = keep
@@ -836,8 +843,8 @@ def attribute(code, chamber, entries, plans, pop, seats, prov, close=0.05):
 
 def closest_settings(code, chamber, plan, target, cfg, ctx, seats, web):
     """{margin: highest floor level to sweep} for the gerrymander settings (party `target`, counties ignored) that
-    `plan` doesn't hold but is close to (cfg "submission_followup"): at most `seats` margin seats short, or tied on
-    margin seats but short on total seats, or tied on both with a tie-breaker gap of at most `value`."""
+    `plan` holds, or doesn't hold but is close to (cfg "submission_followup"): at most `seats` margin seats short, or
+    tied on margin seats but short on total seats, or tied on both with a tie-breaker gap of at most `value`."""
     th = cfg.get("submission_followup", {"seats": 1, "value": 0.05})
     meta = json.loads((web / f"optimized_{chamber}.json").read_text())
     with gzip.open(web / f"optimized_{chamber}.bin.gz") as fh:
@@ -857,7 +864,10 @@ def closest_settings(code, chamber, plan, target, cfg, ctx, seats, web):
         best = gerry_key(bs, target, e["margin"], polsby_popper(b, seats, ctx), tw, water_crossings(b, seats, ctx))
         mine = gerry_key(share, target, e["margin"], pp, tw, cross)
         if mine[:3] >= best[:3]:
-            continue  # already holds it (or ties)
+            # it holds (or ties) this setting: search from it too, a quick run can often still improve a winner
+            level = levels.index(e["pp_floor"]) if e["pp_floor"] in levels else 0
+            gaps.append((e["margin"], level))
+            continue
         seat_gap, total_gap, value_gap = best[0] - mine[0], best[1] - mine[1], best[2] - mine[2]
         close = (seat_gap > 0 and seat_gap <= th["seats"]) or (seat_gap == 0 and total_gap > 0) or \
             (seat_gap == 0 and total_gap == 0 and value_gap <= th["value"])

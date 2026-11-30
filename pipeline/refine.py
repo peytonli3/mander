@@ -31,6 +31,19 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
 from metrics import PlanContext, first_level, gerry_key, compactness, second_level, tidy_from_meta  # noqa: E402
+from water_cross import crossing_pairs, violations  # noqa: E402
+
+data_crosses = []  # [(crossing pairs, edge ends a/b and land mask in graph.json order, piece land edges)], set in main
+
+
+def rule_breaks(plan):
+    """Hard-rule breaks of a plan: districts relying on crossing water connections or on a precinct's separate
+    land piece (water_cross.py, precinct_pieces.py). Edge indices are graph.json's."""
+    if not data_crosses:
+        return 0
+    crosses, ea_g, eb_g, land_g, piece_land = data_crosses[0]
+    from precinct_pieces import piece_land_violations
+    return violations(plan, ea_g, eb_g, land_g, crosses) + piece_land_violations(plan, ea_g, eb_g, piece_land)
 from states import STATES  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -233,6 +246,12 @@ def peninsulas(a, seats, target, margin, floor, cap, tol, tidy, data, seconds, r
             return None, None
         return key(b), b
 
+    def key_wc(b):  # hard rules first: no crossing water connections, no reliance on a precinct's separate land piece
+        k0 = key(b)
+        if k0 is None or not data_crosses:
+            return k0
+        return (-rule_breaks(b),) + tuple(k0)
+    key_raw, key = key, key_wc
     cur = key(a)
     if cur is None:
         return a, 0, 0
@@ -565,6 +584,17 @@ def refine_one(job):
                         if r is not None and r[0] > 1e-12:
                             heapq.heappush(heap, (-r[0], u, dst, int(ver[b[u]]), int(ver[dst])))
 
+        wc = bool(data_crosses)
+
+        def wc_count(plan, u=None, dst=None):
+            if u is None:
+                return rule_breaks(plan)
+            src = plan[u]
+            plan[u] = dst
+            v = rule_breaks(plan)
+            plan[u] = src
+            return v
+        wc_now = [wc_count(b) if wc else 0]
         border = [u for u in range(n) if any(b[v] != b[u] for v in land[u])]
         heap = []
         push_moves(heap, border)
@@ -585,6 +615,8 @@ def refine_one(job):
                 continue
             if not (connected_without(src, u) and land_connected_without(src, u)):
                 continue
+            if wc and wc_count(b, u, dst) > wc_now[0]:
+                continue  # would make two districts rely on crossing water links
             r = delta(u, dst)
             if r is None or r[0] <= 1e-12:
                 continue
@@ -599,6 +631,8 @@ def refine_one(job):
             spl = int(np.maximum(pres - 1, 0).sum())
             cur = score(Db, Vb, Ab, pb, tidy_w)[0]
             ver[src] += 1; ver[dst] += 1
+            if wc:
+                wc_now[0] = wc_count(b)
             rescanned = False
             push_moves(heap, [u] + [v for v in land[u]])
         return b
@@ -728,6 +762,10 @@ def main():
             land[u].append(v)
             land[v].append(u)
     data = (nbrs, elen_of, ctx.area, ctx.outer, np.array(p["pop"], float), ctx.dem, ctx.tp, ctx.county, ctx.n_counties, land)
+    from water_cross import piece_land_edges
+    _cr, _pl = crossing_pairs(a.state, edges, np.asarray(ctx.land, bool)), piece_land_edges(a.state)
+    if _cr or _pl:
+        data_crosses.append((_cr, ctx.ea, ctx.eb, np.asarray(ctx.land, bool), _pl))
     src = a.src or web
     meta = json.loads((src / f"optimized_{a.chamber}.json").read_text())
     with gzip.open(src / f"optimized_{a.chamber}.bin.gz") as f:

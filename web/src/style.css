@@ -59,7 +59,8 @@ header { padding-bottom: 12px; }
 }
 .seg button:hover { background: var(--surface-2); }
 .seg button.wide { flex-basis: 100%; font-weight: 600; }
-#view-buttons button:not(.wide) { flex: 1 1 0; }
+#view-buttons button:not(.wide):not(.half) { flex: 1 1 0; }
+#view-buttons button.half { flex: 1 1 calc(50% - 4px); }
 .seg button:disabled { color: var(--ink-3); cursor: default; background: var(--surface); }
 .seg button[aria-checked="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
 
@@ -171,7 +172,7 @@ footer a { color: inherit; }
 .tabs { margin-top: 10px; }
 .tabs button { flex: 1 1 0; }
 .tabs button[aria-selected="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
-#panel.drawing #view-buttons button[data-view="precincts"] { display: none; }
+#panel.drawing #view-buttons button[data-view="precincts"], #panel.drawing #view-buttons button[data-view="counties"] { display: none; }
 .check { display: flex; gap: 6px; align-items: center; margin: 6px 0 2px; color: var(--ink-2); }
 #brush { width: 100%; margin-top: 8px; }
 .draw-actions { margin-top: 12px; }

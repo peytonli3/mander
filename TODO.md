@@ -26,7 +26,7 @@ Open work, roughly in priority order within each section. Done items are removed
 - **Open the PR** into `main` once the re-polish is committed.
 
 - **Order of work:** Voronoi/BDistricting/county starts (PA re-run after the others) -> levels re-set (user OK) ->
-  re-select every chamber -> population equalizing -> random-plan restats -> re-optimize the existing maps with
+  re-select every chamber -> population equalizing -> random-plan restats -> second search passes for WI and CT (`queue_wict.sh`) -> re-optimize the existing maps with
   the current optimizers (`queue_repolish.sh`: short Rust search from every served map, precinct-level polish,
   merge) -> on the user's go-ahead: Florida (full process), then Michigan and Washington.
 - **Compactness levels after the Voronoi maps** (queued): one set of level percentages for every state, chosen so the
@@ -62,6 +62,13 @@ Open work, roughly in priority order within each section. Done items are removed
   (mid-decade redraws, court orders); record both in `pipeline/states.py` and `DATA_SOURCES.md`.
 
 ## Data quality
+
+- **Next rebuild of every block-built state** (NY, PA, MA, ME, WI, CT, MI, WA, HI, AK; Florida at its first build):
+  precincts in several pieces (precinct_pieces.py) -- empty pieces touching other precincts merge into their
+  longest-bordered neighbor; connections through a piece across water become water connections (crossing rule uses
+  the gap); connections through a separate land piece are listed in the build log, and districts may not rely on
+  them. Then re-select and re-optimize the state's maps (graph and shapes change). NY test (before merging): 269
+  such connections, 53 across water and 216 through land pieces.
 
 - **Maine ward results.** Statewide data is by town only; the 2024 presidential results by ward for Portland,
   Lewiston, Bangor, Augusta (and Auburn, South Portland, Biddeford, Westbrook, Saco, Waterville) would replace
