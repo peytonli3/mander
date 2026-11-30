@@ -68,9 +68,10 @@ STATES = {
             # state; not for In reach, whose own term rewards safety); detached pieces ("water"); and for In reach the
             # win-chance count beyond its rounded seat level ("reach", per seat). Below the seat levels the
             # tie-breaker is squeezed into (0, 1).
-            # compactness counts in full up to 75% of the chamber's most compact map, then at a tenth of its weight, so
-            # among maps that are compact enough, safety decides (small delegations especially)
-            "tidy_weights": {"safety": 0.1, "pp_mean": 3.0, "pp_cap_fraction": 0.75, "pp_cap_slope": 0.1,
+            # compactness counts in full up to 30% of the chamber's most compact map, then at a tenth of its weight, so
+            # among maps that are compact enough, safety decides; settings that need compact maps use the 50/70/90%
+            # levels instead (was 75% until 2026-11-30)
+            "tidy_weights": {"safety": 0.1, "pp_mean": 3.0, "pp_cap_fraction": 0.3, "pp_cap_slope": 0.1,
                              "pp_min": 0.0, "pp_all": 0.0, "reach": 1.0,
                              "water": 0.2, "water_cap": 2.0, "water_cap_min": 30},
             # near-optimal alternatives kept per gerrymander setting (the viewer's "1 of N" arrows): same seats,

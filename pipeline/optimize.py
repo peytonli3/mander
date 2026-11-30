@@ -529,6 +529,17 @@ def archive_plans(code, chamber, plans, credits=None):
     return len(new)
 
 
+def first_seen(code, chamber):
+    """{map hash: ISO time the map was first served} (data/archive/<STATE>/<chamber>/first_seen.json)."""
+    f = ARCHIVE / code / chamber / "first_seen.json"
+    return json.loads(f.read_text()) if f.exists() else {}
+
+
+def map_hash(plan):
+    import hashlib
+    return hashlib.sha1(_canonical(plan)).hexdigest()
+
+
 def valid_plans(plans, edges, pop, seats, tol):
     """Plans that meet the current rules: every district present, contiguous in the graph, within tolerance."""
     ea = np.array([e[0] for e in edges], dtype=np.int64)
@@ -739,6 +750,13 @@ def assemble(code, chamber, cands, prop, out_dir, meta_extra, prov=None):
     plans = relabel_like(plans, enacted, p["pop"], seats).astype(np.uint8)
     validate(plans, g, seats, tol, chamber)
     added = archive_plans(code, chamber, plans, [e.get("author") or e.get("based_on") for e in entries])
+    # when each served map first went on the site (shown in the viewer's developer mode)
+    seen = first_seen(code, chamber)
+    now = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+    for e, pl in zip(entries, plans):
+        e["served_since"] = seen.setdefault(map_hash(pl), now)
+    (ARCHIVE / code / chamber).mkdir(parents=True, exist_ok=True)
+    (ARCHIVE / code / chamber / "first_seen.json").write_text(json.dumps(seen))
     if added:
         print(f"[{chamber}] archived {added} new maps", flush=True)
     m = metrics_json(plan_metrics(plans, seats, ctx))

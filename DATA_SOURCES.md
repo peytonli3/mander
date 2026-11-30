@@ -168,6 +168,19 @@ Configured in `pipeline/states.py`; each gets a full section here once built and
   (RCW 44.05.090 allows ferry contiguity).
 - **Wisconsin, Hawaii:** standard sources (cd118; Wisconsin legislature sldu24/sldl24, Hawaii 2022 files).
 
+## Reference maps and geography used by the pipeline
+
+- **BDistricting** (Brian Olson, https://bdistricting.com/2020/), 2020 neutral compact plans per chamber,
+  `https://bdistricting.com/2020/<ST>_<Chamber>/solution.zip` (block assignment CSV, districts numbered from 0).
+  CC BY-SA 3.0. Snapped to the map's precincts (majority population per precinct) and used as a starting point for
+  compact maps (`data/build/<ST>/bdistricting_<chamber>.npy`); maps derived from it are credited.
+- **Census coastline** (`tl_2020_us_coastline.zip`, https://www2.census.gov/geo/tiger/TIGER2020/COASTLINE/), saved as
+  `data/raw/US/coastline.zip`: tells ocean (and water joined to it) from inland water for drawing district lines
+  through lakes (display only). The Great Lakes, Lake Champlain, Lake Pontchartrain, Lake Winnebago, the Great Salt
+  Lake, Lake Okeechobee and Lake St. Clair stay open like the ocean.
+- **Census water blocks** (from each state's `blocks.zip`): inland water up to 5 km² belongs to the precincts around
+  it; larger water is open.
+
 ## States not yet built: plans in force for 2026 (research 2026-11-29)
 
 Planning notes for the states after Washington, alphabetically. Each state still gets its contiguity law and
@@ -259,6 +272,45 @@ presidential results. Built by `pipeline/elections.py <STATE> <id>`, which write
 | NC | U.S. Senate 2026 (Cooper–Whatley) | NC State Board of Elections, `results_pct_20261103.zip` (https://s3.amazonaws.com/dl.ncsbe.gov/ENRS/2026_11_03/results_pct_20261103.zip; file dated 2026-11-13); precinct polygons `SBE_PRECINCTS_20260824.zip` (https://s3.amazonaws.com/dl.ncsbe.gov/ShapeFiles/Precinct/) | 34 counties report early votes (and some mail and provisional ballots) by early-voting site: 1,178,342 of 4,222,304 votes, allocated to their county's precincts (reported share plus a uniform shift, exact county totals). Votes then split over Census blocks by population and summed into the map's 2024 precincts. One precinct without a polygon (Henderson "CV", 440 votes) is shared over its county. Totals match the certified statewide counts (Cooper 2,480,640, Whatley 1,648,870). Replace with the precinct-sorted file (`results_precinct_sort`) when the Board publishes it. |
 | MA | U.S. Senate 2026 (Markey–Deaton) | Secretary of the Commonwealth, https://electionstats.state.ma.us/elections/view/173531/ (precinct CSV) | Massachusetts counts every ballot in its home precinct; precincts join the map's by town, ward and precinct. Sub-precincts ("13A", Chicopee "6AN") fold into their precinct; Boston 1-15 (new) is shared over Ward 1, Newburyport 1-P over its ward. Total excludes blanks (2,698,238). |
 | ME | U.S. Senate 2026 (Jackson–Collins) | Maine Secretary of State, "US Senate - FINAL.xlsx" (town tabulation, saved by hand to `data/raw/ME/2026/us_senate_2026.xlsx`; the site refuses automated downloads) | First-choice votes (the race ended in round one). The map's units are AP reporting units (towns with the townships that vote in them), so each row joins the unit of its lead town ("Ashland/T11 R4 WELS" → Ashland) by name within its county; 17 townships, plantations and tribal voting districts that AP files under another code are paired by hand (`me_sen2026`). Towns split by district lines share their votes over their parts by 2024 votes. Overseas ballots (4,823, statewide only) and two rows with no unit (T22 MD, Moxie Gore: 12 votes) are allocated statewide. Totals match the state's (Jackson 379,629, Collins 338,596). |
+
+
+### President 2020 (all built states)
+
+Built by `pipeline/elections.py <STATE> pres2020`; shown as "President 2020" (Biden–Trump).
+
+- **Main source:** The New York Times (The Upshot), 2020 precinct-level presidential results,
+  https://github.com/TheUpshot/presidential-precinct-map-2020, national file
+  `precincts-with-results.geojson.gz` (https://int.nyt.com/newsgraphics/elections/map-data/2020/national/), saved as
+  `data/raw/US/nyt_precincts_2020.geojson.gz`. MIT license (credit: The Upshot). Their precinct shapes are mostly
+  generated from voter-file points, so votes go through Census blocks (each source precinct's votes spread over the
+  blocks whose center lies in it, by population, then summed into the map's precincts). Maine and Connecticut are by
+  town. Per the NYT notes, about 0.01% of rows couldn't be joined to a shape, and counties reporting absentee ballots
+  only countywide are left out.
+- **Fallback where the NYT data is missing or incomplete:** Voting and Election Science Team (VEST), 2020
+  Precinct-Level Election Results, Harvard Dataverse, https://doi.org/10.7910/DVN/K7760H (CC BY 4.0), files
+  `ak_2020.zip` and `mi_2020.zip` saved in `data/raw/US/vest2020/`. VEST places votes reported for a district or
+  county as a whole into precincts, so its totals match the certified results.
+  - Alaska: the NYT doesn't map it (absentee, early and questioned ballots are reported by House district).
+  - Michigan: the NYT flags its data as incomplete.
+- **Small precincts holding no block center** (49 in New York City): their votes go to the nearest map precinct.
+- **Maine:** the NYT town file is 8,046 votes short of the certified count (most likely statewide overseas
+  ballots); the difference (Biden 5,406, Trump 2,294, others 346) is spread over the towns with one uniform shift
+  so the statewide totals match the Maine Secretary of State's certified results (Biden 435,072, Trump 360,737,
+  819,461 votes).
+
+| state | source | Biden / Trump vs certified |
+|---|---|---|
+| AK | VEST | exact |
+| HI | NYT | exact |
+| MA | NYT | exact (Biden −1) |
+| ME | NYT + statewide allocation | exact |
+| MI | VEST | +6 / +12 |
+| PA | NYT | +57 / −31 |
+| WA | NYT | −173 / −130 |
+| CT | NYT | −151 / exact |
+| NY | NYT | about −4,700 / −3,400 (0.09%) |
+| WI | NYT | about −2,000 / −2,300 (0.13%) |
+| NC | NYT | about −3,800 / −4,500 (0.15%) |
 
 Not yet available (checked 2026-11-29):
 - **Pennsylvania governor 2026 (Shapiro–Garrity):** no statewide precinct file; the Department of State publishes

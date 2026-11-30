@@ -752,7 +752,8 @@ function setView(v: View) {
   if (!map?.getSource(SRC)) return; // map not ready; the load handler calls setView again
   if (drawing && isRaw(v)) { setView(Object.keys(data.enacted)[0]); return; }
   if (drawing) ensureDrawing(v);
-  $("plan-section").hidden = isRaw(v) || drawing;
+  // single-district chambers (e.g. Alaska's at-large U.S. House seat) have no plans to choose
+  $("plan-section").hidden = isRaw(v) || drawing || (data.enacted[v]?.seats ?? 2) < 2;
   applyPrecinctLines();
   $("metrics-section").hidden = isRaw(v);
   ensemble = null;
@@ -941,7 +942,7 @@ const METRICS: MetricRow[] = [
   { label: "Partisan bias at 50%", stat: "bias", value: (r) => r.bias, fmt: (x) => `${signedPts(x)}%`, hint: "Democratic seat share minus 50% after a uniform swing to a tied statewide vote. > 0 favors Democrats.", rel: "percentile" },
   { label: "Competitive districts", stat: "competitive", value: (r) => r.competitive, fmt: (x) => `${Math.round(x)}`, hint: "Districts with a Harris two-party share between 45% and 55%.", rel: "percentile" },
   { label: "Expected seats", stat: "expected_seats", value: (r) => r.expectedSeats, fmt: (x) => x.toFixed(1), hint: "Democratic seats with each district counted by its chance of a Democratic win: a district at 50–50 counts half, one 2 points ahead about 0.84, one 5 points ahead about 0.99.", rel: "percentile" },
-  { label: "Compactness (Polsby–Popper)", stat: "pp_mean", value: (r) => r.ppMean, fmt: (x) => x.toFixed(3), hint: "Polsby–Popper 4π·area/perimeter² (1 = circle), combined as the harmonic mean over districts, so one irregular district pulls it down. Small number: share of the most compact map found.", rel: "best" },
+  { label: "Compactness", stat: "pp_mean", value: (r) => r.ppMean, fmt: (x) => x.toFixed(3), hint: "Average inverse Polsby–Popper over districts (1 = all circles), so one irregular district pulls it down. Small number: share of the most compact map found. Details: Methodology page.", rel: "best" },
   { label: "County splits", stat: "county_splits", value: (r) => r.countySplits, fmt: (x) => `${Math.round(x)}`, hint: "For each county, the number of districts it is divided among, minus one; summed over counties.", rel: "none" },
 ];
 
@@ -994,6 +995,7 @@ function renderPlanSection() {
   }
   renderSeatHero(ch.seats);
   renderMetricsTable(plans);
+  renderServedNote();
   if (!ensemble || !st) {
     $("ensemble-box").hidden = true;
     return;
@@ -1043,6 +1045,18 @@ function renderMetricsTable(plans: [string, PlanResult][]) {
   const metricsTip = "At the 2024 result. Hover a row for its definition. Small numbers: percentile among random plans " +
     "(compactness: share of the most compact map found).";
   $("metrics-info").innerHTML = info(metricsTip, "About the metrics");
+}
+
+/** Developer mode only: when the optimized map on screen first went on the site. */
+function renderServedNote() {
+  const el = $("served-note");
+  const e = import.meta.env.DEV && !drawing && planMode[view] === "optimized" && optimized && optIndex >= 0
+    ? optimized.meta.plans[optIndex] : null;
+  el.hidden = !e?.served_since;
+  if (e?.served_since) {
+    el.textContent = `Dev: on the site since ${new Date(e.served_since).toLocaleString(undefined,
+      { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`;
+  }
 }
 
 /** Big Democratic vs Republican seat numbers for the plan on the map (at the current swing). */
@@ -1106,7 +1120,7 @@ function renderOptimizedControls(show: boolean) {
   slider.value = String(Math.min(c.floorIndex, levels.length - 1));
   const f = levels[Number(slider.value)];
   const best = c.county ? meta.max_pp_county : Math.max(meta.max_pp, meta.max_pp_county);
-  $("pp-floor-label").textContent = f > 0 ? `PP ≥ ${f.toFixed(3)} (${Math.round((f / best) * 100)}%)` : "no limit";
+  $("pp-floor-label").textContent = f > 0 ? `≥ ${Math.round((f / best) * 100)}% of most compact` : "no limit";
   $("pp-floor-max").textContent = `${Math.round((levels[levels.length - 1] / best) * 100)}% of most compact`;
   const margins = new Set(meta.plans.filter((e) => e.kind === "gerrymander").map((e) => e.margin));
   // margins at which no map wins this party a single seat at the current compactness floor and county setting
@@ -1232,9 +1246,9 @@ function shiftRows(ids: Iterable<number>): string {
   for (const i of ids) { d0 += a.dem[i]; r0 += a.rep[i]; d1 += b.dem[i]; r1 += b.rep[i]; }
   if (!(d0 + r0 > 0) || !(d1 + r1 > 0)) return "";
   const dm = ((d1 - r1) / (d1 + r1) - (d0 - r0) / (d0 + r0)) * 100;
-  if (Math.abs(dm) < 0.05) return `<span>Shift since 2024</span><span>none</span>`;
+  if (Math.abs(dm) < 0.05) return `<span>Shift from 2024</span><span>none</span>`;
   const [party, color] = dm > 0 ? ["D", DEM] : ["R", REP];
-  return `<span>Shift since 2024</span><span style="color:${color};font-weight:700">${party}+${Math.abs(dm).toFixed(1)}</span>`;
+  return `<span>Shift from 2024</span><span style="color:${color};font-weight:700">${party}+${Math.abs(dm).toFixed(1)}</span>`;
 }
 
 function onHover(e: MapLayerMouseEvent) {
@@ -1473,27 +1487,35 @@ function renderDrawPanel() {
   const tol = ensemble?.stats.pop_tolerance ?? (view === "congress" ? 0.01 : 0.05);
   const swatch = (k: number) => k === 0 ? UNASSIGNED_COLOR : DISTRICT_PALETTE[distColors[k] ?? 0] ?? "#999";
   const rows: string[] = [];
-  let bad = 0;
+  const pp = evaluatePlan(ctx, dr.assign, n, shares0).pp; // Polsby–Popper per district
+  let bad = 0, invSum = 0, filled = 0;
   for (let k = 1; k <= n; k++) {
     const dev = (dr.pop[k] - ideal) / ideal;
     const tp = dr.dem[k] + dr.rep[k];
     const sh = tp > 0 ? Math.min(1, Math.max(0, dr.dem[k] / tp + swing)) : NaN;
     const devBad = Math.abs(dev) > tol, split = pieces[k] > 1, empty = dr.count[k] === 0;
     if (devBad || split || empty) bad++;
+    if (!empty && pp[k] > 0) { invSum += 1 / pp[k]; filled++; }
     const warn = empty ? "empty" : split ? `⚠ ${pieces[k]} pieces` : detached[k] ? `${detached[k]} detached` : "";
     rows.push(`<tr class="row${k === selDistrict ? " sel" : ""}" data-d="${k}">
       <td><span class="sw" style="background:${swatch(k)}"></span>${k}</td>
       <td>${int(dr.pop[k])}</td>
       <td class="${devBad ? "warn" : ""}">${empty ? "" : signedPct(dev)}</td>
       <td style="color:${Number.isNaN(sh) ? "inherit" : sh > 0.5 ? DEM : REP}">${Number.isNaN(sh) ? "" : marginLabel(sh)}</td>
+      <td>${empty ? "" : pp[k].toFixed(3)}</td>
       <td class="${empty ? "empty" : split ? "warn" : "detached"}" title="${split ? "Not contiguous" : detached[k] ? "Parts of the same landmass joined only across open water" : ""}">${warn}</td></tr>`);
   }
   rows.push(`<tr class="row${selDistrict === 0 ? " sel" : ""}" data-d="0">
     <td><span class="sw" style="background:${UNASSIGNED_COLOR}"></span>Unassigned</td>
-    <td>${int(dr.pop[0])}</td><td></td><td></td><td class="muted">${dr.count[0] ? int(dr.count[0]) + " precincts" : "eraser"}</td></tr>`);
+    <td>${int(dr.pop[0])}</td><td></td><td></td><td></td><td class="muted">${dr.count[0] ? int(dr.count[0]) + " precincts" : "eraser"}</td></tr>`);
+  const overall = filled ? filled / invSum : NaN; // harmonic mean, as the site's compactness score
+  const best = optimized ? Math.max(optimized.meta.max_pp, optimized.meta.max_pp_county) : 0;
+  const overallNote = !Number.isNaN(overall) && best ? ` <span class="muted">(${Math.round((overall / best) * 100)}% of best)</span>` : "";
   $("draw-table").innerHTML = `<table>
-    <thead><tr><th>District</th><th>Population</th><th>Deviation</th><th>Margin</th><th></th></tr></thead>
-    <tbody>${rows.join("")}</tbody></table>`;
+    <thead><tr><th>District</th><th>Population</th><th>Deviation</th><th>Margin</th><th title="Polsby–Popper: 4π·area ÷ perimeter² (1 = circle)">PP</th><th></th></tr></thead>
+    <tbody>${rows.join("")}</tbody>
+    <tfoot><tr><td colspan="4">Compactness${filled < n ? " (drawn districts)" : ""}</td>
+      <td colspan="2" class="overall">${Number.isNaN(overall) ? "" : overall.toFixed(3) + overallNote}</td></tr></tfoot></table>`;
   $("draw-status").innerHTML =
     (dr.count[0] ? `${int(dr.count[0])} precincts (${int(dr.pop[0])} people) unassigned. ` : "Every precinct is assigned. ") +
     (bad ? `${bad} district${bad > 1 ? "s" : ""} need${bad > 1 ? "" : "s"} attention.` : "All districts are contiguous and within " +
@@ -2204,7 +2226,7 @@ function toggleOptimize() {
   const party = target === "dem" ? "D" : "R", by = byMargin(margin);
   const fmtW = (x: number) => (margin < 0 ? x.toFixed(2) : String(x));
   const latest: { score: number; wins: number; steps: number; phase: string }[] = Array.from({ length: nW }, () => ({ score: -Infinity, wins: 0, steps: 0, phase: "" }));
-  const results: { assign: Int32Array; feasible: boolean; steps: number; note: string }[] = [];
+  const results: { assign: Int32Array; feasible: boolean; steps: number; note: string; climbFailed?: { reached: number; wins: number } }[] = [];
   const snapshots: ({ assign: Int32Array; feasible: boolean; steps: number } | null)[] = Array.from({ length: nW }, () => null);
   const errors: string[] = [];
   let finished = 0, lastPreview = 0;
@@ -2213,6 +2235,16 @@ function toggleOptimize() {
     const ranked = results.filter((r) => r.feasible).map((r) => ({ r, k: gerryKey(ctx, r.assign, dr.seats, target, margin, tw) }))
       .filter((x) => x.k.ppMean + 1e-9 >= ppFloor).sort((x, y) => compareKeys(y.k, x.k));
     const steps = results.reduce((s, r) => s + r.steps, 0);
+    const climbs = results.filter((r) => r.climbFailed);
+    if (!ranked.length && climbs.length && climbs.length === results.length) {
+      finishOptimizing(null);
+      const reached = Math.max(...climbs.map((r) => r.climbFailed!.reached));
+      const w = climbs[0].climbFailed!.wins;
+      $("opt-status").textContent = `Could not reach the ≥ ${floorPercent(ppFloor)}% compactness level without losing a seat: ` +
+        `keeping your ${fmtW(w)} ${party} seats${by}, the most compact the search got was ${floorPercent(reached)}% of the most ` +
+        `compact map. Your drawing is unchanged; try a lower compactness level or a more compact starting map.`;
+      return;
+    }
     if (!ranked.length) {
       finishOptimizing(null);
       $("opt-status").textContent = `Could not optimize: ${errors[0] ?? (results.length
@@ -2239,7 +2271,7 @@ function toggleOptimize() {
         const now = performance.now();
         if (m.assign && top === wi && now - lastPreview > 400) { lastPreview = now; previewPlan(m.assign); }
         const steps = latest.reduce((s, x) => s + x.steps, 0);
-        const phase = m.phase === "prepared" ? "Prepared the drawing; optimizing" : m.phase === "tidy" ? "Polishing (site's ranking)" : "Optimizing seats";
+        const phase = m.phase === "prepared" ? "Prepared the drawing; optimizing" : m.phase === "tidy" ? "Polishing (site's ranking)" : m.phase === "climb" ? `Raising compactness to ≥ ${floorPercent(ppFloor)}% without losing seats (now ${floorPercent(m.score + 2000)}%)` : "Optimizing seats";
         $("opt-status").textContent = `${phase}… ${nW} parallel searches, ${int(steps)} steps; best so far: ${fmtW(latest[top].wins)} ${party} seats${by}.`;
       } else {
         if (m.type === "done") results.push(m); else errors.push(m.message);
@@ -2334,7 +2366,7 @@ function buildFooter() {
       State outlines: U.S. Census Bureau cartographic boundary files (2024).</p>
     ${loaded ? `<p>District plans (${esc(loaded.precincts.name)}): ${sources.map(esc).join("; ")} (${plans}).</p>` : ""}
     <p>Random plans: ReCom chains generated with <a href="https://github.com/mggg/GerryChain" target="_blank" rel="noopener">GerryChain</a> or <a href="https://github.com/mggg/frcw.rs" target="_blank" rel="noopener">RustReCom</a> (MGGG Redistricting Lab).</p>
-    <p><strong>Methods</strong></p>
+    <p><strong>Methods</strong> · <a href="./methodology.html" target="_blank" rel="noopener">Methodology</a></p>
     <p>All results use the 2024 two-party presidential vote (Harris vs. Trump), except where "Votes shown" picks
       another race: that changes the map colors, hovers and seat counts only (the metrics, random plans and optimized
       maps stay on 2024). Other races are moved onto the same precincts through Census blocks by population, with

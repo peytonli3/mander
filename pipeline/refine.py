@@ -247,7 +247,7 @@ def peninsulas(a, seats, target, margin, floor, cap, tol, tidy, data, seconds, r
         return key(b), b
 
     def key_wc(b):  # hard rules first: no crossing water connections, no reliance on a precinct's separate land piece
-        k0 = key(b)
+        k0 = key_raw(b)
         if k0 is None or not data_crosses:
             return k0
         return (-rule_breaks(b),) + tuple(k0)

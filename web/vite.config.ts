@@ -124,4 +124,9 @@ function submitPlan(): Plugin {
 }
 
 // Relative base so the built site works from any static host path.
-export default defineConfig({ base: "./", plugins: [submitPlan()] });
+export default defineConfig({
+  base: "./",
+  plugins: [submitPlan()],
+  server: { fs: { allow: [ROOT] } }, // the methodology page reads docs/methodology.md
+  build: { rollupOptions: { input: { main: resolve(ROOT, "web/index.html"), methodology: resolve(ROOT, "web/methodology.html") } } },
+});

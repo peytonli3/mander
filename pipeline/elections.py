@@ -61,7 +61,10 @@ def block_units(code):
     b = gpd.read_file(f"zip://{ROOT / 'data/raw' / code / 'blocks.zip'}", columns=["GEOID20", "POP20"], engine="pyogrio")
     pts = gpd.GeoDataFrame({"GEOID20": b.GEOID20, "pop": b.POP20.astype(float)},
                            geometry=b.to_crs(5070).geometry.representative_point(), crs=5070)
-    units = gpd.read_file(ROOT / "data/build" / code / "precincts_4326.geojsonl", engine="pyogrio").to_crs(5070)
+    build = ROOT / "data/build" / code
+    shapes = build / "precincts_4326.geojsonl" if (build / "precincts_4326.geojsonl").exists() else \
+        build / "tiles_precincts.geojsonl"  # the map's own precinct shapes (land only), with pid
+    units = gpd.read_file(shapes, engine="pyogrio").to_crs(5070)
     j = gpd.sjoin(pts, units[["pid", "geometry"]], how="left", predicate="within")
     j = j[~j.index.duplicated(keep="first")]
     miss = j.pid.isna()
@@ -279,6 +282,60 @@ def me_sen2026():
     return per_unit, meta
 
 
+# certified 2020 statewide totals (Biden, Trump, all presidential votes) where the NYT file is short by more than ~0.5%
+CERTIFIED_2020 = {"ME": (435072, 360737, 819461)}  # Maine Secretary of State, 2020 general election, certified
+
+
+def pres2020(code):
+    """2020 presidential results (Biden-Trump) by precinct from The New York Times' Upshot (MIT license;
+    https://github.com/TheUpshot/presidential-precinct-map-2020), national file saved as
+    data/raw/US/nyt_precincts_2020.geojson.gz. Their precinct shapes are mostly generated from voter-file points, so
+    votes go through Census blocks like every other race. Maine and Connecticut are by town."""
+    from states import STATES
+    fips = STATES[code]["fips"]
+    src = f"/vsigzip/{ROOT / 'data/raw/US/nyt_precincts_2020.geojson.gz'}"
+    prec = gpd.read_file(src, where=f"GEOID LIKE '{fips}%'", engine="pyogrio")
+    prec = prec[prec.GEOID.str[:2] == fips].reset_index(drop=True)
+    prec["key"] = prec.GEOID.astype(str)
+    votes = pd.DataFrame({"key": prec.key, "dem": prec.votes_dem.astype(float), "rep": prec.votes_rep.astype(float),
+                          "total": prec.votes_total.astype(float)})
+    note = "The New York Times (The Upshot), 2020 precinct results, MIT license"
+    if code in CERTIFIED_2020:
+        # votes the NYT file leaves out (e.g. statewide overseas ballots) are spread over the state's precincts with a
+        # uniform shift, so the statewide totals match the certified count
+        cd, cr, ct = CERTIFIED_2020[code]
+        oth = (votes.total - votes.dem - votes.rep).clip(lower=0).values
+        pd_, pr_, po_ = int(cd - votes.dem.sum()), int(cr - votes.rep.sum()), int(ct - votes.total.sum()) - int(cd - votes.dem.sum()) - int(cr - votes.rep.sum())
+        if min(pd_, pr_, po_) >= 0 and pd_ + pr_ + po_ > 0:
+            d, r, o = allocate(votes.dem.values, votes.rep.values, oth, pd_, pr_, po_)
+            votes["dem"] += d; votes["rep"] += r; votes["total"] += d + r + o
+            note += f"; {pd_ + pr_ + po_:,} votes missing from it (statewide ballots) allocated statewide"
+    meta = {"label": "President 2020", "dem_name": "Biden", "rep_name": "Trump", "note": note,
+            "source": "https://github.com/TheUpshot/presidential-precinct-map-2020"}
+    return votes, prec[["key", "geometry"]], "key", meta
+
+
+# states the NYT 2020 data doesn't cover fully (Alaska: absentee, early and questioned ballots reported by district;
+# Michigan: incomplete): VEST's precinct files, whose totals match the certified results
+VEST_2020 = {"AK", "MI"}
+
+
+def vest_pres2020(code):
+    """2020 presidential results from the Voting and Election Science Team (VEST), 2020 Precinct-Level Election
+    Results, Harvard Dataverse doi:10.7910/DVN/K7760H (CC BY 4.0), file <state>_2020.zip saved in data/raw/US/vest2020/.
+    VEST places votes reported for a district or county as a whole into precincts, so the totals match the
+    certified results."""
+    prec = gpd.read_file(f"zip://{ROOT / 'data/raw/US/vest2020' / f'{code.lower()}_2020.zip'}", engine="pyogrio")
+    pre = [c for c in prec.columns if c.startswith("G20PRE")]
+    prec["key"] = [f"vest{i}" for i in range(len(prec))]
+    votes = pd.DataFrame({"key": prec.key, "dem": prec.G20PREDBID.astype(float), "rep": prec.G20PRERTRU.astype(float),
+                          "total": prec[pre].astype(float).sum(axis=1)})
+    meta = {"label": "President 2020", "dem_name": "Biden", "rep_name": "Trump",
+            "note": "Voting and Election Science Team (VEST), 2020 precinct results, Harvard Dataverse, CC BY 4.0",
+            "source": "https://doi.org/10.7910/DVN/K7760H"}
+    return votes, prec[["key", "geometry"]], "key", meta
+
+
 LOADERS = {("NC", "sen2026"): nc_sen2026, ("MA", "sen2026"): ma_sen2026, ("ME", "sen2026"): me_sen2026}
 
 
@@ -287,7 +344,8 @@ def main():
     ap.add_argument("state")
     ap.add_argument("election", help="e.g. sen2026")
     a = ap.parse_args()
-    out = LOADERS[(a.state, a.election)]()
+    out = (vest_pres2020(a.state) if a.state in VEST_2020 else pres2020(a.state)) if a.election == "pres2020" \
+        else LOADERS[(a.state, a.election)]()
     n = json.loads((ROOT / "web/public/data" / a.state / "precincts.json").read_text())["n"]
     if len(out) == 2:  # results already on the map's precincts
         write(a.state, a.election, out[1], out[0], n)
@@ -309,7 +367,17 @@ def main():
     blocks = block_units(a.state)
     per_block, unplaced = to_blocks(blocks, prec, votes, key)
     if unplaced:
-        print(f"warning: no block for {unplaced}")
+        # small precincts holding no block's center point: their votes go to the map precinct nearest their center
+        pts = gpd.GeoDataFrame({key: prec[key]}, geometry=prec.geometry.representative_point(), crs=prec.crs)
+        pts = pts[pts[key].isin(unplaced)].to_crs(blocks.crs)
+        near = gpd.sjoin_nearest(pts, blocks[["pid", "geometry"]], how="left")
+        near = near[~near.index.duplicated(keep="first")].set_index(key)
+        v = votes.set_index(key)
+        extra = pd.DataFrame({"pid": near.loc[unplaced, "pid"].astype(int).values,
+                              "dem": v.loc[unplaced, "dem"].values, "rep": v.loc[unplaced, "rep"].values,
+                              "total": v.loc[unplaced, "total"].values})
+        per_block = pd.concat([per_block, extra], ignore_index=True)
+        print(f"{len(unplaced)} small precincts hold no block center; their votes go to the nearest map precinct")
     write(a.state, a.election, meta, per_block, n)
 
 

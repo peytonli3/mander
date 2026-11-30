@@ -73,9 +73,9 @@ Maps are compared in this order; each step only breaks ties of the one before.
 1. **Seats** won by the setting's margin (In reach: its rounded win-chance count).
 2. **Seats actually won.**
 3. **A tie-breaker**, always less than one seat:
-   - compactness (weight 3.0), in full up to 75% of the chamber's most compact map and at a tenth of its weight
-     above that, so among maps that are compact enough, safety decides (this matters most for small delegations,
-     where a few seats' safety would otherwise never outweigh compactness);
+   - compactness (weight 3.0), in full up to 30% of the chamber's most compact map and at a tenth of its weight
+     above that, so among maps that are compact enough, safety decides. Settings that need more compact maps use
+     the compactness levels (50%, 70%, 90%), which are hard requirements;
    - safety: 0.1 per won seat, √(margin over 50% ÷ (setting margin + 10 points)), capped at 1. Not used for In
      reach, whose own count already rewards safer seats;
    - In reach only: the win-chance count beyond its rounded seat level (1 per seat);
@@ -123,6 +123,12 @@ check (`pipeline/parity.py`) confirms all three give the same scores.
   setting, or if a quick search started from it produces one. A quick search runs only when the map is close to a
   record (at most one seat short, or tied on seats with a small tie-breaker gap).
 - Served maps that are, or are derived from, a submitted map credit its author.
+- **"Optimize this map"** (in the browser) runs the same ranking as the site, in parallel searches. A drawing below
+  the chosen compactness level first climbs to it: each step makes the single-precinct border move that raises
+  compactness most, ignoring safety, and never loses a seat, breaks contiguity or pushes a district's population
+  further out of bounds. When no move helps, it tries seat-keeping recombinations and restarts from its most compact
+  plan. If it can't reach the level in half the run time, it stops and reports that instead of trading seats for
+  compactness.
 
 ## Other elections on the map
 

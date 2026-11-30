@@ -25,6 +25,7 @@ export interface OptEntry {
   county_splits: number;
   expected_seats?: number;
   safer?: boolean; // a safer map listed after the near-optimal ones
+  served_since?: string; // when the map first went on the site (ISO time)
 }
 
 export interface OptimizedMeta {
