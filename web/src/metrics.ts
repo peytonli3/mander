@@ -224,10 +224,11 @@ export function waterCrossings(ctx: PlanContext, assign: ArrayLike<number>): num
 
 export interface GerryKey { wins: number; winsCount: number; winsAny: number; value: number; safety: number; ppMin: number; ppMean: number; crossings: number; countySplits: number; maxDev: number }
 
-/** Compactness as the tie-breaker counts it: in full up to the chamber's bar (w.pp_cap), then at a tenth. */
+/** Compactness as the tie-breaker counts it: smoothly diminishing returns, m (1 - e^(-c/m)), m = the chamber's
+ *  bar (w.pp_cap, 30% of the most compact map), as in the pipeline. */
 export function capped(c: number, w: TidyWeights): number {
   const cap = w.pp_cap ?? 0;
-  return cap > 0 ? Math.min(c, cap) + (w.pp_cap_slope ?? 0.1) * Math.max(0, c - cap) : c;
+  return cap > 0 ? cap * (1 - Math.exp(-c / cap)) : c;
 }
 
 /** Compare two gerrymander keys: seats won by the margin, then total seats won, then the tie-breaker. > 0: a is better. */

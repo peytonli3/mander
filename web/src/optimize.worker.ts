@@ -211,7 +211,7 @@ function run(I: OptInput) {
     const lv1 = I.margin !== 0 ? Math.floor(4 * reach + 0.5) / 4 : wins; // quarter seats outside "Any"
     const safety = won ? safe / won : 0;
     const rest = (tidyMode
-      ? (I.margin !== 0 ? 0 : I.tidy.safety * safe) + I.tidy.pp_min * ppMin + I.tidy.pp_mean * (I.tidy.pp_cap > 0 ? Math.min(lowQ, I.tidy.pp_cap) + I.tidy.pp_cap_slope * Math.max(0, lowQ - I.tidy.pp_cap) : lowQ) + I.tidy.pp_all * (ppSum / seats)
+      ? (I.margin !== 0 ? 0 : I.tidy.safety * safe) + I.tidy.pp_min * ppMin + I.tidy.pp_mean * (I.tidy.pp_cap > 0 ? I.tidy.pp_cap * (1 - Math.exp(-lowQ / I.tidy.pp_cap)) : lowQ) + I.tidy.pp_all * (ppSum / seats)
       : SEAT_W.progress * (bestLoser / thr) + (I.margin !== 0 ? 0 : SEAT_W.safety * safety) + SEAT_W.packing * (lost ? packing / lost : 1))
       + (I.margin !== 0 ? I.tidy.reach * (reach - lv1) : 0);
     const tie = 0.5 + 0.5 * rest / (1 + Math.abs(rest)); // squeezed into (0, 1) without saturating, as in the pipeline

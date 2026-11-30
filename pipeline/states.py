@@ -68,10 +68,11 @@ STATES = {
             # state; not for In reach, whose own term rewards safety); detached pieces ("water"); and for In reach the
             # win-chance count beyond its rounded seat level ("reach", per seat). Below the seat levels the
             # tie-breaker is squeezed into (0, 1).
-            # compactness counts in full up to 30% of the chamber's most compact map, then at a tenth of its weight, so
-            # among maps that are compact enough, safety decides; settings that need compact maps use the 50/70/90%
-            # levels instead (was 75% until 2026-11-30)
-            "tidy_weights": {"safety": 0.1, "pp_mean": 3.0, "pp_cap_fraction": 0.3, "pp_cap_slope": 0.1,
+            # compactness counts with smoothly diminishing returns, m (1 - e^(-c/m)), m = pp_cap_fraction (50% since
+            # 2026-11-30, after a comparison of maps at 30% and 50%) x the most
+            # compact map (was: in full up to that bar, pp_cap_slope of it above -- maps piled up at the bar; the
+            # slope is unused since 2026-11-30)
+            "tidy_weights": {"safety": 0.1, "pp_mean": 3.0, "pp_cap_fraction": 0.5, "pp_cap_slope": 0.1,
                              "pp_min": 0.0, "pp_all": 0.0, "reach": 1.0,
                              "water": 0.2, "water_cap": 2.0, "water_cap_min": 30},
             # near-optimal alternatives kept per gerrymander setting (the viewer's "1 of N" arrows): same seats,
@@ -182,10 +183,11 @@ STATES["NY"] = {
     # NYT's New York City precincts leave gaps along streets, highways and parks (neighbors don't touch),
     # so precinct shapes are rebuilt from the Census land blocks assigned to them (votes unchanged).
     "precinct_shapes": "blocks",
-    # lakes inside precincts are filled, and inland water blocks (up to 5 km²: rivers, channels, lakes, coves)
-    # go to the precinct they border most, so district lines show on rivers (as on official maps)
+    # lakes inside precincts are filled, and inland water goes to the precinct it borders most, so district lines
+    # show on rivers and lakes (as on official maps): whole bodies up to inland_water_km2, and in larger ones
+    # (sounds, bays, the sea) only water within 500 m of land (rivers, channels); see assign_water_blocks
     "fill_holes": True,
-    "inland_water_km2": 5,
+    "inland_water_km2": 500,  # a body of water up to this size is owned whole; larger ones only within 500 m of land
     # boundaries shorter than 1% of the smaller unit's perimeter are corner contacts, not adjacency
     "corner_fraction": 0.01,
     "water_contiguity_m": 2_000,
@@ -260,7 +262,7 @@ def _state(name, fips, abbr, crs, pop, chambers, ensemble, **extra):
         },
         "official_parser": "fec",
         "official_results_source": "FEC, Official 2024 Presidential General Election Results",
-        "precinct_shapes": "blocks", "fill_holes": True, "inland_water_km2": 5, "corner_fraction": 0.01,
+        "precinct_shapes": "blocks", "fill_holes": True, "inland_water_km2": 500, "corner_fraction": 0.01,
         "water_contiguity_m": 2_000, "enacted_contiguity": True,
         "ensemble": {"n_plans": 1000, "engine": "rust", "chains": 16, **ensemble},
         "optimize": {**STATES["NC"]["optimize"], "steps": {ch: 200_000 for ch in chambers}},

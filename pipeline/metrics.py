@@ -351,8 +351,8 @@ def gerry_key(share, target, margin, pp, tidy, crossings=0):
     # own term already rewards safer seats
     value = (0.0 if margin != 0 else tidy["safety"] * float(per_seat.sum()))
     c = compactness(pp)
-    cap = tidy.get("pp_cap", 0.0)  # full weight up to the bar, pp_cap_slope of it above
-    value += tidy["pp_mean"] * (min(c, cap) + tidy.get("pp_cap_slope", 0.1) * max(0.0, c - cap) if cap > 0 else c)
+    cap = tidy.get("pp_cap", 0.0)  # smoothly diminishing returns, m (1 - e^(-c/m)) with m = the bar (as in Rust)
+    value += tidy["pp_mean"] * (cap * (1 - math.exp(-c / cap)) if cap > 0 else c)
     cap = max(1, round(tidy.get("water_cap", 1.0) * len(share)), tidy.get("water_cap_min", 0))  # as in the Rust objective
     value += tidy.get("water", 0.0) * (1 - min(crossings, cap) / cap)
     lv1 = first_level(t, margin)

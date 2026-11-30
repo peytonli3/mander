@@ -9,8 +9,11 @@ page; tooltips on the site stay short and point here.
   Partisan figures use the two-party share, Harris ÷ (Harris + Trump). Other elections (e.g. 2026 U.S. Senate) are
   data views only: they recolor the map but never change which maps are found or chosen.
 - **Population:** 2020 Census, by block.
-- **Precincts:** each precinct is rebuilt from the Census blocks inside it, so precincts tile the land exactly. Small
-  inland water (up to 5 km²) belongs to the precincts around it; larger water is open.
+- **Precincts:** each precinct is rebuilt from the Census blocks inside it, so precincts tile the land exactly.
+  Water belongs to the precincts around it by body of water (all touching water together): a lake or pond up to
+  500 km² entirely; in anything larger (the sea, sounds, bays, the Great Lakes and the rivers that reach them) only
+  water within 500 m of land, such as rivers up to about 1 km wide, canals and narrow channels. The rest is open
+  water. The largest lakes stay open whatever their size (see Display only).
 - **Precincts in several pieces:** rebuilding precincts from blocks can leave a precinct in separate pieces. Empty
   pieces that touch other precincts go to the neighbor they share the most border with. A piece where people live
   becomes a unit of its own: its population is exact (from its Census blocks) and it gets the precinct's votes in
@@ -26,8 +29,14 @@ page; tooltips on the site stay short and point here.
 - **Population:** every district within ±1% of the ideal population for the U.S. House (±5% for legislatures, the
   usual range courts accept). Districts are built from whole precincts, so exact equality is not possible; a last
   polishing step lowers the average deviation where it can without changing anything else.
-- **Contiguity:** each state's own rule. Districts connect over land; across water only where the state allows it
-  (within 2 km, or the links the enacted plans themselves use, e.g. islands). Touching at a corner does not count.
+- **Contiguity:** districts connect over land, including across the water a precinct owns (rivers, lakes; see
+  Data), and over bridges and tunnels (major roads crossing open water, from the Census's road files). Across other
+  open water a district may connect only by a regular ferry route, or to reach an island (at any distance, from the
+  nearest land if there is no bridge or ferry); open water between two parts of the same landmass with neither may
+  not hold a district together, unless an enacted plan does exactly that. Ferry routes and island links count as
+  water crossings. This follows common state practice: Washington's law counts areas "connected by a ferry,
+  highway, bridge, or tunnel" as contiguous, and other states accept water contiguity where the water is not a
+  serious obstacle to travel. Touching at a corner does not count.
 - **No crossing water connections:** two districts may not each depend on water links that cross each other (a
   district's water connection is needed if the district falls apart without it; if every link that could provide it
   crosses a needed link of another district, the map is not allowed).
@@ -54,11 +63,13 @@ page; tooltips on the site stay short and point here.
   of a point is worth carrying over the line. The site shows the sum itself (e.g. "16.29 seats expected in a 10-point
   better year"); for ranking it is rounded to quarter seats, and what is left over is part of the tie-breaker. Seats
   won today are not a separate ranking level here.
-- **Seat limit ("theoretical maximum"):** the most seats the precinct votes allow if district shapes didn't matter:
+- **Upper limit:** the most seats the precinct votes allow if district shapes didn't matter:
   k seats are only possible if the party's best precincts (most margin per resident), enough to fill k districts,
   still clear the margin together. How concentrated a party's voters are decides how close a real map can get.
   For the expected-seat settings: the j-th best district can do no better than the best pool of j districts'
   worth of the party's precincts, so the limit is the sum over j of the win-chance curve at those pooled shares.
+  It is a bound, not a target: no map can beat it, but the best real map may fall well short of it (e.g. North
+  Carolina's Democratic In reach limit of 14, where about 12.5 is what the votes and contiguity allow).
 
 ## Compactness
 
@@ -90,9 +101,13 @@ Maps are compared in this order; each step only breaks ties of the one before.
 1. **Seats:** "Any": seats won; every other setting: its expected-seat count rounded to quarter seats.
 2. **Seats actually won** ("Any" only; elsewhere the expected count alone decides).
 3. **A tie-breaker**, always less than one seat:
-   - compactness (weight 3.0), in full up to 30% of the chamber's most compact map and at a tenth of its weight
-     above that, so among maps that are compact enough, safety decides. Settings that need more compact maps use
-     the compactness levels (50%, 70%, 90%), which are hard requirements;
+   - compactness (weight 3.0) with smoothly diminishing returns: m × (1 − e^(−c/m)), where c is the map's
+     compactness and m is 50% of the chamber's most compact map. An extra bit of compactness counts in full for a
+     very irregular map, about a third as much at half the most compact map's score, and about 14% at the most
+     compact map's score, so the first gains matter most and there is no single point where maps pile up. (m was
+     chosen by comparing the maps picked at 30% and 50%: the more compact picks cost at most a few hundredths of an
+     expected seat.) Settings that
+     need more compact maps use the compactness levels (50%, 70%, 90%), which are hard requirements;
    - safety ("Any" only): 0.1 per won seat, √(margin over 50% ÷ 10 points), capped at 1. The other settings'
      expected counts already reward safer seats;
    - every setting but "Any": the expected count beyond its quarter-seat level (1 per seat);
@@ -105,6 +120,8 @@ check (`pipeline/parity.py`) confirms all three give the same scores.
 
 - Up to 5 clearly different maps per setting: same seats, tie-breaker within 0.25 of the best, average compactness
   at least 85% of the best's, and at least 15% of residents in a different district from every map already shown.
+- Then, outside "Any", the map with the most expected seats at the best map's level, if the best map gave some of
+  that up to be more compact (kept however much less compact it is).
 - Then up to 2 safer maps: same seats, safer won seats than the best, average compactness at least 30% of the
   best's, and still meeting the setting's compactness level.
 
@@ -134,7 +151,7 @@ check (`pipeline/parity.py`) confirms all three give the same scores.
 - **Archive:** every map ever served is kept and competes again at each selection, so a map dropped by one rule
   change can return under another.
 - **Scheduler** (the main search from 2026-11-30): rounds of many short tries, each setting picked more often the
-  more seats it is short of the theoretical maximum and the more recently it improved, less often after rounds
+  more seats it is short of the upper limit and the more recently it improved, less often after rounds
   without a gain. A try starts from the setting's own map, a neighboring setting's map (climbing to its level
   without losing a seat), a map from the variety pool, or a favorable random plan. Some tries first **crack**: an
   opponent district next to the party's won districts (the one it comes closest to winning first) is merged with

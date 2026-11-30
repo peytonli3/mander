@@ -32,7 +32,7 @@ from scipy.sparse.csgraph import connected_components
 
 sys.path.insert(0, str(Path(__file__).parent))
 from ensemble import rustrecom_binary  # noqa: E402
-from metrics import (PlanContext, absolute_tidy, gerry_key, seat_bound, reach_bound, hard_wins, shown_wins, metrics_json, plan_difference, plan_metrics,  # noqa: E402
+from metrics import (PlanContext, absolute_tidy, gerry_key, seat_bound, reach_bound, reach_count, hard_wins, shown_wins, metrics_json, plan_difference, plan_metrics,  # noqa: E402
                      polsby_popper, relabel_like, tidy_from_meta, water_crossings, water_edge_mask)
 from states import STATES  # noqa: E402
 
@@ -779,6 +779,18 @@ def assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov=None
                             break
                         if all(plan_difference(pool[j], pool[k], pop_arr, seats) >= alt["min_difference"] for j in kept):
                             kept.append(k)
+                    # the map with the most expected seats in the best map's level (settings other than "Any"), when
+                    # the tie-breaker preferred a more compact one: always kept as an alternative, however much less
+                    # compact (e.g. a map that sits just under 50% in many districts)
+                    fullest = None
+                    if margin != 0:
+                        t_of = (lambda k: share_all[k]) if target == "dem" else (lambda k: 1 - share_all[k])
+                        ex = {k: reach_count(t_of(k), margin) for k, key in keys.items() if key[0] == best_key[0]}
+                        kx = max(ex, key=ex.get)
+                        if kx not in kept and ex[kx] > ex[best_k] + 0.005 and \
+                                all(plan_difference(pool[j], pool[kx], pop_arr, seats) >= alt["min_difference"] for j in kept):
+                            kept.append(kx)
+                            fullest = kx
                     # safer maps, listed last: the same seats, safer won seats than the best, average compactness
                     # (all districts) at least a fraction of the best map's, and the setting's floor (only maps that
                     # meet it are in `keys`); e.g. In reach style maps under Any
@@ -797,6 +809,8 @@ def assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov=None
                         extra = {} if rank == 0 else {"rank": rank, "differs": round(plan_difference(pool[best_k], pool[k], pop_arr, seats), 3)}
                         if rank >= n_regular:
                             extra["safer"] = True
+                        if k == fullest:
+                            extra["most_expected"] = True
                         add("gerrymander", pool[k], target=target, margin=margin, county=county,
                             pp_floor=floor, wins=shown_wins(share_all[k], target, margin), **extra)
     plans = np.stack(plans).astype(np.uint8)

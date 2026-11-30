@@ -11,7 +11,7 @@ import { histogramSvg, loadEnsemble, percentileOfPlan, planAssignment, planAtPer
 import type { Ensemble, EnsembleStats } from "./ensemble";
 import { OPT_KINDS, choiceLabel, findPlan, findPlans, floorLevels, forgetOptimized, loadOptimized, optAssignment } from "./optimized";
 import type { OptChoice, OptEntry, Optimized } from "./optimized";
-import { COMPETITIVE_HI, COMPETITIVE_LO, DEFAULT_TIDY, compareKeys, detachedByDistrict, evaluatePlan, gerryKey, makeContext, median, percentileOf, reachCount } from "./metrics";
+import { COMPETITIVE_HI, COMPETITIVE_LO, DEFAULT_TIDY, compareKeys, detachedByDistrict, evaluatePlan, gerryKey, makeContext, median, percentileOf, reachCount, seatValue } from "./metrics";
 import type { GerryKey, PlanContext, PlanResult, TidyWeights } from "./metrics";
 import { DISTRICT_PALETTE, Drawing, UNASSIGNED_COLOR, adjacency, colorDistricts, decodePlan, encodePlan } from "./draw";
 import type { Adjacency, PlanFile } from "./draw";
@@ -483,7 +483,8 @@ function setupState(d: StateData) {
       `population. Hover a part to see whether its votes are estimated.`, "About estimated votes")}</span>` : "");
   shownValue = new Float64Array(p.n).fill(NaN);
   {
-    const nTile = data.graph.filter((e) => e[2] > 0).length; // tiles hold real (non-synthetic) edges first
+    // tiles hold the real (drawn) edges first; links added after them (water, ferries, bridges) have no line
+    const nTile = data.precincts.n_tile_edges ?? data.graph.filter((e) => e[2] > 0).length;
     const lake = data.lakeBorders.pairs;
     bA = new Int32Array(nTile + lake.length); bB = new Int32Array(bA.length); bId = new Int32Array(bA.length);
     for (let i = 0; i < nTile; i++) { bA[i] = data.graph[i][0]; bB[i] = data.graph[i][1]; bId[i] = i; }
@@ -1174,10 +1175,11 @@ function renderOptimizedControls(show: boolean) {
     line = (c.margin !== 0
       ? `${expected.toFixed(2)} ${party} seats expected in a ${year} · ${today} won today`
       : `${e.wins} ${party} seats${byMargin(c.margin)}`) +
-      (typeof bound === "number" ? `, ${bound > (c.margin !== 0 ? expected + 1e-9 : e.wins ?? 0) ? `theoretical maximum ${fmtB(bound)}` : "the theoretical maximum"} ${info(
-        `The most seats the precinct votes allow if district shapes didn't matter: the party's best precincts grouped ` +
-        `into equal-population districts. How concentrated its voters are (e.g. packed into cities) decides how close ` +
-        `a real map can get. The displayed map is the best found so far, not a proven optimum.`, "About the seat limit")}` : "");
+      (typeof bound === "number" ? `, ${bound > (c.margin !== 0 ? expected + 1e-9 : e.wins ?? 0) ? `upper limit ${fmtB(bound)}` : "at the upper limit"} ${info(
+        `An upper limit from the precinct votes alone, as if district shapes didn't matter: the party's best ` +
+        `precincts grouped into equal-population districts. No map can beat it, but the real best may fall short of ` +
+        `it, since real districts must be contiguous and can't all take the best precincts. The displayed map is the ` +
+        `best found so far, not a proven optimum.`, "About the upper limit")}` : "");
   }
   if (!gerry) tip += "The displayed map is the best found so far, not a proven optimum.";
   const alts = findPlans(optimized, c);
@@ -1185,10 +1187,12 @@ function renderOptimizedControls(show: boolean) {
   if (alts.length > 1) {
     const k = Math.min(c.alt, alts.length - 1);
     const differs = meta.plans[alts[k]].differs;
+    const fullestNote = meta.plans[alts[k]].most_expected
+      ? " This one has the most expected seats found at this level; the best map gives a little of that up to be more compact." : "";
     step = `<span class="alt-step"><button type="button" data-step="-1" aria-label="Previous near-optimal map"${k === 0 ? " disabled" : ""}>‹</button>` +
       `${k + 1} of ${alts.length}<button type="button" data-step="1" aria-label="Next near-optimal map"${k === alts.length - 1 ? " disabled" : ""}>›</button></span>`;
     tip = `${alts.length} different maps with ${gerry ? "the same seats and " : ""}nearly the best score` +
-      `${differs ? `; ${Math.round(differs * 100)}% of residents are in a different district than in the best` : ""}. ` + tip;
+      `${differs ? `; ${Math.round(differs * 100)}% of residents are in a different district than in the best` : ""}.${fullestNote} ` + tip;
   }
   const shown = optIndex >= 0 ? meta.plans[optIndex] : null;
   const credit = shown?.author ? ` <span class="credit">· drawn by <b>${esc(shown.author)}</b></span>`
@@ -1270,6 +1274,33 @@ function shiftRows(ids: Iterable<number>): string {
   return `<span>Shift from 2024</span><span style="color:${color};font-weight:700">${party}+${Math.abs(dm).toFixed(1)}</span>`;
 }
 
+/** Win chance as a percentage: one decimal, two below 1% or above 99%, never more (<0.01% / >99.99% beyond). */
+function chancePct(x: number): string {
+  const v = 100 * x;
+  if (v < 0.005) return "<0.01%";
+  if (v > 99.995) return ">99.99%";
+  return `${v.toFixed(v < 1 || v > 99 ? 2 : 1)}%`;
+}
+
+/** Hover row on a served gerrymander in an expected-seat setting (all but "Any"): the district's win chance at
+ *  the setting's line (In reach: its blended value), from the 2024 result as in the ranking. */
+function expectedRow(assign: ArrayLike<number>, d: number): string {
+  if (planMode[view] !== "optimized" || !optimized || optIndex < 0) return "";
+  const e = optimized.meta.plans[optIndex];
+  const c = optChoice[view];
+  if (e.kind !== "gerrymander" || !c || c.margin === 0) return "";
+  const p = data.precincts;
+  let dem = 0, rep = 0;
+  for (let i = 0; i < assign.length; i++) if (assign[i] === d) { dem += p.dem[i]; rep += p.rep[i]; }
+  if (dem + rep <= 0) return "";
+  const t = c.target === "dem" ? dem / (dem + rep) : rep / (dem + rep);
+  const party = c.target === "dem" ? "D" : "R";
+  const year = `${Math.round(Math.abs(c.margin) * 200)}-point ${c.margin < 0 ? "better" : "worse"} year`;
+  return c.margin < 0
+    ? `<span>${party} in-reach score</span><span>${chancePct(seatValue(t, c.margin))}</span>`
+    : `<span>${party} win chance, ${year}</span><span>${chancePct(seatValue(t, c.margin))}</span>`;
+}
+
 function onHover(e: MapLayerMouseEvent) {
   const f = e.features?.[0];
   if (!f || typeof f.id !== "number") return;
@@ -1326,6 +1357,7 @@ function onHover(e: MapLayerMouseEvent) {
       <div class="tt-grid">
         <span>Population</span><span>${int(result.pop[d])}</span>
         <span>Competitive</span><span>${share >= COMPETITIVE_LO && share <= COMPETITIVE_HI ? "yes (45–55%)" : "no"}</span>
+        ${expectedRow(assign, d)}
         ${shiftRows(members)}
       </div>`;
   } else if (view === "counties") {

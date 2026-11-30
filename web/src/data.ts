@@ -16,6 +16,7 @@ export interface Precincts {
   outer_len: number[];
   area: number[];
   estimated?: number[]; // pids whose votes are estimated (a reporting unit split between districts)
+  n_tile_edges?: number; // edges drawn in the tiles (the first ones in graph.json)
   split_pieces?: { n_before: number; parent: number[] }; // units n_before.. are pieces split off unit `parent`
   estimate_note?: { subtitle: string; info: string; tooltip: string }; // state-specific wording
   names?: string[]; // display names (town-level data, e.g. Maine)

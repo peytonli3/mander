@@ -69,10 +69,10 @@ index a634c0f..a0ddacd 100644
  }
 diff --git a/src/objectives/mander.rs b/src/objectives/mander.rs
 new file mode 100644
-index 0000000..4ca4d74
+index 0000000..d59c055
 --- /dev/null
 +++ b/src/objectives/mander.rs
-@@ -0,0 +1,921 @@
+@@ -0,0 +1,923 @@
 +//! `mander` objective: goal-seeking redistricting scores for the `mander` simulator
 +//! (seats with a durability margin, competitiveness, proportionality, compactness),
 +//! with an optional Polsby-Popper floor and county-split penalty / cap.
@@ -879,8 +879,10 @@ index 0000000..4ca4d74
 +    let cap = (p.water_cap * k as f64).round().max(p.water_cap_min).max(1.0);
 +    let water = p.water_weight * (1.0 - (crossings as f64).min(cap) / cap);
 +    let pp_all = if p.pp_all_weight != 0.0 { pps.iter().sum::<f64>() / k as f64 } else { 0.0 };
++    // compactness with smoothly diminishing returns: m (1 - e^(-c/m)), m = pp_cap (30% of the most compact map);
++    // full weight at 0, 37% of it at m, a few percent near the most compact map -- no kink for maps to park at
 +    let compact_term = if p.pp_cap > 0.0 {
-+        pp_mean.min(p.pp_cap) + p.pp_cap_slope * (pp_mean - p.pp_cap).max(0.0)
++        p.pp_cap * (1.0 - (-pp_mean / p.pp_cap).exp())
 +    } else { pp_mean };
 +    let rest = primary + p.pp_weight * compact_term + p.pp_min_weight * pp_min + water + p.pp_all_weight * pp_all
 +        + p.reach_weight * reach_frac - p.split_penalty * splits as f64;

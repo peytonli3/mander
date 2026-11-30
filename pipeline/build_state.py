@@ -9,6 +9,7 @@ files to web/public/data/<STATE>/.
 
 import gzip
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -307,13 +308,43 @@ def add_names_only(code):
     print(f"wrote names into {web / 'precincts.json'}")
 
 
+NARROW_WATER_M = 500.0  # m: in a large body of water, only water this close to land is owned (rivers up to ~1 km)
+
+
 def assign_water_blocks(blocks, bl, max_area, log):
-    """Precinct for each inland water block (no land, area <= max_area m²): the precinct whose blocks it shares
-    the longest boundary with. Census blocks follow town lines, so a river between two towns is split along
-    the legal line. Water blocks touching only other water blocks are assigned in later passes (lakes)."""
+    """Precinct for each inland water block, the precinct whose blocks it shares the longest boundary with.
+    Census blocks follow town lines, so a river between two towns is split along the legal line. Which water:
+    by body (touching water blocks together), not block by block (Census splits sounds and bays into thousands of
+    small blocks): a body up to max_area m² (a pond, a small lake) entirely; in a larger body (a sound, a bay, a
+    big lake or river), only blocks lying within NARROW_WATER_M of land (rivers, canals, narrow channels). The
+    rest stays open water, like the ocean. Water blocks touching only other water blocks are assigned in later
+    passes."""
     geom = blocks.geometry.values
     pid = bl.pid.values.astype(np.int64).copy()
-    water = (bl.ALAND20.values == 0) & (shapely.area(geom) <= max_area)
+    is_w = bl.ALAND20.values == 0
+    water = is_w.copy()
+    allw0 = np.flatnonzero(is_w)
+    if len(allw0):
+        bodies = shapely.get_parts(shapely.union_all(shapely.buffer(geom[allw0], 1.0)))
+        big = np.flatnonzero(shapely.area(bodies) > max_area)
+        if len(big):
+            hit_w, hit_b = shapely.STRtree(bodies[big]).query(geom[allw0], predicate="intersects")
+            in_big = allw0[np.unique(hit_w)]
+            landi = np.flatnonzero(~is_w)
+            lt = shapely.STRtree(geom[landi])
+            wi, li = lt.query(geom[in_big], predicate="dwithin", distance=NARROW_WATER_M)
+            near = {}
+            for x, y in zip(wi.tolist(), li.tolist()):
+                near.setdefault(x, []).append(landi[y])
+            narrow = np.zeros(len(in_big), dtype=bool)
+            for x in range(len(in_big)):
+                if x in near:
+                    reach = shapely.buffer(shapely.union_all(geom[near[x]]), NARROW_WATER_M)
+                    narrow[x] = shapely.area(shapely.difference(geom[in_big[x]], reach)) < 1.0
+            water[in_big[~narrow]] = False
+            log(f"inland water: {len(big)} bodies larger than {max_area / 1e6:g} km²; of their {len(in_big)} blocks, "
+                f"{int(narrow.sum())} lie within {NARROW_WATER_M:.0f} m of land (owned, e.g. rivers), "
+                f"{int((~narrow).sum())} ({shapely.area(geom[in_big[~narrow]]).sum() / 1e6:,.0f} km²) stay open")
     # small water blocks of the large lakes left open (water_display.OPEN_LAKES, e.g. Lake Winnebago's shore blocks)
     # stay open water: the lake is every water block connected to one of its points
     # (the Great Lakes are treated like the ocean, whose small shore blocks join the shore precincts as before)
@@ -580,6 +611,84 @@ def add_water_edges(prec, edges, max_gap, log, land_close=None):
     return edges + water, water
 
 
+def classify_connections(prec, blocks, bl, edges, link_pairs, roads, enacted, log):
+    """Which connections count as land, which as water, and which no district may rely on (methodology, "The
+    rules every map follows"). Precincts own narrow water (assign_water_blocks), so touching shapes are land
+    neighbors (across rivers too). Across open water:
+    - bridges and tunnels are land: a primary/secondary road (Census TIGER) running over open water joins the
+      precincts at its two ends (added as an edge if they weren't neighbors);
+    - listed ferry routes (link_pairs) and links to another landmass (an island, at any distance) are water
+      connections, allowed but counted as water crossings;
+    - any other connection across open water on the same landmass: no district may rely on it, unless an
+      enacted plan does (then it stays, as water).
+    Returns (edges, indices that count as water, indices no district may rely on)."""
+    n = len(prec)
+    geoms = prec.geometry.values
+    edges = list(edges)
+    index = {(min(x, y), max(x, y)): k for k, (x, y, _) in enumerate(edges)}
+    n_bridge = 0
+    if roads is not None:
+        shapes = shapely.union_all(shapely.buffer(geoms, 2.0))
+        over = shapely.get_parts(shapely.line_merge(shapely.difference(shapely.union_all(roads), shapes)))
+        over = over[shapely.length(over) > 50.0]
+        tree = shapely.STRtree(geoms)
+        for piece in over:
+            ends = shapely.get_coordinates(piece)[[0, -1]]
+            sides = []
+            for x, y in ends:
+                hit = tree.query(shapely.Point(x, y), predicate="dwithin", distance=30.0)
+                sides.append(int(hit[np.argmin(shapely.distance(geoms[hit], shapely.Point(x, y)))]) if len(hit) else -1)
+            p, q = sides
+            if p < 0 or q < 0 or p == q:
+                continue
+            key = (min(p, q), max(p, q))
+            if key in index:
+                k = index[key]
+                if edges[k][2] <= 0:
+                    edges[k] = (edges[k][0], edges[k][1], 1.0)  # a bridged water link: land
+                    n_bridge += 1
+            else:
+                index[key] = len(edges)
+                edges.append((key[0], key[1], 1.0))
+                n_bridge += 1
+    a = np.array([x for x, _, _ in edges], dtype=np.int64)
+    b = np.array([y for _, y, _ in edges], dtype=np.int64)
+    landish = np.array([ln > 0 for _, _, ln in edges])
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    _, lm = connected_components(coo_matrix((np.ones(int(landish.sum())), (a[landish], b[landish])), shape=(n, n)),
+                                 directed=False)
+    ferry = np.array([(int(x), int(y)) in link_pairs or (int(y), int(x)) in link_pairs for x, y in zip(a, b)])
+    other_mass = lm[a] != lm[b]
+    forbid = ~landish & ~ferry & ~other_mass
+    kept = set()
+    for ch, plan in enacted.items():  # enacted plans may rely on such a connection (e.g. a harbor): it stays
+        plan = np.asarray(plan)
+        for dist in np.unique(plan[plan > 0]):
+            ok = (plan[a] == dist) & (plan[b] == dist)
+            if not (ok & forbid).any():
+                continue
+            ids = np.flatnonzero(ok & ~forbid)
+            idx = np.flatnonzero(plan == dist)
+            loc = -np.ones(n, dtype=np.int64)
+            loc[idx] = np.arange(len(idx))
+            c, lab = connected_components(coo_matrix((np.ones(len(ids)), (loc[a[ids]], loc[b[ids]])),
+                                                     shape=(len(idx), len(idx))), directed=False)
+            if c > 1:
+                for k in np.flatnonzero(ok & forbid):
+                    if lab[loc[a[k]]] != lab[loc[b[k]]]:
+                        kept.add(int(k))
+    forbid_idx = sorted(set(np.flatnonzero(forbid).tolist()) - kept)
+    log(f"connections: {int(landish.sum())} land ({n_bridge} by bridge or tunnel), {int((~landish & ferry).sum())} "
+        f"ferry, {int((~landish & ~ferry & other_mass).sum())} to another landmass (islands), {len(forbid_idx)} across "
+        f"open water on the same landmass (no district may rely on them)"
+        f"{f'; {len(kept)} kept because an enacted plan relies on them' if kept else ''}")
+    for k in forbid_idx[:40]:
+        log(f"      no-reliance: {prec.geoid.iat[a[k]]} - {prec.geoid.iat[b[k]]} "
+            f"(gap {shapely.distance(geoms[a[k]], geoms[b[k]]):,.0f} m)")
+    return edges, sorted(int(k) for k in np.flatnonzero(~landish)), forbid_idx
+
+
 def add_links(prec, edges, links, log):
     """Named connections the state's law or practice recognizes across wide water (bridges, ferries): each
     joins the precincts at (or nearest to) two lon/lat points with a zero-length edge."""
@@ -790,7 +899,9 @@ def main(code):
     raw = ROOT / "data/raw" / code
     build = ROOT / "data/build" / code
     web = ROOT / "web/public/data" / code
-    for p in (raw, build):
+    if os.environ.get("MANDER_BUILD_OUT"):  # a trial build: write everything to another folder
+        web = build = Path(os.environ["MANDER_BUILD_OUT"]) / code
+    for p in (raw, build, web):
         p.mkdir(parents=True, exist_ok=True)
     log = Log(build / "build_log.txt")
     log(f"=== build {code} ({st['name']}) ===")
@@ -853,8 +964,11 @@ def main(code):
         # with block-based shapes the precincts tile all land, so anything outside them is water
         edges, _water = add_water_edges(prec, edges, st["water_contiguity_m"], log,
                                         land_close=1.0 if st.get("precinct_shapes") == "blocks" else None)
+    link_pairs = set()
     if st.get("links"):
+        before = {(x, y) for x, y, _ in edges}
         edges = add_links(prec, edges, st["links"], log)
+        link_pairs = {(x, y) for x, y, _ in edges} - before
     edges, synthetic, G = connect_components(prec, edges, log, same_county=st.get("island_same_county", False))
 
     enacted = assign_districts(bl, prec, files, st, build, log)
@@ -869,6 +983,15 @@ def main(code):
 
     if st.get("enacted_contiguity"):
         edges = connect_enacted(prec, edges, G, enacted, log)
+
+    no_rely = []
+    if st.get("precinct_shapes") == "blocks" and st.get("transport_contiguity", True):
+        # land vs water vs no-reliance connections by the precincts' land, bridges and ferries
+        roads_zip = raw / "prisecroads.zip"
+        fetch(f"https://www2.census.gov/geo/tiger/TIGER2020/PRISECROADS/tl_2020_{st['fips']}_prisecroads.zip", roads_zip)
+        roads = gpd.read_file(roads_zip).to_crs(st["crs"]).geometry.values
+        edges, tw, no_rely = classify_connections(prec, blocks, bl, edges, link_pairs, roads, enacted, log)
+        water_ids = sorted(set(water_ids) | set(tw))
 
     counties = pd.read_csv(files["counties"], sep="|", dtype=str)
     # (a national county list is fine too: only this state's rows are kept)
@@ -961,6 +1084,7 @@ def main(code):
         # units n_before.. are populated pieces split off a precinct (parent = its unit number): plans made before
         # the split are carried over by giving each piece its parent's district (pipeline/split_translate.py)
         "split_pieces": {"n_before": n_before, "parent": piece_parent},
+        "n_tile_edges": len(edge_geoms),  # graph.json's first edges are the drawn ones; links follow (no line)
     }
     if st["sources"].get("cousub"):  # town-level data: show town names
         cous = fetch(st["sources"]["cousub"], raw / "cousub.zip")
@@ -988,6 +1112,9 @@ def main(code):
         log(f"precinct pieces: {len(classes)} precincts in several pieces; {sum(1 for k, _ in flags.values() if k == 'water')} "
             f"connections through a piece across water (water links), {len(piece_land)} through a separate land piece "
             f"(districts may not rely on these)")
+    # connections no district may rely on: through a precinct's separate land piece, or across open water on the
+    # same landmass with no bridge or ferry (classify_connections)
+    piece_land = sorted(set(piece_land) | set(no_rely))
     (web / "piece_land_edges.json").write_text(json.dumps(piece_land))
     (web / "piece_links.json").write_text(json.dumps(piece_links))
     (web / "water_edges.json").write_text(json.dumps(water_ids))

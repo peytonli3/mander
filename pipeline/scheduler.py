@@ -434,7 +434,7 @@ def _h(pl):
 
 
 def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, credit=None, no_polish=False,
-               reach_boost=1.0):
+               reach_boost=1.0, expected_boost=1.0):
     """One round (see the module doc). focus: only these setting keys; start_plan: every try starts from this plan
     (a submitted map; credit: its author, given to every map found from it). Returns (settings with a new best map,
     hashes of the tries' maps)."""
@@ -469,7 +469,7 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
         bound = bounds.get(e["target"], {}).get(str(e["margin"]), seats)
         head = max(0, bound - e["wins"]) / max(1, seats)
         weights.append((1.0 + 4.0 * head) * (0.7 ** min(s["stale"], 6)) * (1.5 if s.get("last_gain", -9) >= S["round"] - 2 else 1)
-                       * (reach_boost if e["margin"] < 0 else 1.0))
+                       * (reach_boost if e["margin"] < 0 else 1.0) * (expected_boost if e["margin"] != 0 else 1.0))
     weights = np.asarray(weights) / sum(weights)
     # variety pool
     pf = ROOT / "data/pool" / code / f"{chamber}.npz"
@@ -840,6 +840,8 @@ def main():
     ap.add_argument("--focus", default=None, help="only these settings, e.g. 'dem|0.0|0|0.0' (comma-separated; tests)")
     ap.add_argument("--reach-boost", type=float, default=1.0,
                     help="pick In reach settings this many times as often (e.g. 3 after its ranking changed)")
+    ap.add_argument("--expected-boost", type=float, default=1.0,
+                    help="pick every expected-seat setting (all but Any) this many times as often")
     ap.add_argument("--bootstrap", action="store_true", help="a new chamber from start to end (see bootstrap)")
     ap.add_argument("--submission", type=Path, default=None, help="quick follow-up round from a submitted map")
     a = ap.parse_args()
@@ -865,7 +867,7 @@ def main():
             if (limit and time.time() > limit) or (a.rounds and r >= a.rounds):
                 return
             round_once(code, ch, tries, rng, log, focus=set(a.focus.split(",")) if a.focus else None,
-                       reach_boost=a.reach_boost)
+                       reach_boost=a.reach_boost, expected_boost=a.expected_boost)
         r += 1
         if subprocess.run(PY + ["pipeline/build_us.py"], cwd=ROOT, capture_output=True).returncode != 0:
             log("build_us failed")

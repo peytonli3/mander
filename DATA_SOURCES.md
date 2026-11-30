@@ -190,6 +190,14 @@ Configured in `pipeline/states.py`; each gets a full section here once built and
 
 ## Reference maps and geography used by the pipeline
 
+- **Bridges and tunnels:** Census TIGER/Line 2020 primary and secondary roads,
+  `https://www2.census.gov/geo/tiger/TIGER2020/PRISECROADS/tl_2020_<FIPS>_prisecroads.zip`. A road running over
+  open water (outside every precinct's land and owned water) joins the precincts at its two ends as land
+  (`build_state.classify_connections`). Local streets are not in this file; narrow crossings are covered by water
+  ownership instead (rivers up to ~1 km).
+- **Ferry routes:** listed per state in `pipeline/states.py` (`links`; Washington State Ferries so far). Connections
+  enacted plans use across open water (e.g. New York's Staten Island–Lower Manhattan Assembly district) are kept
+  from the plans themselves.
 - **BDistricting** (Brian Olson, https://bdistricting.com/2020/), 2020 neutral compact plans per chamber,
   `https://bdistricting.com/2020/<ST>_<Chamber>/solution.zip` (block assignment CSV, districts numbered from 0).
   CC BY-SA 3.0. Snapped to the map's precincts (majority population per precinct) and used as a starting point for
