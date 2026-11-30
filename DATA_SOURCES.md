@@ -109,6 +109,11 @@ district perimeters.
   per extra part; the optimizer's tie-breaker discourages them (rivers and small lakes count as land).
 - **Plans:** Census block equivalency files as submitted by the states; districts are rebuilt from whole
   precincts (each precinct goes to the district holding most of its population), except where noted.
+- **Precincts in several pieces** (all states, North Carolina included, from the 2026-11-30 rebuild): empty pieces
+  that touch other precincts join the neighbor they share the most border with; every piece where people live
+  becomes a unit of its own (geoid `<precinct>~p<k>`), with exact Census population and the precinct's votes shared
+  out by population (largest remainder, totals kept; flagged as estimated in the viewer). Remaining empty pieces
+  across water count as water connections; districts may not rely on any other remaining piece.
 - **Statewide totals** are checked against the FEC's certified 2024 presidential results.
 
 ## Maine (ME)

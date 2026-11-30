@@ -102,11 +102,12 @@ STATES = {
             "gerry_restarts": 4,  # sweeps per gerrymander setting (partisan random starts; see optimize.py)
             # durability margins for gerrymanders, in two-party share above 50% (0 = maximize seats;
             # 0.025 / 0.05 / 0.075 / 0.10 = seats won by a margin of 5 / 10 / 15 / 20+ points)
-            # -0.025 ("-5"): districts the party wins or loses by under 5 points (they flip in a good year for it);
-            # then actual seats won, then the tie-breakers
-            "margins": [-0.025, 0.0, 0.025, 0.05, 0.075, 0.10],
+            # -0.05 ("In reach"): districts the party wins or loses by under 10 points, counted by win chance (they
+            # flip in a good year for it); then actual seats won, then the tie-breakers. Was -0.025 (5 points) until
+            # 2026-11-30: too close to "Any" to ever trade a safe seat for two winnable ones
+            "margins": [-0.05, 0.0, 0.025, 0.05, 0.075, 0.10],
             # maps with few districts: fewer margin settings (+15 / +20 rarely differ from +10 there)
-            "small_margins": {"max_seats": 4, "margins": [-0.025, 0.0, 0.05, 0.10]},
+            "small_margins": {"max_seats": 4, "margins": [-0.05, 0.0, 0.05, 0.10]},
             # the water-crossing term only where the precinct graph has water links (else it is pure overhead)
             "water_min_links": 10,
             # compactness floors: none, plus these fractions of the most compact map found

@@ -12,7 +12,9 @@ page; tooltips on the site stay short and point here.
 - **Precincts:** each precinct is rebuilt from the Census blocks inside it, so precincts tile the land exactly. Small
   inland water (up to 5 km²) belongs to the precincts around it; larger water is open.
 - **Precincts in several pieces:** rebuilding precincts from blocks can leave a precinct in separate pieces. Empty
-  pieces that touch other precincts go to the neighbor they share the most border with. A remaining piece across
+  pieces that touch other precincts go to the neighbor they share the most border with. A piece where people live
+  becomes a unit of its own: its population is exact (from its Census blocks) and it gets the precinct's votes in
+  proportion to population (an estimate), so it connects only to its own neighbors. A remaining (empty) piece across
   water from its precinct's main part (where most residents live) makes connections through it count as water
   connections; a piece cut off by other precincts' land may never be what holds a district together.
 - **Enacted maps:** the plans in force for the 2026 elections, from Census block equivalency files or the state's own
@@ -37,8 +39,8 @@ page; tooltips on the site stay short and point here.
 - A district is won by the candidate with more of the two-party vote.
 - **Margin settings:** "Any" counts every seat won; "+5" to "+20" count seats won by at least that many points.
 - **In reach:** each district counts by its chance of being won, on a normal curve with a 2-point spread: 75% its
-  chance in a 5-point better year, 25% its chance today. A district at 50% counts about 0.80, at 52% about 0.95, at
-  55% essentially 1. The sum is rounded to whole seats for ranking; what is left over is part of the tie-breaker.
+  chance in a 10-point better year, 25% its chance today. A district at 46% counts about 0.52, at 48% about 0.74,
+  at 50% about 0.87, at 52% about 0.96, at 55% essentially 1, so two districts at 48% (1.48) beat one safe seat. The sum is rounded to whole seats for ranking; what is left over is part of the tie-breaker.
 - **Seat limit ("theoretical maximum"):** the most seats the precinct votes allow if district shapes didn't matter:
   k seats are only possible if the party's best precincts (most margin per resident), enough to fill k districts,
   still clear the margin together. How concentrated a party's voters are decides how close a real map can get.

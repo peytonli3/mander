@@ -39,10 +39,12 @@ OPEN_LAKES = {
     "Lake Huron": [(44.8, -82.4), (45.6, -83.5)], "Lake Erie": [(42.2, -81.2), (42.0, -80.5), (41.7, -82.6)],
     "Lake Ontario": [(43.6, -77.9), (43.4, -76.8)], "Lake St. Clair": [(42.45, -82.70)],
     "Lake Champlain": [(44.53, -73.33), (44.20, -73.37), (44.85, -73.30), (43.85, -73.40)],
-    "Lake Pontchartrain": [(30.18, -90.10)], "Lake Winnebago": [(44.00, -88.42)],
+    "Lake Pontchartrain": [(30.18, -90.10)],
+    "Lake Winnebago": [(44.00, -88.42), (43.86, -88.42), (44.14, -88.40), (43.93, -88.48), (44.07, -88.37)],
     "Great Salt Lake": [(41.10, -112.50), (41.30, -112.60)], "Lake Okeechobee": [(26.95, -80.83)],
 }
 OPEN_LAKE_NEAR_M, OPEN_LAKE_MIN_KM2 = 5000.0, 20.0
+OPEN_LAKE_IN_M = 500.0  # a water body this close to one of a lake's points is part of it, whatever its size
 
 
 def voronoi_pieces(part, geoms, near, spacing):
@@ -107,7 +109,8 @@ def main(code, spacing=100.0):
     lake_pts = gpd.GeoSeries(gpd.points_from_xy([lon for pts in OPEN_LAKES.values() for _, lon in pts],
                                                 [lat for pts in OPEN_LAKES.values() for lat, _ in pts]), crs=4326).to_crs(crs)
     open_lakes = shapely.buffer(shapely.union_all(lake_pts.values), OPEN_LAKE_NEAR_M)
-    inland = [g for g in parts if not g.intersects(ocean_line)
+    in_lakes = shapely.buffer(shapely.union_all(lake_pts.values), OPEN_LAKE_IN_M)
+    inland = [g for g in parts if not g.intersects(ocean_line) and not g.intersects(in_lakes)
               and not (g.area > OPEN_LAKE_MIN_KM2 * 1e6 and g.intersects(open_lakes))]
     log(f"open water {water.area / 1e6:,.0f} km² in {len(parts)} bodies; inland {sum(g.area for g in inland) / 1e6:,.0f} km² "
         f"in {len(inland)} (the rest is ocean, the Great Lakes or the large lakes left open)")

@@ -7,6 +7,9 @@ the gap. At build time:
 
 1. Empty pieces that touch other precincts are merged into the neighbor they share the most border with
    (merge_empty_pieces; the precinct shapes are then rebuilt).
+1b. Pieces where people live become units of their own (split_populated_pieces): population exact from the blocks,
+   the precinct's votes shared out by population (an estimate, flagged like other split units). Each piece then
+   connects to its own neighbors only.
 2. Every remaining extra piece is classified against the precinct's main piece (where most residents live):
    "water" if the straight gap between them crosses no other precinct's land (islands, across a river or lake),
    "land" if other precincts lie in between.
@@ -64,6 +67,27 @@ def merge_empty_pieces(geoms, pts, pop, pid, log):
                 moved += 1
     log(f"precinct pieces: {moved} empty pieces touching other precincts merged into their longest-bordered neighbor")
     return moved
+
+
+def split_populated_pieces(geoms, pts, pop, pid, log):
+    """Give every populated extra piece of a precinct its own unit. pid: block -> precinct (modified in place: the
+    piece's blocks move to the new unit). Returns [(parent precinct, piece geometry)] in new-unit order; new units
+    are numbered after the existing ones (len(geoms), len(geoms) + 1, ...)."""
+    n = len(geoms)
+    out = []
+    for i in range(n):
+        if shapely.get_num_geometries(geoms[i]) < 2:
+            continue
+        parts, pops, sel, owner = _piece_pops(geoms, i, pts, pop, pid)
+        m = main_piece(parts, pops)
+        for k, q in enumerate(parts):
+            if k == m or pops[k] <= 0:
+                continue
+            pid[sel[owner == k]] = n + len(out)
+            out.append((i, q))
+    log(f"precinct pieces: {len(out)} populated extra pieces of {len({p for p, _ in out})} precincts split into units "
+        f"of their own (votes shared out by population)")
+    return out
 
 
 def classify_pieces(geoms, pts, pop, pid):

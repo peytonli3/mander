@@ -349,11 +349,20 @@ def run_job(job):
         budget = job["max_steps"] if li == 0 else job["level_max_steps"]
         used, score = 0, None
         phases = [(objective, budget)]
+        if li == 0 and job.get("pre_phase"):
+            # scheduler push tries: a first phase with other weights (e.g. pulling toward the next seat and
+            # unpacking conceded districts, ignoring safety); seats can't drop (integer part of the score)
+            ov, steps_pre = job["pre_phase"]
+            phases.insert(0, ({**objective, **ov}, steps_pre))
         if li == 0 and job.get("pack_first_steps"):
             # pack first: before cracking, fill the conceded districts with opposing voters (seats can't
             # drop: they are the integer part of the score)
             phases.insert(0, ({**objective, "progress_weight": 0.0, "safety_weight": 0.0, "packing_weight": 0.74},
                               job["pack_first_steps"]))
+        if floor is not None and objective.get("goal") == "seats":
+            # climb to the floor first without losing a seat (Rust floor_climb: seats first, then closeness to the
+            # floor); the regular phase after it only matters if the climb fell short
+            phases.insert(0, ({**objective, "floor_climb": True}, budget // 2))
         if job.get("polish_steps"):
             # polish: same seat count is guaranteed (seats are the integer part of the score), but the
             # tie-breaker is only the safety of won seats -- no pull toward the next seat, which
@@ -1261,7 +1270,7 @@ if __name__ == "__main__":
                     help='override seat tie-breaker weights, e.g. \'{"safety": 0.15, "unpack": 0.1}\' (experiments)')
     ap.add_argument("--targets", default="rep,dem", help="gerrymander parties to run (comma-separated)")
     ap.add_argument("--county-modes", default="0,1", help="county settings to run: 0 = ignore counties, 1 = keep")
-    ap.add_argument("--margins", default=None, help="gerrymander margins to run (comma-separated, e.g. -0.025)")
+    ap.add_argument("--margins", default=None, help="gerrymander margins to run (comma-separated, e.g. -0.05)")
     ap.add_argument("--loose-tol", type=float, default=0.0,
                     help="experiment: gerrymander searches start with this ReCom population tolerance, tightened in stages")
     ap.add_argument("--hops", type=int, default=0, help="experiment: basin-hopping restarts per gerrymander search")

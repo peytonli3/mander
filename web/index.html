@@ -39,9 +39,9 @@
               <div class="range-ends"><span>no limit</span><span id="pp-floor-max"></span></div>
               <h2 class="sub-h"><span>Maximize seats won in 2024 by
                 <span class="info" tabindex="0" role="button" aria-label="About seat safety"
-                  data-tip="Seats are counted at the 2024 presidential result. Any: most seats won. +5 to +20: most seats won by at least that margin. In reach: most seats winnable in a 5-point better year (counted by win chance). Ties go to seats actually won, then safer seats and compactness."></span></span></h2>
+                  data-tip="Seats are counted at the 2024 presidential result. Any: most seats won. +5 to +20: most seats won by at least that margin. In reach: most seats winnable in a 10-point better year (counted by win chance). Ties go to seats actually won, then safer seats and compactness."></span></span></h2>
               <div class="seg small" id="margin-buttons" role="radiogroup" aria-label="Seat safety">
-                <button type="button" role="radio" data-margin="-0.025">In reach</button>
+                <button type="button" role="radio" data-margin="-0.05">In reach</button>
                 <button type="button" role="radio" data-margin="0">Any</button>
                 <button type="button" role="radio" data-margin="0.025">+5</button>
                 <button type="button" role="radio" data-margin="0.05">+10</button>
@@ -56,7 +56,7 @@
             </div>
             <p class="planline" id="opt-note"></p>
           </div>
-          <p class="planline dev-note" id="served-note" hidden></p>
+          <p class="planline served-note" id="served-note" hidden></p>
           <div id="ensemble-box">
             <div class="hist-head">
               <span>Democratic seats across <span id="ens-count">random plans</span></span>
@@ -113,7 +113,7 @@
             <button type="button" role="radio" data-target="rep">Most R seats</button>
           </div>
           <div class="seg small" id="opt-margin">
-            <button type="button" role="radio" data-margin="-0.025">In reach</button>
+            <button type="button" role="radio" data-margin="-0.05">In reach</button>
             <button type="button" role="radio" data-margin="0">Any</button>
             <button type="button" role="radio" data-margin="0.025">+5</button>
             <button type="button" role="radio" data-margin="0.05">+10</button>

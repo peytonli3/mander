@@ -736,6 +736,10 @@ def main():
     ap.add_argument("--margins", default=None, help="only gerrymanders with these margins (comma-separated)")
     ap.add_argument("--tidy-only", action="store_true",
                     help="score with the tidy key throughout (compactness and safety at the same seat count)")
+    ap.add_argument("--only-new", action="store_true",
+                    help="skip maps this polish already produced or left unchanged (data/build/<STATE>/polished_<chamber>.json)")
+    ap.add_argument("--seed-cache", action="store_true",
+                    help="only mark every served map as polished (for --only-new) and exit")
     ap.add_argument("--equalize", action="store_true",
                     help="only the last step on every served map: lower the mean population deviation (refine.equalize)")
     a = ap.parse_args()
@@ -803,6 +807,22 @@ def main():
         tw_e = {**tw, "safety": 10 * tw["safety"], "reach": 3 * tw.get("reach", 1.0)} if e.get("safer") else tw
         jobs.append((i, plans[i], e["target"], e["margin"], e["pp_floor"], cap, seats, tol, seconds,
                      weights, tw_e, 1000 + i, data, a.tidy_only))
+    import hashlib
+    cache_f = ROOT / "data/build" / a.state / f"polished_{a.chamber}.json"
+    sig = json.dumps([tw, bool(a.tidy_only)], sort_keys=True, default=str)  # a ranking change invalidates the cache
+    cache = json.loads(cache_f.read_text()) if cache_f.exists() else {}
+    done_h = set(cache.get("hashes", [])) if cache.get("sig") == sig else set()
+    hsh = lambda pl: hashlib.sha1(np.asarray(pl, dtype=np.uint8).tobytes()).hexdigest()  # noqa: E731
+    if a.seed_cache or (a.only_new and not cache_f.exists()):  # the maps on the site now count as polished
+        done_h |= {hsh(j[1]) for j in jobs}
+        if a.seed_cache:
+            cache_f.write_text(json.dumps({"sig": sig, "hashes": sorted(done_h)}))
+            print(f"marked {len(jobs)} served maps as polished")
+            return
+    if a.only_new:
+        before = len(jobs)
+        jobs = [j for j in jobs if hsh(j[1]) not in done_h]
+        print(f"{before - len(jobs)} maps already polished; skipped", flush=True)
     print(f"refining {len(jobs)} gerrymanders for {seconds:.0f} s each on {os.cpu_count()} threads", flush=True)
     t0 = time.time()
     report = []
@@ -815,6 +835,9 @@ def main():
             report.append({"target": e["target"], "margin": e["margin"], "county": e["county"],
                            "pp_floor": e["pp_floor"], "wins_before": e["wins"], "history": history,
                            "moves_tried": tried, "moves_accepted": accepted})
+    for j in jobs:  # every map this polish produced counts as polished
+        done_h.add(hsh(plans[j[0]]))
+    cache_f.write_text(json.dumps({"sig": sig, "hashes": sorted(done_h)}))
     a.out.mkdir(parents=True, exist_ok=True)
     with gzip.open(a.out / f"optimized_{a.chamber}.bin.gz", "wb") as f:
         f.write(plans.tobytes())

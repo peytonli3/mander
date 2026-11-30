@@ -1050,12 +1050,12 @@ function renderMetricsTable(plans: [string, PlanResult][]) {
 /** Developer mode only: when the optimized map on screen first went on the site. */
 function renderServedNote() {
   const el = $("served-note");
-  const e = import.meta.env.DEV && !drawing && planMode[view] === "optimized" && optimized && optIndex >= 0
+  const e = !drawing && planMode[view] === "optimized" && optimized && optIndex >= 0
     ? optimized.meta.plans[optIndex] : null;
   el.hidden = !e?.served_since;
   if (e?.served_since) {
-    el.textContent = `Dev: on the site since ${new Date(e.served_since).toLocaleString(undefined,
-      { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`;
+    el.textContent = `Created ${new Date(e.served_since).toLocaleString(undefined,
+      { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`;
   }
 }
 
@@ -1627,8 +1627,17 @@ async function restoreDrawings() {
     if (!raw || drawings.has(chamber)) continue;
     try {
       const j = JSON.parse(raw) as { n: number; seats: number; plan: string };
-      if (j.n !== data.precincts.n || j.seats !== ch.seats) continue; // data changed since it was saved
-      const plan = await decodePlan(j.plan, j.n, j.seats);
+      const sp = data.precincts.split_pieces;
+      // saved before precinct pieces were split off: each piece takes its parent's district
+      const carried = sp && sp.parent.length && j.n === sp.n_before && sp.n_before + sp.parent.length === data.precincts.n;
+      if ((j.n !== data.precincts.n && !carried) || j.seats !== ch.seats) continue; // data changed since it was saved
+      let plan = await decodePlan(j.plan, j.n, j.seats);
+      if (carried) {
+        const full = new Uint16Array(data.precincts.n);
+        full.set(plan);
+        sp.parent.forEach((par, k) => { full[sp.n_before + k] = plan[par]; });
+        plan = full;
+      }
       if (STATE !== code || drawings.has(chamber)) return;
       drawings.set(chamber, new Drawing(data, ch.seats, plan));
     } catch (err) {
@@ -2229,9 +2238,24 @@ function toggleOptimize() {
   const results: { assign: Int32Array; feasible: boolean; steps: number; note: string; climbFailed?: { reached: number; wins: number } }[] = [];
   const snapshots: ({ assign: Int32Array; feasible: boolean; steps: number } | null)[] = Array.from({ length: nW }, () => null);
   const errors: string[] = [];
-  let finished = 0, lastPreview = 0;
+  let finished = 0, lastPreview = 0, stopped = false;
   const finalize = () => {
     stopOptimizing = null;
+    if (stopped) {
+      // stopped: keep the map as it is now (best search so far), even if not yet balanced or compact enough; Undo
+      // goes back to the drawing
+      const ok = results.filter((r) => r.feasible).map((r) => ({ r, k: gerryKey(ctx, r.assign, dr.seats, target, margin, tw) }))
+        .filter((x) => x.k.ppMean + 1e-9 >= ppFloor).sort((x, y) => compareKeys(y.k, x.k));
+      const top = latest.reduce((bi, x, j) => (snapshots[j] && x.score > latest[bi].score ? j : bi), 0);
+      const pick = ok[0]?.r.assign ?? snapshots[top]?.assign;
+      finishOptimizing(pick ?? null);
+      if (!pick) { $("opt-status").textContent = "Stopped before any result."; return; }
+      const k = gerryKey(ctx, pick, dr.seats, target, margin, tw);
+      $("opt-status").textContent = `Stopped: ${fmtW(k.wins)} ${party} seats${by}; compactness ${k.ppMean.toFixed(3)}` +
+        (ok.length ? "." : k.maxDev > tol + 1e-9 ? `; population not yet balanced (up to ${(k.maxDev * 100).toFixed(1)}% off).`
+          : ppFloor && k.ppMean < ppFloor ? "; below the compactness level." : ".") + " Undo to go back.";
+      return;
+    }
     const ranked = results.filter((r) => r.feasible).map((r) => ({ r, k: gerryKey(ctx, r.assign, dr.seats, target, margin, tw) }))
       .filter((x) => x.k.ppMean + 1e-9 >= ppFloor).sort((x, y) => compareKeys(y.k, x.k));
     const steps = results.reduce((s, r) => s + r.steps, 0);
@@ -2284,6 +2308,7 @@ function toggleOptimize() {
   }
   stopOptimizing = () => {
     stopOptimizing = null;
+    stopped = true;
     for (const w of optWorkers ?? []) w.terminate();
     results.length = 0;
     for (const sn of snapshots) if (sn) results.push({ ...sn, note: "" });

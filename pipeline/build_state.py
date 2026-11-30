@@ -238,6 +238,46 @@ def split_by_plans(prec, bl, files, st, log):
     return out, bl, estimated
 
 
+def append_pieces(prec, new, pid, block_pop, estimated):
+    """Add the split-off pieces (precinct_pieces.split_populated_pieces) as units after the existing ones: geoid
+    "<parent>~p<k>", the parent's county, the parent's votes shared out by population with the parent (largest
+    remainder, totals kept), geometry the piece (the parent keeps the rest). Parent and pieces are flagged as
+    estimated."""
+    pops = np.bincount(pid, weights=block_pop, minlength=len(prec) + len(new))
+    rows = prec.to_dict("records")
+    geoms = prec.geometry.values.copy()
+    by_parent = {}
+    for j, (parent, q) in enumerate(new):
+        by_parent.setdefault(parent, []).append((len(prec) + j, q))
+    extra = [None] * len(new)
+    est = set(estimated)
+    for parent, kids in by_parent.items():
+        ids = [parent] + [k for k, _ in kids]
+        w = pops[ids].astype(float)
+        w = w / w.sum() if w.sum() > 0 else np.full(len(ids), 1 / len(ids))
+        alloc = {}
+        for key in ("dem", "rep", "total"):
+            tot = int(rows[parent][key])
+            x = w * tot
+            base = np.floor(x).astype(int)
+            base[np.argsort(-(x - base))[: tot - base.sum()]] += 1
+            alloc[key] = base
+        r = rows[parent]
+        geoms[parent] = shapely.difference(geoms[parent], shapely.union_all([q for _, q in kids]))
+        for key in ("dem", "rep", "total"):
+            r[key] = int(alloc[key][0])
+        for t, (k, q) in enumerate(kids, start=1):
+            extra[k - len(prec)] = r | {"pid": k, "geoid": f"{r['geoid']}~p{t}", "geometry": q,
+                                        **{key: int(alloc[key][t]) for key in ("dem", "rep", "total")}}
+            est.add(k)
+        est.add(parent)
+    for i, r in enumerate(rows):
+        r["geometry"] = geoms[i]
+    out = gpd.GeoDataFrame(rows + extra, geometry="geometry", crs=prec.crs)
+    out["pid"] = np.arange(len(out))
+    return out, sorted(est)
+
+
 def unit_names(geoms, geoids, crs, cousub_path, log):
     """Display names for town-level reporting units (e.g. Maine): the Census county subdivision (town, city,
     plantation, unorganized territory) holding most of each unit; split parts get " (part k)"."""
@@ -274,6 +314,24 @@ def assign_water_blocks(blocks, bl, max_area, log):
     geom = blocks.geometry.values
     pid = bl.pid.values.astype(np.int64).copy()
     water = (bl.ALAND20.values == 0) & (shapely.area(geom) <= max_area)
+    # small water blocks of the large lakes left open (water_display.OPEN_LAKES, e.g. Lake Winnebago's shore blocks)
+    # stay open water: the lake is every water block connected to one of its points
+    # (the Great Lakes are treated like the ocean, whose small shore blocks join the shore precincts as before)
+    from water_display import OPEN_LAKES
+    great = ("Lake Superior", "Lake Michigan", "Lake Huron", "Lake Erie", "Lake Ontario")
+    lk = [pt for name, v in OPEN_LAKES.items() if name not in great for pt in v]
+    pts = gpd.GeoSeries(gpd.points_from_xy([lon for _, lon in lk], [lat for lat, _ in lk]), crs=4326).to_crs(blocks.crs)
+    allw = np.flatnonzero(bl.ALAND20.values == 0)
+    if len(allw):
+        body = shapely.get_parts(shapely.union_all(shapely.buffer(geom[allw], 1.0)))
+        lake = [g for g in body if g.intersects(shapely.union_all(pts.values))]
+        if lake:
+            lt = shapely.STRtree(lake)
+            hit = np.unique(lt.query(geom[allw], predicate="intersects")[0])
+            in_lake = allw[hit]
+            n_open = int(water[in_lake].sum())
+            water[in_lake] = False
+            log(f"inland water: {n_open} small water blocks of the open lakes kept open")
     pid[(bl.ALAND20.values == 0)] = -1  # all water blocks start unassigned; only `water` ones get a precinct
     todo = np.where(water)[0]
     tree = shapely.STRtree(geom)
@@ -764,6 +822,24 @@ def main(code):
             bl["pid"] = pid_new
             prec, inland_water = shapes_from_blocks(prec, blocks, bl, log, fill_holes=st.get("fill_holes", False),
                                                     water_max_km2=st.get("inland_water_km2", 0.0))
+    # populated extra pieces of a precinct become units of their own (precinct_pieces.split_populated_pieces)
+    piece_parent = []  # parent unit of each split-off piece (units n_before.. in order)
+    n_before = n
+    if st.get("split_pieces", True):
+        from precinct_pieces import split_populated_pieces
+        if block_pts is None:
+            block_pts = shapely.point_on_surface(blocks.geometry.values)
+            block_pop = bl.POP20.values.astype(float)
+        pid_new = bl.pid.values.astype(np.int64).copy()
+        new = split_populated_pieces(prec.geometry.values, block_pts, block_pop, pid_new, log)
+        if new:
+            piece_parent = [int(p_) for p_, _ in new]
+            prec, estimated = append_pieces(prec, new, pid_new, block_pop, estimated)
+            bl["pid"] = pid_new
+            n = len(prec)
+            if st.get("precinct_shapes") == "blocks":
+                prec, inland_water = shapes_from_blocks(prec, blocks, bl, log, fill_holes=st.get("fill_holes", False),
+                                                        water_max_km2=st.get("inland_water_km2", 0.0))
     pop = bl.groupby("pid").POP20.sum().reindex(range(n), fill_value=0).values.astype(int)
     prec["pop"] = pop
     prec["area"] = shapely.area(prec.geometry.values)
@@ -882,6 +958,9 @@ def main(code):
         "unit_label": st.get("unit_label", "precinct"),
         **({"estimate_note": st["estimate_note"]} if st.get("estimate_note") else {}),
         "area": r1(prec.area),
+        # units n_before.. are populated pieces split off a precinct (parent = its unit number): plans made before
+        # the split are carried over by giving each piece its parent's district (pipeline/split_translate.py)
+        "split_pieces": {"n_before": n_before, "parent": piece_parent},
     }
     if st["sources"].get("cousub"):  # town-level data: show town names
         cous = fetch(st["sources"]["cousub"], raw / "cousub.zip")
@@ -892,7 +971,7 @@ def main(code):
     # boundaries through water (indices into graph.json): drawn as district lines, but a district joined only
     # through them still counts as crossing water
     piece_land, piece_links = [], {}
-    if block_pts is not None:
+    if block_pts is not None:  # (every state with Census blocks: block-built shapes, or split pieces)
         # connections through a precinct's extra piece: across water -> a water connection (gap = its segment for
         # the crossing rule); through other precincts' land -> a district may not rely on it (listed for monitoring)
         from precinct_pieces import classify_pieces, edge_flags

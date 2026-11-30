@@ -31,7 +31,7 @@ export interface OptInput {
   assign: Int32Array; // 0 = unassigned
   tol: number;
   target: "dem" | "rep";
-  margin: number; // two-party share above 50% (0.05 = 10-point margin; -0.025 = In reach)
+  margin: number; // two-party share above 50% (0.05 = 10-point margin; -0.05 = In reach)
   ppFloor: number; // 0 = no limit
   tidy: { safety: number; pp_min: number; pp_mean: number; pp_all: number; reach: number; pp_cap: number; pp_cap_slope: number };
   seconds: number;
