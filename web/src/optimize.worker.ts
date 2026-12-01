@@ -207,21 +207,23 @@ function run(I: OptInput) {
     }
     if (I.margin >= 0) any = won;
     // expected seats (every setting but "Any"): In reach 85/10/5, +5..+20 the win chance at the line
-    const reach = I.margin < 0 ? 0.85 * good + 0.1 * any + 0.05 * won : good;
-    const lv1 = I.margin !== 0 ? Math.floor(4 * reach + 0.5) / 4 : wins; // quarter seats outside "Any"
+    // seat score (every setting but "Any"): 95% the win chances at the setting's line + 5% districts won today
+    const reach = I.margin < 0 ? good : 0.95 * good + 0.05 * won; // In reach: better-year chances alone
+    const lv1 = I.margin !== 0 ? reach : wins;
     const safety = won ? safe / won : 0;
     const rest = (tidyMode
       ? (I.margin !== 0 ? 0 : I.tidy.safety * safe) + I.tidy.pp_min * ppMin + I.tidy.pp_mean * (I.tidy.pp_cap > 0 ? I.tidy.pp_cap * (1 - Math.exp(-lowQ / I.tidy.pp_cap)) : lowQ) + I.tidy.pp_all * (ppSum / seats)
       : SEAT_W.progress * (bestLoser / thr) + (I.margin !== 0 ? 0 : SEAT_W.safety * safety) + SEAT_W.packing * (lost ? packing / lost : 1))
-      + (I.margin !== 0 ? I.tidy.reach * (reach - lv1) : 0);
+      ;
     const tie = 0.5 + 0.5 * rest / (1 + Math.abs(rest)); // squeezed into (0, 1) without saturating, as in the pipeline
-    const base = I.margin !== 0 ? lv1 + 0.25 * tie : lv1 + tie; // quarter-seat levels outside "Any"
+    const base = I.margin !== 0 ? lv1 + rest : lv1 + tie; // outside "Any": a straight sum, no levels
     if (seatFirst) {
       // seats first; at the same seats, feasible (tie-breaker in the upper half) beats infeasible (closeness to
       // balance and to the compactness level in the lower half)
       const bad = excess > 0 || ppShort > 0;
       const frac = bad ? 0.5 / (1 + 50 * excess + 10 * ppShort) : 0.5 + 0.5 * tie;
-      return [I.margin !== 0 ? lv1 + 0.25 * frac : lv1 + frac, wins, !bad && real];
+      if (I.margin !== 0) return [bad ? lv1 + rest - 1 + 0.5 / (1 + 50 * excess + 10 * ppShort) : lv1 + rest, wins, !bad && real];
+      return [lv1 + frac, wins, !bad && real];
     }
     if (excess > 0) return [-1000 - 100 * excess + 0.5 * Math.min(1, Math.max(0, base) / (seats + 1)), wins, false];
     return [base, wins, real];
@@ -441,8 +443,8 @@ function run(I: OptInput) {
       const x = D[d] + dd, y = R[d] + rr, sh = x + y > 0 ? x / (x + y) : 0.5;
       return I.target === "dem" ? sh : 1 - sh;
     };
-    const reachOf = (t: number) => (I.margin < 0 ? 0.85 * normCdf((t - thr) / SPREAD) + 0.1 * normCdf((t - 0.5) / SPREAD) + (t > 0.5 ? 0.05 : 0)
-      : I.margin > 0 ? normCdf((t - thr) / SPREAD) : 0);
+    const reachOf = (t: number) => (I.margin < 0 ? normCdf((t - thr) / SPREAD)
+      : I.margin > 0 ? 0.95 * normCdf((t - thr) / SPREAD) + (t > 0.5 ? 0.05 : 0) : 0);
     const bound = new Float64Array(seats + 1);
     let maxBound = I.tol;
     for (let d = 1; d <= seats; d++) {
@@ -461,8 +463,9 @@ function run(I: OptInput) {
       }
     };
     recountAll();
-    const lv1 = (w: number, r: number) => (I.margin !== 0 ? Math.floor(4 * r + 0.5) / 4 : w);
-    const need1 = lv1(wins, reach), need2 = I.margin === 0 ? won : -1; // seats won kept only in "Any"
+    // the climb keeps seats: "Any" whole seats; elsewhere the seat score may not drop by more than 0.05
+    const lv1 = (w: number, r: number) => (I.margin !== 0 ? r : w);
+    const need1 = lv1(wins, reach) - (I.margin !== 0 ? 0.05 : 0), need2 = I.margin === 0 ? won : -1;
     const tabu = new Int32Array(n);
     const climbEnd = tAt + 0.5 * (deadline - tAt);
     let iter = 0, lastShown = 0;

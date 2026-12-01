@@ -463,7 +463,7 @@ def refine_one(job):
         def total(levels, frac):  # tie-breakers squeezed into (0, 1) below the seat levels (as in the Rust objective)
             wins, any_ = levels
             tie = 0.5 + 0.5 * frac / (1.0 + abs(frac))  # in (0, 1), never saturates (as in the Rust objective)
-            return wins + (any_ + tie) / (k + 1) if margin != 0 else wins + tie
+            return wins if margin != 0 else wins + tie  # margin != 0: wins is already the straight score
         if w is None:  # tidy: seats, then safety traded against compactness
             wins, any_, value, safety = gerry_key(Dv[1:] / Vv[1:], target, margin, 4 * math.pi * Av[1:] / Pv[1:] ** 2, tidy)
             return total((wins, any_), value), (wins, any_), value

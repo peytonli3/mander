@@ -213,6 +213,9 @@ footer a { color: inherit; }
 #draw-chip .muted { color: var(--ink-2); }
 .seg button[hidden] { display: none; }
 #draw-table td.detached { color: #a15c00; }
+#draw-table td[data-focus] { cursor: pointer; text-decoration: underline dotted; }
+#draw-table td[data-focus]:hover { text-decoration: underline; }
+#draw-table td.focused { font-weight: 600; text-decoration: underline; }
 
 #notice { position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 20; display: flex; align-items: center; justify-content: center; }
 #notice[hidden] { display: none; }

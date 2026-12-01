@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def squeeze(levels, value, margin, k):
     """The scalar score: seat levels, then the tie-breaker squeezed into (0, 1) (as in the Rust objective)."""
     tie = 0.5 + 0.5 * value / (1.0 + abs(value))
-    return levels[0] + 0.25 * tie if margin != 0 else levels[0] + tie
+    return levels[0] if margin != 0 else levels[0] + tie  # margin != 0: the straight score
 
 
 def main(code, chamber, n_maps=8):

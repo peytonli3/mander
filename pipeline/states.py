@@ -330,6 +330,14 @@ _BEF119 = "Census Bureau block equivalency file, 119th Congress (plans as submit
 _BEF24 = "Census Bureau block equivalency file, 2024 state legislative districts (as submitted by the state)"
 
 
+def use_local_plan(code, chamber, path, source, member=None):
+    """Switch a chamber's enacted plan to a block assignment file placed by hand (e.g. a Redistricting Data Hub
+    download: data/raw/<STATE>/plans/<chamber>.zip, a CSV of block GEOID20 and district). One call per chamber,
+    after the state's entry; `source` is what DATA_SOURCES.md and the site credit."""
+    c = STATES[code]["chambers"][chamber]
+    c["baf"], c["baf_member"], c["source"] = f"local:{path}", member, source
+
+
 def _ens(seats, seed):
     """Congressional ensemble settings scaled by district count (as tuned for NC, NY, ME, MA, PA)."""
     burn = max(2_000, round(300 * seats, -2))
@@ -483,4 +491,68 @@ STATES["FL"] = _state("Florida", "12", "FL", "EPSG:3087", 21_538_187, {
                                        # plan lands at ±1.1% (a warning; optimizer starts rebalance it)
     "senate": _chamber("FL Senate", 40, "2022 Senate plan (SJR 100)", "2022-02-03", _BEF22, _SLDU22, r"12_FL_SLDU22\.txt$", 0.05),
     "house": _chamber("FL House", 120, "2022 House plan (SJR 100)", "2022-02-03", _BEF22, _SLDL22, r"12_FL_SLDL22\.txt$", 0.05),
-}, _ens(28, 111))
+}, _ens(28, 111),
+    # water: lenient -- the Florida Supreme Court accepts contiguity by water (In re SJR 1176, 2012), so precincts
+    # own their whole share of enclosed water (bays, the Keys' waters) for connections (DATA_SOURCES.md)
+    water_rule="lenient")
+
+
+# ---------------------------------------------------------------- the remaining states (U.S. House only)
+# Set up 2026-11-30. Precincts and 2024 votes: NYT (NYT Computational Use of Data Agreement, non-commercial;
+# credit The New York Times). U.S. House plan: the Census Bureau's 119th Congress block equivalency file (plans as
+# of the 2024 elections), except where the state redrew for 2026 and no primary-source file is available yet: those
+# states are built without an enacted U.S. House map for now (precincts and votes only) -- see DATA_SOURCES.md.
+# use_local_plan() switches any of them to a hand-placed file (e.g. Redistricting Data Hub) later.
+# Water: "lenient" where state law accepts contiguity by water (Virginia: Jamerson v. Womack, 1997; Tennessee:
+# Tenn. Code 3-1-103(b), 2023; Alabama: 2021 legislative guidelines), otherwise the strict default. Corner contact
+# never counts (corner_fraction).
+# columns: abbr, name, fips, crs, 2020 population, U.S. House seats, plan ("cd119" or None), water rule, extras
+_MORE = [
+    ("AL", "Alabama", "01", "EPSG:26916", 5_024_279, 7, None, "lenient", {}),          # 2023 plan reinstated: file to find
+    ("AZ", "Arizona", "04", "EPSG:26912", 7_151_502, 9, "cd119", "strict", {}),
+    ("AR", "Arkansas", "05", "EPSG:26915", 3_011_524, 4, "cd119", "strict", {}),
+    ("CA", "California", "06", "EPSG:3310", 39_538_223, 52, None, "strict", {}),       # Proposition 50 plan: file to find
+    ("CO", "Colorado", "08", "EPSG:26913", 5_773_714, 8, "cd119", "strict", {}),
+    ("DE", "Delaware", "10", "EPSG:26918", 989_948, 1, None, "strict", {}),            # at large
+    ("GA", "Georgia", "13", "EPSG:26917", 10_711_908, 14, "cd119", "strict", {}),
+    ("ID", "Idaho", "16", "EPSG:26911", 1_839_106, 2, "cd119", "strict", {}),
+    ("IL", "Illinois", "17", "EPSG:26916", 12_812_508, 17, "cd119", "strict", {}),
+    ("IN", "Indiana", "18", "EPSG:26916", 6_785_528, 9, "cd119", "strict", {}),
+    ("IA", "Iowa", "19", "EPSG:26915", 3_190_369, 4, "cd119", "strict", {}),
+    ("KS", "Kansas", "20", "EPSG:26914", 2_937_880, 4, "cd119", "strict", {}),
+    ("KY", "Kentucky", "21", "EPSG:26916", 4_505_836, 6, "cd119", "strict", {}),
+    ("LA", "Louisiana", "22", "EPSG:26915", 4_657_757, 6, None, "strict", {}),          # 2026 plan (SB 121): file to find
+    ("MD", "Maryland", "24", "EPSG:26918", 6_177_224, 8, "cd119", "strict", {}),
+    ("MN", "Minnesota", "27", "EPSG:26915", 5_706_494, 8, "cd119", "strict", {}),
+    ("MS", "Mississippi", "28", "EPSG:26916", 2_961_279, 4, "cd119", "strict", {"official_tolerance": 0.02}),
+    ("MO", "Missouri", "29", "EPSG:26915", 6_154_913, 8, "cd119", "strict", {}),
+    ("MT", "Montana", "30", "EPSG:26912", 1_084_225, 2, "cd119", "strict", {}),
+    ("NE", "Nebraska", "31", "EPSG:26914", 1_961_504, 3, "cd119", "strict", {}),
+    ("NV", "Nevada", "32", "EPSG:26911", 3_104_614, 4, "cd119", "strict", {}),
+    ("NH", "New Hampshire", "33", "EPSG:26919", 1_377_529, 2, "cd119", "strict", {"split_by_plans": True, "unit_label": "town"}),
+    ("NJ", "New Jersey", "34", "EPSG:26918", 9_288_994, 12, "cd119", "strict", {}),
+    ("NM", "New Mexico", "35", "EPSG:26913", 2_117_522, 3, "cd119", "strict", {}),
+    ("ND", "North Dakota", "38", "EPSG:26914", 779_094, 1, None, "strict", {}),          # at large
+    ("OH", "Ohio", "39", "EPSG:26917", 11_799_448, 15, None, "strict", {}),             # Oct. 2025 commission plan: file to find
+    ("OK", "Oklahoma", "40", "EPSG:26914", 3_959_353, 5, "cd119", "strict", {"official_tolerance": 0.25}),
+    ("OR", "Oregon", "41", "EPSG:26910", 4_237_256, 6, "cd119", "strict", {}),
+    ("RI", "Rhode Island", "44", "EPSG:26919", 1_097_379, 2, "cd119", "strict", {"split_by_plans": True, "unit_label": "town"}),
+    ("SC", "South Carolina", "45", "EPSG:26917", 5_118_425, 7, "cd119", "strict", {}),
+    ("SD", "South Dakota", "46", "EPSG:26914", 886_667, 1, None, "strict", {"official_tolerance": 0.25}),  # at large
+    ("TN", "Tennessee", "47", "EPSG:26916", 6_910_840, 9, None, "lenient", {}),          # 2026 plan: file to find
+    ("UT", "Utah", "49", "EPSG:26912", 3_271_616, 4, None, "strict", {}),               # court-ordered Map 1: file to find
+    ("VT", "Vermont", "50", "EPSG:26918", 643_077, 1, None, "strict", {"unit_label": "town"}),  # at large
+    ("VA", "Virginia", "51", "EPSG:26917", 8_631_393, 11, "cd119", "lenient", {}),
+    ("WV", "West Virginia", "54", "EPSG:26917", 1_793_716, 2, "cd119", "strict", {}),
+    ("WY", "Wyoming", "56", "EPSG:26913", 576_851, 1, None, "strict", {}),             # at large
+]
+for _i, (_ab, _nm, _fp, _crs, _pop, _seats, _plan, _water, _extra) in enumerate(_MORE):
+    # the 119th Congress zip has separate files only for states that redrew before 2024; everyone is in its
+    # NationalCD119.txt, split once per state into data/raw/<STATE>/baf_congress_cd119.txt (same columns)
+    _ch = {"congress": _chamber("U.S. House", _seats, "congressional plan in force (119th Congress)", "2024",
+                                _BEF119 + " (NationalCD119.txt, " + _CD119 + ")",
+                                f"local:data/raw/{_ab}/baf_congress_cd119.txt", None, 0.01)} if _plan == "cd119" else {}
+    STATES[_ab] = _state(_nm, _fp, _ab, _crs, _pop, _ch, _ens(_seats, 200 + _i) if _ch else {},
+                         water_rule=_water, **_extra)
+    if _extra.get("unit_label") == "town":
+        STATES[_ab]["sources"]["cousub"] = f"https://www2.census.gov/geo/tiger/TIGER2020/COUSUB/tl_2020_{_fp}_cousub.zip"

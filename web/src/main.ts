@@ -5,13 +5,13 @@ import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import { Protocol } from "pmtiles";
 import "./style.css";
 import { DEM, LEGEND_MAX, LEGEND_MIN, REP, legendGradientCss, shareColorExpression } from "./colors";
-import { dataUrl, getJSON, loadState, precinctShares, statewideShare } from "./data";
+import { TRIAL, dataUrl, getJSON, loadState, precinctShares, statewideShare } from "./data";
 import type { ElectionMeta, ElectionVotes, Precincts, StateData } from "./data";
 import { histogramSvg, loadEnsemble, percentileOfPlan, planAssignment, planAtPercentile } from "./ensemble";
 import type { Ensemble, EnsembleStats } from "./ensemble";
 import { OPT_KINDS, choiceLabel, findPlan, findPlans, floorLevels, forgetOptimized, loadOptimized, optAssignment } from "./optimized";
 import type { OptChoice, OptEntry, Optimized } from "./optimized";
-import { COMPETITIVE_HI, COMPETITIVE_LO, DEFAULT_TIDY, compareKeys, detachedByDistrict, evaluatePlan, gerryKey, makeContext, median, percentileOf, reachCount, seatValue } from "./metrics";
+import { COMPETITIVE_HI, COMPETITIVE_LO, DEFAULT_TIDY, compareKeys, detachedByDistrict, evaluatePlan, gerryKey, makeContext, median, percentileOf, reachCount, winChance } from "./metrics";
 import type { GerryKey, PlanContext, PlanResult, TidyWeights } from "./metrics";
 import { DISTRICT_PALETTE, Drawing, UNASSIGNED_COLOR, adjacency, colorDistricts, decodePlan, encodePlan } from "./draw";
 import type { Adjacency, PlanFile } from "./draw";
@@ -113,6 +113,11 @@ let incident: number[][] = []; // border indices (into bA/bB/bId) per precinct
 let countyPids = new Map<string, number[]>();
 let distColors: Int32Array = new Int32Array(0);
 let shownColor = new Int32Array(0); // feature-state "c" cache
+// clicking a district's "N pieces" / "N detached" warning: show only that district, each piece in its own color
+// (pieces: over every allowed connection; detached: over land only, so parts joined across water show apart)
+let pieceFocus: { d: number; kind: "pieces" | "detached" } | null = null;
+const PIECE_PALETTE = ["#d62728", "#1f77b4", "#2ca02c", "#ff7f0e", "#9467bd", "#17becf", "#e377c2", "#8c564b", "#bcbd22", "#000000"];
+const PIECE_BASE = 100, DIM_INDEX = 99; // feature-state "c" values used while focused
 let pieces: Int32Array = new Int32Array(0);
 let pendingPlan: { state: string; chamber: string; code: string } | null = null; // from a #plan= link
 // optimizing a drawn plan (Web Worker)
@@ -164,6 +169,11 @@ async function main() {
     getJSON<FC<UsState>>(dataUrl("US", "states.geojson")),
     getJSON<FC<UsDistrict>>(dataUrl("US", "house.geojson")),
   ]);
+  if (TRIAL) {
+    // a trial build (data/trial/index.json lists its states) opens those states even if not built for the site
+    const codes = await getJSON<string[]>(new URL("data-trial/index.json", document.baseURI).href).catch((): string[] => []);
+    for (const f of usStates.features) if (codes.includes(f.properties.abbr)) f.properties.built = true;
+  }
   buildLegend();
   wireControls();
   wireDraw();
@@ -387,7 +397,7 @@ function buildUsButtons() {
   }
 }
 
-const STATE_LAYERS = ["precinct-fill", "hover-fill", "precinct-lines", "district-casing", "district-lines", "state-outline", "precinct-hover"];
+const STATE_LAYERS = ["precinct-fill", "hover-fill", "precinct-lines", "district-casing", "district-lines", "state-outline", "water-links", "water-links-hover", "precinct-hover"];
 
 function removeStateLayers() {
   ++viewGen; // stop pending retries for the state being left
@@ -410,6 +420,7 @@ function removeStateLayers() {
   if (map.getSource(SRC)) clearHover();
   for (const id of STATE_LAYERS) if (map.getLayer(id)) map.removeLayer(id);
   if (map.getSource(SRC)) map.removeSource(SRC);
+  if (map.getSource("links")) map.removeSource("links");
   highlighted = []; hoverPid = null; litKey = ""; litPids = [];
   districtEdges = new Map();
   ensemble = null; optimized = null; result = null;
@@ -741,10 +752,39 @@ function addLayers() {
       paint: { "line-color": "#1f1f1f", "line-width": ["interpolate", ["linear"], ["zoom"], 5, 0.9, 10, 2] },
     },
     {
+      // water links (draw mode only): bridges and tunnels over open water, ferries, islands, sounds, links enacted
+      // plans use (dashed; red ones pass over other precincts' land or water, usable only by a district that holds
+      // those too). Short crossings of open water (up to 2 km) only for the precinct under the cursor (next layer).
+      id: "water-links", type: "line", source: "links", filter: ["!=", ["get", "kind"], "water"],
+      layout: { "line-cap": "round", visibility: "none" },
+      paint: {
+        "line-color": ["case", ["get", "over"], "#c0392b", "#1f5fbf"],
+        "line-width": ["interpolate", ["linear"], ["zoom"], 6, 1.2, 11, 2.6],
+        "line-dasharray": [2, 1.5],
+        "line-opacity": 0.85,
+      },
+    },
+    {
+      id: "water-links-hover", type: "line", source: "links", filter: ["==", ["get", "a"], -1],
+      layout: { "line-cap": "round", visibility: "none" },
+      paint: { "line-color": "#1f5fbf", "line-width": 2, "line-dasharray": [1.5, 1.5], "line-opacity": 0.9 },
+    },
+    {
       id: "precinct-hover", type: "line", source: SRC, "source-layer": "precincts",
       paint: { "line-color": "#1f1f1f", "line-width": 2.5, "line-opacity": ["case", ["boolean", ["feature-state", "hover"], false], 1, 0] },
     },
   ];
+  map.addSource("links", {
+    type: "geojson",
+    data: {
+      type: "FeatureCollection",
+      features: Object.entries(data.links).map(([k, l]) => ({
+        type: "Feature",
+        properties: { over: l.over.length > 0, kind: l.kind ?? "", a: data.graph[Number(k)][0], b: data.graph[Number(k)][1] },
+        geometry: { type: "LineString", coordinates: l.seg },
+      })),
+    },
+  });
   for (const l of layers) map.addLayer(l, firstSymbol);
   if (!stateHandlersWired) { // layer-id handlers survive removing and re-adding the layers
     map.on("mousemove", "precinct-fill", onHover);
@@ -1296,9 +1336,7 @@ function expectedRow(assign: ArrayLike<number>, d: number): string {
   const t = c.target === "dem" ? dem / (dem + rep) : rep / (dem + rep);
   const party = c.target === "dem" ? "D" : "R";
   const year = `${Math.round(Math.abs(c.margin) * 200)}-point ${c.margin < 0 ? "better" : "worse"} year`;
-  return c.margin < 0
-    ? `<span>${party} in-reach score</span><span>${chancePct(seatValue(t, c.margin))}</span>`
-    : `<span>${party} win chance, ${year}</span><span>${chancePct(seatValue(t, c.margin))}</span>`;
+  return `<span>${party} win chance, ${year}</span><span>${chancePct(winChance(t, c.margin))}</span>`;
 }
 
 function onHover(e: MapLayerMouseEvent) {
@@ -1439,12 +1477,103 @@ function setHoverPrecinct(pid: number | null) {
   if (hoverPid !== null) map.setFeatureState({ source: SRC, sourceLayer: "precincts", id: hoverPid }, { hover: false });
   if (pid !== null) map.setFeatureState({ source: SRC, sourceLayer: "precincts", id: pid }, { hover: true });
   hoverPid = pid;
+  // draw mode: the precinct's short water crossings (up to 2 km of open water)
+  if (map.getLayer("water-links-hover")) {
+    map.setFilter("water-links-hover", (pid !== null && drawing
+      ? ["all", ["==", ["get", "kind"], "water"], ["any", ["==", ["get", "a"], pid], ["==", ["get", "b"], pid]]]
+      : ["==", ["get", "a"], -1]) as never);
+  }
 }
 
 // ------------------------------------------------------------------ drawing mode
 
 const drawFill = () => ["match", ["coalesce", ["feature-state", "c"], -1],
-  ...DISTRICT_PALETTE.flatMap((c, i) => [i, c]), UNASSIGNED_COLOR] as never;
+  ...DISTRICT_PALETTE.flatMap((c, i) => [i, c]), DIM_INDEX, "#e4e4e4",
+  ...PIECE_PALETTE.flatMap((c, i) => [PIECE_BASE + i, c]), UNASSIGNED_COLOR] as never;
+
+/** May a district holding both ends of graph edge k rely on it? Not through a precinct's separate land piece, and
+ *  a water link only if every precinct it passes over is in the same district (as the pipeline's rule). */
+function edgeUsable(assign: ArrayLike<number>, k: number): boolean {
+  if (data.noRely.has(k)) return false;
+  const l = data.links[String(k)];
+  if (!l || !l.over.length) return true;
+  const d = assign[ctx.ea[k]];
+  return l.over.every((p) => assign[p] === d);
+}
+
+/** Pieces of every district over the connections it may rely on (index 1..seats; 0 for an empty district). */
+function usablePieces(assign: ArrayLike<number>, seats: number): Int32Array {
+  const parent = Int32Array.from({ length: assign.length }, (_, i) => i);
+  const find = (x: number): number => { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
+  for (let k = 0; k < ctx.ea.length; k++) {
+    const a = ctx.ea[k], b = ctx.eb[k];
+    if (assign[a] && assign[a] === assign[b] && edgeUsable(assign, k)) { const x = find(a), y = find(b); if (x !== y) parent[x] = y; }
+  }
+  const roots = Array.from({ length: seats + 1 }, () => new Set<number>());
+  for (let i = 0; i < assign.length; i++) if (assign[i]) roots[assign[i]].add(find(i));
+  return Int32Array.from(roots, (r) => r.size);
+}
+
+/** Districts relying on a water link that crosses one another district relies on (the crossing rule, as in the
+ *  pipeline): {district: the other district}. A link is relied on when its district falls apart without it. */
+function crossingConflicts(assign: ArrayLike<number>, seats: number): Map<number, number> {
+  const out = new Map<number, number>();
+  if (!data.crossings.length) return out;
+  const base = usablePieces(assign, seats);
+  const needed = (k: number): number => {
+    const d = assign[ctx.ea[k]];
+    if (!d || assign[ctx.eb[k]] !== d) return 0;
+    const without = usablePiecesExcept(assign, d, k);
+    return without > base[d] ? d : 0;
+  };
+  for (const [k1, k2] of data.crossings) {
+    const d1 = needed(k1), d2 = d1 ? needed(k2) : 0;
+    if (d1 && d2 && d1 !== d2) { out.set(d1, d2); out.set(d2, d1); }
+  }
+  return out;
+}
+
+/** Pieces of district d over the connections it may rely on, leaving out graph edge `skip`. */
+function usablePiecesExcept(assign: ArrayLike<number>, d: number, skip: number): number {
+  const parent = new Map<number, number>();
+  const find = (x: number): number => { while (parent.get(x)! !== x) { const p = parent.get(parent.get(x)!)!; parent.set(x, p); x = p; } return x; };
+  for (let i = 0; i < assign.length; i++) if (assign[i] === d) parent.set(i, i);
+  for (let k = 0; k < ctx.ea.length; k++) {
+    if (k === skip) continue;
+    const a = ctx.ea[k], b = ctx.eb[k];
+    if (assign[a] === d && assign[b] === d && edgeUsable(assign, k)) { const x = find(a), y = find(b); if (x !== y) parent.set(x, y); }
+  }
+  const roots = new Set<number>();
+  for (const i of parent.keys()) roots.add(find(i));
+  return roots.size;
+}
+
+/** Connected pieces of district d (largest first): over every allowed connection, or over land only. */
+function districtPieces(assign: ArrayLike<number>, d: number, landOnly: boolean): Int32Array {
+  const lab = new Int32Array(assign.length).fill(-1);
+  const sizes: number[] = [];
+  const nbr: number[][] = [];
+  for (let k = 0; k < ctx.ea.length; k++) {
+    const a = ctx.ea[k], b = ctx.eb[k];
+    if (assign[a] !== d || assign[b] !== d || (landOnly ? !ctx.land[k] : !edgeUsable(assign, k))) continue;
+    (nbr[a] ??= []).push(b); (nbr[b] ??= []).push(a);
+  }
+  for (let i = 0; i < assign.length; i++) {
+    if (assign[i] !== d || lab[i] >= 0) continue;
+    const id = sizes.length, stack = [i];
+    lab[i] = id; let size = 0;
+    while (stack.length) {
+      const u = stack.pop()!; size += data.precincts.pop[u] + 1;
+      for (const v of nbr[u] ?? []) if (lab[v] < 0) { lab[v] = id; stack.push(v); }
+    }
+    sizes.push(size);
+  }
+  const order = sizes.map((_, i) => i).sort((x, y) => sizes[y] - sizes[x]);
+  const rank = new Int32Array(sizes.length);
+  order.forEach((id, r) => { rank[id] = r; });
+  for (let i = 0; i < lab.length; i++) if (lab[i] >= 0) lab[i] = rank[lab[i]];
+  return lab;
+}
 
 /** The plan shown on the View tab for chamber v. */
 function viewAssignment(v: string): ArrayLike<number> {
@@ -1481,6 +1610,7 @@ function setDrawMode(on: boolean) {
     setView(v);
   } else {
     painting = false;
+    pieceFocus = null;
     setView(view);
   }
   applyDrawStyle();
@@ -1501,7 +1631,8 @@ function applyPrecinctLines() {
 function applyDrawStyle() {
   applyPrecinctLines();
   if (!map?.getLayer("precinct-fill")) return;
-  const districtColors = drawing && colorBy === "district";
+  const districtColors = drawing && (colorBy === "district" || pieceFocus !== null);
+  for (const id of ["water-links", "water-links-hover"]) if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", drawing ? "visible" : "none");
   map.setPaintProperty("precinct-fill", "fill-color", districtColors ? drawFill() : shareColorExpression("v") as never);
   map.setPaintProperty("precinct-fill", "fill-opacity", districtColors ? 0.78 : 0.82);
   // by precinct: each precinct has its own color, so districts show only by their borders -- make those bold
@@ -1527,8 +1658,10 @@ function applyDrawColors() {
   const dr = drawings.get(view);
   if (!dr || !map?.getSource(SRC)) return;
   distColors = colorDistricts(dr.assign, dr.seats, data, distColors.length ? distColors : undefined);
+  const lab = pieceFocus ? districtPieces(dr.assign, pieceFocus.d, pieceFocus.kind === "detached") : null;
   for (let i = 0; i < dr.assign.length; i++) {
-    const c = dr.assign[i] ? distColors[dr.assign[i]] : -1;
+    const c = lab ? (lab[i] >= 0 ? PIECE_BASE + (lab[i] % PIECE_PALETTE.length) : DIM_INDEX)
+      : dr.assign[i] ? distColors[dr.assign[i]] : -1;
     if (c !== shownColor[i]) {
       shownColor[i] = c;
       map.setFeatureState({ source: SRC, sourceLayer: "precincts", id: i }, { c });
@@ -1541,8 +1674,14 @@ function renderDrawPanel() {
   if (!dr) return;
   const ch = data.enacted[view];
   const n = dr.seats;
-  pieces = dr.pieces(adj);
+  pieces = usablePieces(dr.assign, n); // over the connections a district may rely on (as the pipeline)
   const detached = detachedByDistrict(ctx, dr.assign, n);
+  const crossing = crossingConflicts(dr.assign, n);
+  // a focused warning that is fixed (the district is whole again) ends the focus
+  if (pieceFocus && (pieceFocus.d > n || (pieceFocus.kind === "pieces" ? pieces[pieceFocus.d] <= 1 : !detached[pieceFocus.d]))) {
+    pieceFocus = null;
+    applyDrawStyle();
+  }
   const total = dr.pop.reduce((a, b) => a + b, 0);
   const ideal = total / n;
   const tol = ensemble?.stats.pop_tolerance ?? (view === "congress" ? 0.01 : 0.05);
@@ -1554,17 +1693,18 @@ function renderDrawPanel() {
     const dev = (dr.pop[k] - ideal) / ideal;
     const tp = dr.dem[k] + dr.rep[k];
     const sh = tp > 0 ? Math.min(1, Math.max(0, dr.dem[k] / tp + swing)) : NaN;
-    const devBad = Math.abs(dev) > tol, split = pieces[k] > 1, empty = dr.count[k] === 0;
-    if (devBad || split || empty) bad++;
+    const devBad = Math.abs(dev) > tol, split = pieces[k] > 1, empty = dr.count[k] === 0, crosses = crossing.get(k);
+    if (devBad || split || empty || crosses) bad++;
     if (!empty && pp[k] > 0) { invSum += 1 / pp[k]; filled++; }
-    const warn = empty ? "empty" : split ? `⚠ ${pieces[k]} pieces` : detached[k] ? `${detached[k]} detached` : "";
+    const warn = empty ? "empty" : split ? `⚠ ${pieces[k]} pieces` : crosses ? `⚠ crosses ${crosses}`
+      : detached[k] ? `${detached[k]} detached` : "";
     rows.push(`<tr class="row${k === selDistrict ? " sel" : ""}" data-d="${k}">
       <td><span class="sw" style="background:${swatch(k)}"></span>${k}</td>
       <td>${int(dr.pop[k])}</td>
       <td class="${devBad ? "warn" : ""}">${empty ? "" : signedPct(dev)}</td>
       <td style="color:${Number.isNaN(sh) ? "inherit" : sh > 0.5 ? DEM : REP}">${Number.isNaN(sh) ? "" : marginLabel(sh)}</td>
       <td>${empty ? "" : pp[k].toFixed(3)}</td>
-      <td class="${empty ? "empty" : split ? "warn" : "detached"}" title="${split ? "Not contiguous" : detached[k] ? "Parts of the same landmass joined only across open water" : ""}">${warn}</td></tr>`);
+      <td class="${empty ? "empty" : split ? "warn" : "detached"}${pieceFocus?.d === k ? " focused" : ""}"${split || detached[k] ? ` data-focus="${split ? "pieces" : "detached"}" role="button" tabindex="0"` : ""} title="${split ? "Not contiguous. Click to show its pieces, each in its own color" : crosses ? `Relies on a water connection that crosses one district ${crosses} relies on: two districts can't both depend on crossing water connections` : detached[k] ? "Parts joined only across open water. Click to show them, each in its own color" : ""}">${warn}</td></tr>`);
   }
   rows.push(`<tr class="row${selDistrict === 0 ? " sel" : ""}" data-d="0">
     <td><span class="sw" style="background:${UNASSIGNED_COLOR}"></span>Unassigned</td>
@@ -2072,12 +2212,22 @@ function wireDraw() {
     input.value = "";
   });
   $("draw-table").addEventListener("click", (e) => {
+    const cell = (e.target as HTMLElement).closest<HTMLElement>("td[data-focus]");
+    if (cell) {
+      const d = Number(cell.closest<HTMLElement>("tr[data-d]")!.dataset.d);
+      const kind = cell.dataset.focus as "pieces" | "detached";
+      pieceFocus = pieceFocus && pieceFocus.d === d && pieceFocus.kind === kind ? null : { d, kind }; // click again: off
+      applyDrawStyle();
+      renderDrawPanel();
+      return;
+    }
     const row = (e.target as HTMLElement).closest<HTMLElement>("tr[data-d]");
     if (row) selectDistrict(Number(row.dataset.d));
   });
   window.addEventListener("keydown", (e) => {
     if (!drawing || (e.target as HTMLElement).closest("input, textarea")) return;
     const k = e.key.toLowerCase();
+    if (e.key === "Escape" && pieceFocus) { pieceFocus = null; applyDrawStyle(); renderDrawPanel(); return; }
     if ((e.ctrlKey || e.metaKey) && k === "z") { e.preventDefault(); undoRedo(e.shiftKey); }
     else if ((e.ctrlKey || e.metaKey) && k === "y") { e.preventDefault(); undoRedo(true); }
     else if ((e.key === "[" || e.key === "]") && drawings.has(view)) {
@@ -2204,7 +2354,9 @@ function standings(assign: ArrayLike<number>, seats: number): Standing[] {
     if (!mine) mineBy.set(key, (mine = gerryKey(ctx, assign, seats, e.target!, e.margin ?? 0, tidyWeights())));
     const site = siteKey(i);
     const party = e.target === "rep" ? "R" : "D";
-    const fmt = (x: number) => ((e.margin ?? 0) < 0 ? x.toFixed(2) : String(x));
+    const fmt = (x: number) => ((e.margin ?? 0) !== 0 ? x.toFixed(2) : String(x));
+    // shown: expected seats outside "Any" (the ranking there is the seat score plus the tie-breakers)
+    const ms = mine.expected, ss = site.expected;
     const short: string[] = [];
     if (mine.maxDev > tol + 1e-9) short.push(`population ${(mine.maxDev * 100).toFixed(1)}% off (limit ±${(tol * 100).toFixed(0)}%)`);
     if ((e.pp_floor ?? 0) > mine.ppMean + 1e-9) short.push(`compactness ${mine.ppMean.toFixed(3)}, needs ${(e.pp_floor ?? 0).toFixed(3)}`);
@@ -2215,21 +2367,31 @@ function standings(assign: ArrayLike<number>, seats: number): Standing[] {
     let status: Standing["status"], detail: string, closeness: number;
     if (short.length) {
       status = "unqualified";
-      const seatsNote = mine.wins >= site.wins ? ` (your ${fmt(mine.wins)} ${party} seats would ${mine.wins > site.wins ? "beat" : "match"} the site's ${fmt(site.wins)})` : "";
+      const seatsNote = mine.wins >= site.wins ? ` (your ${fmt(ms)} ${party} seats would ${mine.wins > site.wins ? "beat" : "match"} the site's ${fmt(ss)})` : "";
       detail = short.join("; ") + seatsNote;
       closeness = (e.pp_floor ? ((e.pp_floor - mine.ppMean) / e.pp_floor) : 0) + Math.max(0, gap);
-    } else if (cmp > 0) { status = "beat"; detail = `${fmt(mine.wins)} vs ${fmt(site.wins)} ${party} seats`; closeness = -1; }
+    } else if (cmp > 0) { status = "beat"; detail = `${fmt(ms)} vs ${fmt(ss)} ${party} seats`; closeness = -1; }
     else if (cmp === 0) { status = "tie"; detail = "ties the site's map"; closeness = 0; }
     else if (Math.abs(gap) < 1e-6) {
       status = "close";
       detail = Math.abs(site.winsAny - mine.winsAny) >= 1e-6
-        ? `same ${fmt(mine.wins)} seats; ${site.winsAny} vs your ${mine.winsAny} seats overall`
+        ? `same ${fmt(ms)} seats; ${site.winsAny} vs your ${mine.winsAny} seats overall`
         : `same seats; tie-breaker ${mine.value.toFixed(3)} vs the site's ${site.value.toFixed(3)} (safety ${mine.safety.toFixed(2)} vs ${site.safety.toFixed(2)}, compactness ${mine.ppMean.toFixed(3)} vs ${site.ppMean.toFixed(3)})`;
       closeness = site.value - mine.value;
     } else if (gap <= 1 + 1e-6) {
-      status = "close"; detail = `${fmt(gap)} seat short (${fmt(mine.wins)} vs ${fmt(site.wins)} ${party})`; closeness = gap;
-    } else { status = "behind"; detail = `${fmt(gap)} seats short`; closeness = gap; }
-    out.push({ i, e, mine, site, status, detail, closeness, near });
+      status = "close"; detail = `${fmt((e.margin ?? 0) !== 0 ? ss - ms : gap)} seat short (${fmt(ms)} vs ${fmt(ss)} ${party})`; closeness = gap;
+    } else { status = "behind"; detail = `${fmt((e.margin ?? 0) !== 0 ? ss - ms : gap)} seats short`; closeness = gap; }
+    if ((e.margin ?? 0) > 0 && status !== "unqualified") {
+      // the old count: districts actually over the line, against every map shown for this setting (the "most over
+      // the line" alternative is the site's best by that count)
+      let top = 0;
+      o.meta.plans.forEach((x, j) => {
+        if (x.kind === "gerrymander" && x.target === e.target && x.margin === e.margin && x.county === e.county &&
+          Math.abs((x.pp_floor ?? 0) - (e.pp_floor ?? 0)) < 1e-9) top = Math.max(top, siteKey(j).winsCount);
+      });
+      if (mine.winsCount > top) detail += ` · ${mine.winsCount} districts over the line, more than any map shown (${top})`;
+    }
+        out.push({ i, e, mine, site, status, detail, closeness, near });
   });
   return out;
 }
@@ -2259,7 +2421,7 @@ function compareWithSite(): string {
     : s.status === "tie" ? `Your map ties the site's best${by}.`
     : `The site's best wins${by}: ${s.detail}.`;
   const parts = (k: GerryKey) =>
-    `${k.wins.toFixed(margin !== 0 ? 2 : 0)} ${party} seats, safety ${k.safety.toFixed(3)}, compactness ${k.ppMean.toFixed(3)} (least ${k.ppMin.toFixed(3)}), ${k.crossings} detached pieces`;
+    `${k.expected.toFixed(margin !== 0 ? 2 : 0)} ${party} seats, safety ${k.safety.toFixed(3)}, compactness ${k.ppMean.toFixed(3)} (least ${k.ppMin.toFixed(3)}), ${k.crossings} detached pieces`;
   const tip = `Ranked by seats, then the tie-breaker (safety against compactness). Yours: ${parts(s.mine)}. ` +
     `Site's: ${parts(s.site)}.`;
   return `${note}${verdict} ${info(tip, "About the comparison")}`;
@@ -2314,7 +2476,7 @@ function toggleOptimize() {
       finishOptimizing(pick ?? null);
       if (!pick) { $("opt-status").textContent = "Stopped before any result."; return; }
       const k = gerryKey(ctx, pick, dr.seats, target, margin, tw);
-      $("opt-status").textContent = `Stopped: ${fmtW(k.wins)} ${party} seats${by}; compactness ${k.ppMean.toFixed(3)}` +
+      $("opt-status").textContent = `Stopped: ${fmtW(k.expected)} ${party} seats${by}; compactness ${k.ppMean.toFixed(3)}` +
         (ok.length ? "." : k.maxDev > tol + 1e-9 ? `; population not yet balanced (up to ${(k.maxDev * 100).toFixed(1)}% off).`
           : ppFloor && k.ppMean < ppFloor ? "; below the compactness level." : ".") + " Undo to go back.";
       return;
@@ -2341,8 +2503,8 @@ function toggleOptimize() {
     }
     const b = ranked[0];
     finishOptimizing(b.r.assign);
-    const from = startKey ? ` (your drawing: ${fmtW(startKey.wins)})` : "";
-    $("opt-status").textContent = `Done: ${fmtW(b.k.wins)} ${party} seats${by}${from}; compactness ${b.k.ppMean.toFixed(3)}. ` +
+    const from = startKey ? ` (your drawing: ${fmtW(startKey.expected)})` : "";
+    $("opt-status").textContent = `Done: ${fmtW(b.k.expected)} ${party} seats${by}${from}; compactness ${b.k.ppMean.toFixed(3)}. ` +
       `Best of ${results.length} parallel searches, ${int(steps)} steps.${b.r.note ? ` Preparation: ${b.r.note}.` : ""} Undo to go back.`;
   };
   optWorkers = [];

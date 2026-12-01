@@ -140,9 +140,13 @@ def piece_land_violations(a, ea, eb, flagged):
     splits the district (counted over all other graph links, water included)."""
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
+    a = np.asarray(a, dtype=np.int64)
+    over = getattr(flagged, "over", {})
+    if over:  # water links over another district's land or water: not usable by this plan
+        flagged = set(flagged) | {k for k, ps in over.items()
+                                  if a[ea[k]] == a[eb[k]] and (a[np.asarray(ps)] != a[ea[k]]).any()}
     if not flagged:
         return 0
-    a = np.asarray(a, dtype=np.int64)
     n = len(a)
     same = a[ea] == a[eb]
     use = same.copy()

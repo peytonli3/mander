@@ -47,22 +47,19 @@ page; tooltips on the site stay short and point here.
 
 - A district is won by the candidate with more of the two-party vote.
 - **Margin settings:** "Any" counts every seat won, by any margin (a map that wins everywhere by half a point
-  counts in full). "+5" to "+20" are worse years for the party: each counts **expected seats** in a year that many
-  points worse, every district by its win chance on a normal curve with a 2-point spread (of two-party share)
-  centered on the setting's line, e.g. 52.5% for "+5". A district right on the line counts 0.5, one 2 points
-  above it about 0.84, 4 points above about 0.98, so a seat at +4.9 counts about as much as one at +5.0 and a map
-  is never shut out of a setting by one seat a tenth of a point short; seats with a real cushion count more. The
-  spread matches how far districts' presidential swings strayed from their state's swing from 2020 to 2024
-  (about 1.7 points). Public tools count fractional seats the same way (Dave's Redistricting App with a wider
-  curve, PlanScore from a model of past House results). The site shows the expected count itself (e.g. "11.53
-  seats expected in a 5-point worse year").
-- **In reach:** each district counts by its chance of being won, on a normal curve with a 2-point spread: 85% its
-  chance in a 10-point better year, 10% its chance today, plus 5% if it is won today. A district at 44% counts about
-  0.26, at 46% about 0.59, at 48% about 0.81, at 49.7% about 0.89, at 50.3% about 0.95, at 55% essentially 1, so two
-  districts at 46% (1.18) beat one safe seat, winning today matters only a little, and a district lost by a fraction
-  of a point is worth carrying over the line. The site shows the sum itself (e.g. "16.29 seats expected in a 10-point
-  better year"); for ranking it is rounded to quarter seats, and what is left over is part of the tie-breaker. Seats
-  won today are not a separate ranking level here.
+  counts in full). Every other setting counts **expected seats** in another year: "+5" to "+20" a year that many
+  points worse for the party, **In reach** a 10-point better one. Each district counts by its win chance on a normal
+  curve with a 2-point spread (of two-party share) centered on the setting's line (e.g. 52.5% for "+5", 45% for
+  In reach). A district right on the line counts 0.5, one 2 points above it about 0.84, 4 points above about 0.98,
+  so a seat at +4.9 counts about as much as one at +5.0 and a map is never shut out of a setting by one seat a
+  tenth of a point short; seats with a real cushion count more. The spread matches how far districts' presidential
+  swings strayed from their state's swing from 2020 to 2024 (about 1.7 points). Public tools count fractional
+  seats the same way (Dave's Redistricting App with a wider curve, PlanScore from a model of past House results).
+  The site shows the expected seats themselves (e.g. "11.53 R seats expected in a 5-point worse year · 13 won
+  today").
+- **Seat score** (what the ranking uses): "+5" to "+20": 95% the expected seats plus 5% the districts won today
+  (so between two maps with nearly the same expected seats, the one that actually wins more ranks higher); In
+  reach: the expected seats alone.
 - **Upper limit:** the most seats the precinct votes allow if district shapes didn't matter:
   k seats are only possible if the party's best precincts (most margin per resident), enough to fill k districts,
   still clear the margin together. How concentrated a party's voters are decides how close a real map can get.
@@ -96,11 +93,9 @@ page; tooltips on the site stay short and point here.
 
 ## Ranking maps within a setting
 
-Maps are compared in this order; each step only breaks ties of the one before.
-
-1. **Seats:** "Any": seats won; every other setting: its expected-seat count rounded to quarter seats.
-2. **Seats actually won** ("Any" only; elsewhere the expected count alone decides).
-3. **A tie-breaker**, always less than one seat:
+In "Any": 1. **seats won**, 2. **a tie-breaker**, always less than one seat (below). Every other setting: **the seat
+score plus the same tie-breaker terms, as one straight sum** (no rounding to seats, so compactness and expected
+seats trade at one fixed rate everywhere). The terms:
    - compactness (weight 3.0) with smoothly diminishing returns: m × (1 − e^(−c/m)), where c is the map's
      compactness and m is 50% of the chamber's most compact map. An extra bit of compactness counts in full for a
      very irregular map, about a third as much at half the most compact map's score, and about 14% at the most
@@ -110,7 +105,6 @@ Maps are compared in this order; each step only breaks ties of the one before.
      need more compact maps use the compactness levels (50%, 70%, 90%), which are hard requirements;
    - safety ("Any" only): 0.1 per won seat, √(margin over 50% ÷ 10 points), capped at 1. The other settings'
      expected counts already reward safer seats;
-   - every setting but "Any": the expected count beyond its quarter-seat level (1 per seat);
    - detached pieces (0.2): parts of a district joined only across water, beyond one per landmass it touches.
 
 The same ranking runs in the search (Rust), the selection and polish (Python) and the site (TypeScript); a parity
@@ -122,6 +116,14 @@ check (`pipeline/parity.py`) confirms all three give the same scores.
   at least 85% of the best's, and at least 15% of residents in a different district from every map already shown.
 - Then, outside "Any", the map with the most expected seats at the best map's level, if the best map gave some of
   that up to be more compact (kept however much less compact it is).
+- In "+5" to "+20", listed first: the map with the most districts actually over the setting's line (the old way of
+  counting: some only barely over), if no map shown already has that many, however many expected seats it gives up.
+  Besides every map the search finds, each round "parks" the best maps of the setting and of the lower margins (same
+  party, county mode and compactness level): votes move from districts with room to spare toward those just under
+  the line, through chains of districts, population first, never pushing a district over the line back under. A
+  map built for a lower margin often has spare votes spread more widely, so it can clear more districts at +N.
+  Submitted maps compete for this slot too, and one at or near the most districts over a line triggers a quick search
+  there.
 - Then up to 2 safer maps: same seats, safer won seats than the best, average compactness at least 30% of the
   best's, and still meeting the setting's compactness level.
 

@@ -26,6 +26,7 @@ export interface OptEntry {
   expected_seats?: number;
   safer?: boolean; // a safer map listed after the near-optimal ones
   most_expected?: boolean; // the most expected seats in the best map's level, kept though less compact
+  most_over?: boolean; // +5..+20: the most districts actually over the line, kept beside the expected-seat choice
   served_since?: string; // when the map first went on the site (ISO time)
 }
 

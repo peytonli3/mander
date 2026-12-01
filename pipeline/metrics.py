@@ -185,35 +185,48 @@ def quant_seats(x):
     return round(round(x / 0.05) * 0.05, 6)
 
 
+def _norm_cdf(x):
+    """Standard normal CDF by the Abramowitz-Stegun 7.1.26 erf (|error| < 1.5e-7): the same formula as the Rust
+    objective and the site, so the three give identical scores."""
+    z = np.abs(x) / math.sqrt(2)
+    t = 1 / (1 + 0.3275911 * z)
+    erf = 1 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * np.exp(-z * z)
+    return np.where(x >= 0, 0.5 * (1 + erf), 0.5 * (1 - erf))
+
+
 def _win_chances(t, center):
     z = (np.asarray(t, dtype=float) - center) / EXPECTED_SPREAD
-    return round(float(sum(0.5 * (1 + math.erf(x / math.sqrt(2))) for x in z)), 6)
+    return float(_norm_cdf(z).sum())
+
+
+def expected_count(t, margin):
+    """Expected seats (every setting but "Any", margin != 0): the sum of each district's win chance at the setting's
+    line, a normal curve centered on 50% + margin with a 2-point spread (+5..+20: a worse year; In reach: a 10-point
+    better year). What the site shows."""
+    return round(_win_chances(t, 0.5 + margin), 6)
 
 
 def reach_count(t, margin):
-    """Expected seats, for every setting but "Any" (margin != 0), as in the Rust objective. +5..+20 (margin > 0):
-    the sum of each district's win chance at the setting's line (normal curve centered on 50% + margin, 2-point
-    spread). In reach (margin < 0): the win chance in a good year (centered on 50% + margin), weighted 85%, plus the
-    win chance today, 10%, plus 5% if won today."""
-    if margin > 0:
-        return round(_win_chances(t, 0.5 + margin), 6)
-    return round(0.85 * _win_chances(t, 0.5 + margin) + 0.1 * _win_chances(t, 0.5)
-                 + 0.05 * int((np.asarray(t, dtype=float) > 0.5).sum()), 6)
+    """Seat score (every setting but "Any"), as in the Rust objective: +5..+20: 0.95 x expected seats + 0.05 x
+    districts won today; In reach: the expected seats (better-year win chances) alone."""
+    if margin < 0:
+        return _win_chances(t, 0.5 + margin)
+    return 0.95 * _win_chances(t, 0.5 + margin) + 0.05 * int((np.asarray(t, dtype=float) > 0.5).sum())
 
 
 def first_level(t, margin):
-    """First ranking level: "Any" (margin 0): seats won; every other setting: reach_count rounded to quarter seats
-    (what is left of it counts in the tie-breaker, see gerry_key)."""
+    """First ranking level: "Any" (margin 0): seats won; every other setting: the seat score (reach_count; there are
+    no levels -- the ranking is the seat score plus the tie-breakers, see gerry_key)."""
     if margin != 0:
-        return math.floor(4 * reach_count(t, margin) + 0.5) / 4
+        return reach_count(t, margin)
     return int((np.asarray(t) > 0.5).sum())
 
 
 def shown_wins(share, target, margin):
-    """Seat count shown and stored for a served gerrymander: seats won by more than the margin; In reach (margin <
-    0): the rounded win-chance count (the ranking's first level, as the theoretical maximum for In reach)."""
+    """Seat count shown and stored for a served gerrymander: "Any": seats won; every other setting: expected seats
+    (to 0.01)."""
     t = np.asarray(share, dtype=float) if target == "dem" else 1 - np.asarray(share, dtype=float)
-    return first_level(t, margin)
+    return round(expected_count(t, margin), 2) if margin != 0 else first_level(t, margin)
 
 
 def hard_wins(share, target, margin):
@@ -299,7 +312,7 @@ def reach_bound(votes, two_party, pop, seats, tol, margin):
         for _ in range(30):  # largest share a pool of k districts can reach
             mid = (lo + hi) / 2
             lo, hi = (mid, hi) if _pool_ok(votes, two_party, pop, k, ideal, tol, mid) else (lo, mid)
-        total += reach_count([lo], margin)
+        total += expected_count([lo], margin)
     return round(total, 2)  # unrounded (to 0.01), as the site shows the In reach count
 
 
@@ -355,8 +368,7 @@ def gerry_key(share, target, margin, pp, tidy, crossings=0):
     value += tidy["pp_mean"] * (cap * (1 - math.exp(-c / cap)) if cap > 0 else c)
     cap = max(1, round(tidy.get("water_cap", 1.0) * len(share)), tidy.get("water_cap_min", 0))  # as in the Rust objective
     value += tidy.get("water", 0.0) * (1 - min(crossings, cap) / cap)
-    lv1 = first_level(t, margin)
-    if margin != 0:  # the expected count beyond the rounded level, at the same rate in every setting
-        value += tidy.get("reach", 1.0) * (reach_count(t, margin) - lv1)
-    # (seats won by the margin, total seats won, tie-breaker value, safety): compared in that order
-    return lv1, second_level(t, margin), value, safety
+    if margin != 0:  # a straight sum: seat score plus the tie-breakers (one exchange rate, no levels)
+        return round(reach_count(t, margin) + value, 9), 0, value, safety
+    # (seats won, total seats won, tie-breaker value, safety): compared in that order
+    return first_level(t, margin), second_level(t, margin), value, safety

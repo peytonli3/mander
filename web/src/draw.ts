@@ -147,6 +147,9 @@ export class Drawing {
     const changed: number[] = [];
     members.forEach((m, id) => {
       if (m.length > maxSize || largest.get(dist[id]) === id) return;
+      // a piece holding a precinct just painted into this district is the user's own doing (e.g. starting a new
+      // piece away from the district): leave it; only clean up leftovers the stroke cut off from their district
+      if (this.stroke && m.some((u) => this.stroke!.has(u) && this.assign[u] === dist[id])) return;
       const touch = new Map<number, number>();
       for (const u of m)
         for (let k = adj.start[u]; k < adj.start[u + 1]; k++) {

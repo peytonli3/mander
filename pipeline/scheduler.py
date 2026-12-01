@@ -399,7 +399,11 @@ def try_job(job):
     cr = job.pop("crack", None)
     note = ""
     if cr:
-        R = Region(job["p"], job["edges"], cr["target"])
+        # the crack's own moves (re-splits, sorting, equalizing) never use connections no district may rely on
+        # (through a precinct's separate land piece, or across open water with no bridge or ferry)
+        nr = ROOT / "web/public/data" / job["p"].get("state", "") / "piece_land_edges.json"
+        bad = set(json.loads(nr.read_text())) if nr.exists() else set()
+        R = Region(job["p"], [e for k, e in enumerate(job["edges"]) if k not in bad], cr["target"])
         rng = np.random.default_rng(job["seed"])
         new = crack(R, job["start"], job["seats"], job["tol"], cr["margin"], rng, draws=cr["draws"],
                     max_splits=cr["max_splits"], county=np.asarray(cr["county"]) if cr["county"] is not None else None)
@@ -421,6 +425,26 @@ def try_job(job):
         print(f"try {job['id']} failed: {str(e)[-300:]}", file=sys.stderr, flush=True)
         return job["id"], [], 0, "failed"
     return jid, results, used, note
+
+
+def park_job(job):
+    """Most districts over a +N line, by the old count (the "most over the line" alternative): from a served map of
+    this setting or a lower margin, move votes toward the districts just under the line (equalize with the line as
+    its target: through chains of districts, population first, never pushing a district over the line back under).
+    A map built for a lower margin often has spare votes spread wider, so it can clear more districts at +N."""
+    nr = ROOT / "web/public/data" / job["p"].get("state", "") / "piece_land_edges.json"
+    bad = set(json.loads(nr.read_text())) if nr.exists() else set()
+    R = Region(job["p"], [e for k, e in enumerate(job["edges"]) if k not in bad], job["target"])
+    nb = [[] for _ in range(R.n)]
+    for x, y in zip(R.ea.tolist(), R.eb.tolist()):
+        nb[x].append(y); nb[y].append(x)
+    try:
+        plan = equalize(R, nb, job["start"], job["seats"], job["tol"], job["thr"], set(range(1, job["seats"] + 1)),
+                        max_moves=job.get("moves", 20_000))
+    except Exception as e:
+        print(f"park {job['id']} failed: {str(e)[-200:]}", file=sys.stderr, flush=True)
+        return job["id"], None
+    return job["id"], plan.astype(np.uint8)
 
 
 # ---------------------------------------------------------------- scheduling
@@ -544,7 +568,7 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
             log(f"[{code} {chamber}] climbing {len(take)} maps that fell below their level ({len(rest)} left)")
     # (b) archived maps just below a level with more seats than the level's map
     from optimize import load_archive
-    from metrics import first_level
+    from metrics import first_level, expected_count
     arch = load_archive(code, chamber, n) if len(jobs) < n_tries // 2 and start_plan is None else []
     if arch:
         A = np.asarray(arch, dtype=np.int64)
@@ -558,7 +582,7 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
             if not e["pp_floor"] or e["county"]:
                 continue
             t = D / T if e["target"] == "dem" else 1 - D / T
-            w = np.array([first_level(row, e["margin"]) for row in t])
+            w = np.array([expected_count(row, e["margin"]) if e["margin"] else first_level(row, 0) for row in t])
             near = np.flatnonzero((am["pp_mean"] < e["pp_floor"]) & (am["pp_mean"] >= 0.95 * e["pp_floor"]) & (w > e["wins"]))
             for j in near[np.argsort(-am["pp_mean"][near])][:2]:
                 rescue.append((float(w[j] - e["wins"]), k, int(j)))
@@ -634,6 +658,21 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
                         "county": county_arr.tolist() if county else None}
         jobs.append(job)
         origin[job["id"]] = src
+    # parking jobs for the +N settings in this round: from the setting's own best map and the best maps of the
+    # lower margins (same party, county mode and compactness level)
+    park, seen_k = [], set()
+    for job in jobs:
+        t_, m_, c_, f_ = job["id"].split("|")[:4]
+        if float(m_) <= 0 or (t_, m_, c_, f_) in seen_k:
+            continue
+        seen_k.add((t_, m_, c_, f_))
+        for k2, i2 in best.items():
+            t2, m2, c2, f2 = k2.split("|")
+            if t2 == t_ and c2 == c_ and f2 == f_ and 0 <= float(m2) <= float(m_):
+                jid = f"{t_}|{m_}|{c_}|{f_}|park|{len(park)}"
+                park.append({"id": jid, "p": base["p"], "edges": base["edges"], "seats": seats, "tol": tol,
+                             "target": t_, "thr": 0.5 + float(m_), "start": served[i2]})
+                origin[jid] = i2
     t0 = time.time()
     out, cracked, failed, sorted_ = [], 0, 0, 0
     with mp.get_context("fork").Pool(os.cpu_count() or 1) as pl:
@@ -643,8 +682,11 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
             failed += note == "failed"
             for _, plan, _ in results:
                 out.append((jid, plan))
+        for jid, plan in pl.imap_unordered(park_job, park):
+            if plan is not None:
+                out.append((jid, plan))
     log(f"[{code} {chamber}] round {S['round']}: {len(jobs)} tries ({', '.join(f'{x}:{sum(1 for j in jobs if j['id'].split('|')[4] == x)}' for x in KINDS)}), "
-        f"{cracked} cracked, {sorted_} sorted, {f'{failed} FAILED, ' if failed else ''}{(time.time() - t0) / 60:.1f} min")
+        f"{cracked} cracked, {sorted_} sorted, {len(park)} parked, {f'{failed} FAILED, ' if failed else ''}{(time.time() - t0) / 60:.1f} min")
 
     # select: the tries' maps compete with the served maps and the archive
     cands = {"compact": [], "compact_county": [], "competitive": [], "gerry": []}
@@ -811,12 +853,30 @@ def followup(code, chamber, path, tries, rng, log):
     dem = plan_metrics([plan], ch["seats"], ctx)["dem_seats"][0]
     target = "dem" if dem >= np.median(est["dem_seats"]) else "rep"
     focus = closest_settings(code, chamber, plan, target, st["optimize"], ctx, ch["seats"], web)
-    if not focus:
-        print("SUBMISSION_FOLLOWUP " + json.dumps({"ran": False, "credited": 0}), flush=True)
-        return
     meta = json.loads((web / f"optimized_{chamber}.json").read_text())
     lv = meta["pp_floor_levels"]["off"]
-    keys = {f"{target}|{m}|0|{lv[i]}" for m, top in focus.items() for i in range(top + 1)}
+    keys = {f"{target}|{m}|0|{lv[i]}" for m, top in (focus or {}).items() for i in range(top + 1)}
+    # the old count too: +N settings where the map has at least (or one fewer than) the most districts over the line
+    # of any map shown there -- it could become, or lead to, the "most districts over the line" alternative
+    k1 = ch["seats"] + 1
+    with gzip.open(web / f"optimized_{chamber}.bin.gz") as f:
+        served0 = np.frombuffer(f.read(), dtype=np.uint8).reshape(len(meta["plans"]), p["n"]).astype(np.int64)
+    def over(pl, m):
+        sh = np.bincount(pl, ctx.dem, k1)[1:] / np.maximum(np.bincount(pl, ctx.tp, k1)[1:], 1e-9)
+        return int(((sh if target == "dem" else 1 - sh) > 0.5 + m).sum())
+    pp_mine = plan_metrics([plan], ch["seats"], ctx)["pp_mean"][0]
+    tops = {}
+    for e, pl in zip(meta["plans"], served0):
+        if e["kind"] == "gerrymander" and e.get("target") == target and e["margin"] > 0 and not e["county"]:
+            key = _skey(e)
+            tops[key] = max(tops.get(key, 0), over(pl, e["margin"]))
+    for key, top in tops.items():
+        m, fl = float(key.split("|")[1]), float(key.split("|")[3])
+        if fl <= pp_mine + 1e-9 and over(plan.astype(np.int64), m) >= top - 1:
+            keys.add(key)
+    if not keys:
+        print("SUBMISSION_FOLLOWUP " + json.dumps({"ran": False, "credited": 0}), flush=True)
+        return
     log(f"[{code} {chamber}] follow-up from {Path(path).name} ({target}): {len(keys)} settings")
     _, mine = round_once(code, chamber, tries, rng, log, focus=keys, start_plan=plan,
                          credit=j.get("author") or "a user", no_polish=True)

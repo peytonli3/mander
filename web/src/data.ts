@@ -58,6 +58,13 @@ export interface StateData {
   water: Set<number>; // graph edge indices whose boundary runs through water (water_edges.json)
   /** Display-only borders through inland water (lake_borders.json): tile edge ids offset + k, between pairs[k]. */
   lakeBorders: { offset: number; pairs: [number, number][] };
+  // water links (bridges and tunnels over open water, ferries, islands, enacted-plan links): graph edge -> its
+  // segment and the precincts it passes over (a district may rely on it only if those are in the same district)
+  links: Record<string, { seg: [number, number][]; over: number[]; kind?: string }>;
+  // graph edges no district may rely on (through a precinct's separate land piece)
+  noRely: Set<number>;
+  // pairs of water links that cross (two districts may not each rely on one of a pair)
+  crossings: [number, number][];
 }
 
 export async function getJSON<T>(url: string): Promise<T> {
@@ -66,21 +73,27 @@ export async function getJSON<T>(url: string): Promise<T> {
   return r.json() as Promise<T>;
 }
 
+// "?trial" in the page URL: load states from a trial build (data/trial, served as data-trial/) for inspection
+export const TRIAL = new URLSearchParams(location.search).has("trial");
+
 export function dataUrl(code: string, file: string): string {
-  return new URL(`data/${code}/${file}`, document.baseURI).href;
+  return new URL(`${TRIAL && code !== "US" ? "data-trial" : "data"}/${code}/${file}`, document.baseURI).href;
 }
 
 export async function loadState(code: string): Promise<StateData> {
   const optional = <T>(file: string, empty: T) => fetch(dataUrl(code, file)).then((r) =>
     r.ok && (r.headers.get("content-type") ?? "").includes("json") ? (r.json() as Promise<T>) : empty);
-  const [precincts, enacted, graph, water, lakeBorders] = await Promise.all([
+  const [precincts, enacted, graph, water, lakeBorders, links, noRely, crossings] = await Promise.all([
     getJSON<Precincts>(dataUrl(code, "precincts.json")),
     getJSON<Record<string, Chamber>>(dataUrl(code, "enacted.json")),
     getJSON<Edge[]>(dataUrl(code, "graph.json")),
     optional<number[]>("water_edges.json", []),
     optional("lake_borders.json", { offset: 0, pairs: [] as [number, number][] }),
+    optional<StateData["links"]>("links.json", {}),
+    optional<number[]>("piece_land_edges.json", []),
+    optional<[number, number][]>("crossings.json", []),
   ]);
-  return { code, precincts, enacted, graph, water: new Set(water), lakeBorders };
+  return { code, precincts, enacted, graph, water: new Set(water), lakeBorders, links, noRely: new Set(noRely), crossings };
 }
 
 /** Two-party Dem share per precinct after a uniform swing (fraction, e.g. 0.02). NaN if no votes. */
