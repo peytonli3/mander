@@ -47,6 +47,7 @@ def rule_breaks(plan):
 from states import STATES  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
+from paths import ARCHIVE_ROOT, BUILD_ROOT, SUBMISSIONS_ROOT, WEB_ROOT  # noqa: E402,F401  (live or trial)
 CHECKPOINTS = (15, 30, 60, 120, 240, 480)
 
 
@@ -94,12 +95,13 @@ def peninsulas(a, seats, target, margin, floor, cap, tol, tidy, data, seconds, r
                 return None
         if target is None:  # compact maps: fewest county splits (county mode), then compactness
             return (-splits, compactness(pp))
-        if isinstance(target, tuple):  # competitive / proportional maps: their own objective (optimize.py)
+        if isinstance(target, tuple):  # competitive / proportional maps: their own score plus the shared tie-breakers
             from optimize import competitive_value, proportional_value
+            from metrics import tidy_terms
             if target[0] == "competitive":
-                return (competitive_value(share, compactness(pp)),)
-            _, statewide, swing_range, swing_step, pp_w = target
-            return (proportional_value(share, statewide, swing_range, swing_step, compactness(pp), pp_w),)
+                return (competitive_value(share) + tidy_terms(pp, tidy, 0, seats),)
+            _, statewide, swing_range, swing_step, _pp_w = target
+            return (proportional_value(share, statewide, swing_range, swing_step) + tidy_terms(pp, tidy, 0, seats),)
         return gerry_key(share, target, margin, pp, tidy)[:3]
 
     def connected(b, d, members):
@@ -750,7 +752,7 @@ def main():
     seats, tol = ch["seats"], ch["pop_tolerance"]
     sw = st["optimize"]["seat_weights"]
     weights = (sw["progress"], sw["safety"], sw["packing"])
-    web = ROOT / "web/public/data" / a.state
+    web = WEB_ROOT / a.state
     p = json.loads((web / "precincts.json").read_text())
     edges = json.loads((web / "graph.json").read_text())
     ctx = PlanContext(p, edges)
@@ -788,13 +790,16 @@ def main():
             jobs.append((i, plans[i], None, 0.0, 0.0, cap, seats, tol, seconds, weights, tw, 1000 + i, data,
                          "equalize" if a.tidy_only == "equalize" else True))
             continue
-        if e["kind"] in ("competitive", "proportional") and not a.margins and (not e.get("rank") or a.all_ranks):
-            # competitive and proportional maps get the peninsula swaps too, scored by their own objective
+        if e["kind"].replace("_county", "") in ("competitive", "proportional") and not a.margins and \
+                (not e.get("rank") or a.all_ranks):
+            # competitive and proportional maps (plain and county-following) get the peninsula swaps too, scored by
+            # their own score plus the shared tie-breakers, kept at their compactness level and the county-split cap
             statewide = float(ctx.dem.sum() / ctx.tp.sum())
             pc = st["optimize"]["proportional"]
-            tgt = ("competitive",) if e["kind"] == "competitive" else \
+            tgt = ("competitive",) if e["kind"].startswith("competitive") else \
                 ("proportional", statewide, e.get("swing_range", pc["swing_range"]), pc["swing_step"], pc["pp_weight"])
-            jobs.append((i, plans[i], tgt, 0.0, e.get("pp_floor", 0.0) if e["kind"] == "proportional" else 0.0, -1,
+            cap = meta.get("county_split_cap", -1) if e["kind"].endswith("_county") else -1
+            jobs.append((i, plans[i], tgt, 0.0, e.get("pp_floor", 0.0), cap,
                          seats, tol, seconds, weights, tw, 1000 + i, data, a.tidy_only))
             continue
         if e["kind"] != "gerrymander" or (e.get("rank") and not a.all_ranks):  # alternatives only with --all-ranks
@@ -808,7 +813,7 @@ def main():
         jobs.append((i, plans[i], e["target"], e["margin"], e["pp_floor"], cap, seats, tol, seconds,
                      weights, tw_e, 1000 + i, data, a.tidy_only))
     import hashlib
-    cache_f = ROOT / "data/build" / a.state / f"polished_{a.chamber}.json"
+    cache_f = BUILD_ROOT / a.state / f"polished_{a.chamber}.json"
     sig = json.dumps([tw, bool(a.tidy_only)], sort_keys=True, default=str)  # a ranking change invalidates the cache
     cache = json.loads(cache_f.read_text()) if cache_f.exists() else {}
     done_h = set(cache.get("hashes", [])) if cache.get("sig") == sig else set()

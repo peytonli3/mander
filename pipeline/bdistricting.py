@@ -21,6 +21,7 @@ from elections import block_units  # noqa: E402
 from states import STATES  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
+from paths import ARCHIVE_ROOT, BUILD_ROOT, SUBMISSIONS_ROOT, WEB_ROOT  # noqa: E402,F401  (live or trial)
 NAMES = {"congress": "Congress", "senate": "Senate", "house": "House", "assembly": "Assembly"}
 
 
@@ -40,13 +41,13 @@ def main(code, chamber):
     miss = j.district.isna()
     j = j[~miss]
     import json
-    n = json.loads((ROOT / "web/public/data" / code / "precincts.json").read_text())["n"]
+    n = json.loads((WEB_ROOT / code / "precincts.json").read_text())["n"]
     votes = np.zeros((n, seats))
     np.add.at(votes, (j.pid.values.astype(int), j.district.values.astype(int)), j["pop"].values + 1e-6)
     plan = votes.argmax(axis=1) + 1
     empty = votes.sum(axis=1) == 0  # no block matched (rare): a neighbor's district
     if empty.any():
-        edges = json.loads((ROOT / "web/public/data" / code / "graph.json").read_text())
+        edges = json.loads((WEB_ROOT / code / "graph.json").read_text())
         plan[empty] = 0
         for _ in range(50):
             todo = plan == 0
@@ -57,7 +58,7 @@ def main(code, chamber):
                     plan[u] = plan[v]
                 elif plan[v] == 0 and plan[u]:
                     plan[v] = plan[u]
-    out = ROOT / "data/build" / code / f"bdistricting_{chamber}.npy"
+    out = BUILD_ROOT / code / f"bdistricting_{chamber}.npy"
     np.save(out, plan.astype(np.int64))
     print(f"[{code} {chamber}] BDistricting plan: {len(df):,} blocks ({int(miss.sum())} not matched), {n} precincts "
           f"({int(empty.sum())} without a block) -> {out.relative_to(ROOT)}")

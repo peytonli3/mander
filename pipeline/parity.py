@@ -24,6 +24,7 @@ from optimize import graph_dict, has_water, run_chunk  # noqa: E402
 from states import STATES  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
+from paths import ARCHIVE_ROOT, BUILD_ROOT, SUBMISSIONS_ROOT, WEB_ROOT  # noqa: E402,F401  (live or trial)
 
 
 def squeeze(levels, value, margin, k):
@@ -35,7 +36,7 @@ def squeeze(levels, value, margin, k):
 def main(code, chamber, n_maps=8):
     st = STATES[code]
     cfg = st["optimize"]
-    web = ROOT / "web/public/data" / code
+    web = WEB_ROOT / code
     p = json.loads((web / "precincts.json").read_text())
     edges = json.loads((web / "graph.json").read_text())
     ctx = PlanContext(p, edges)

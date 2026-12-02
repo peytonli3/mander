@@ -20,6 +20,7 @@ from scipy.sparse.csgraph import connected_components
 
 sys.path.insert(0, str(Path(__file__).parent))
 ROOT = Path(__file__).resolve().parents[1]
+from paths import ARCHIVE_ROOT, BUILD_ROOT, SUBMISSIONS_ROOT, WEB_ROOT  # noqa: E402,F401  (live or trial)
 
 
 def _detour_ok(ln, other, part):
@@ -110,9 +111,9 @@ def crossing_pairs_from(edges, lines, parts):
 
 def crossing_pairs(code, edges, land):
     """{water edge index: set of water edge indices it crosses} (cached)."""
-    cache = ROOT / "data/build" / code / "water_cross.json"
+    cache = BUILD_ROOT / code / "water_cross.json"
     water = [k for k in range(len(edges)) if not land[k]]
-    lf = ROOT / "web/public/data" / code / "links.json"
+    lf = WEB_ROOT / code / "links.json"
     links_sig = int(lf.stat().st_mtime) if lf.exists() else 0
     if cache.exists():
         c = json.loads(cache.read_text())
@@ -127,9 +128,9 @@ def crossing_pairs(code, edges, land):
     pairs = []
     if water:
         crs = STATES[code]["crs"]
-        g = gpd.read_file(ROOT / "data/build" / code / "tiles_precincts.geojsonl", engine="pyogrio").sort_values("pid")
+        g = gpd.read_file(BUILD_ROOT / code / "tiles_precincts.geojsonl", engine="pyogrio").sort_values("pid")
         geoms = g.to_crs(crs).geometry.values
-        plf = ROOT / "web/public/data" / code / "piece_links.json"
+        plf = WEB_ROOT / code / "piece_links.json"
         piece_links = json.loads(plf.read_text()) if plf.exists() else {}
         links = json.loads(lf.read_text()) if lf.exists() else {}
         def line_of(k):
@@ -163,9 +164,9 @@ class Flagged(set):
 def piece_land_edges(code):
     """Graph edges that run through a separate land piece of a precinct (build: piece_land_edges.json), with the
     water links' passed-over precincts (links.json) for the "not over another district" rule."""
-    f = ROOT / "web/public/data" / code / "piece_land_edges.json"
+    f = WEB_ROOT / code / "piece_land_edges.json"
     out = Flagged(json.loads(f.read_text()) if f.exists() else [])
-    lf = ROOT / "web/public/data" / code / "links.json"
+    lf = WEB_ROOT / code / "links.json"
     if lf.exists():
         out.over = {int(k): v["over"] for k, v in json.loads(lf.read_text()).items() if v.get("over")}
     return out

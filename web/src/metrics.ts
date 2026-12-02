@@ -10,7 +10,7 @@
 //   pp           Polsby-Popper per district (ppMean = mean over districts), 4*pi*area/perimeter^2 without dissolving geometry:
 //                area = sum of precinct areas; perimeter = shared lengths of edges crossing
 //                district lines + outer-boundary lengths
-//   expectedSeats  Dem seats counted by win chance, Phi((share - 0.5) / 0.02) per district
+//   expectedSeats  Dem seats counted on the seat curve, Phi((share - 0.5) / EXPECTED_SPREAD) per district
 import type { StateData } from "./data";
 
 export const COMPETITIVE_LO = 0.45;
@@ -149,7 +149,7 @@ export function evaluatePlan(ctx: PlanContext, assign: ArrayLike<number>, seats:
     countySplits += Math.max(0, k - 1);
   }
   let expectedSeats = 0;
-  for (let d = 1; d <= seats; d++) if (votes[d] > 0) expectedSeats += normCdf((share[d] - 0.5) / 0.02);
+  for (let d = 1; d <= seats; d++) if (votes[d] > 0) expectedSeats += normCdf((share[d] - 0.5) / EXPECTED_SPREAD);
   list.sort((a, b) => a - b);
   const m = list.length;
   const median = m % 2 ? list[(m - 1) / 2] : (list[m / 2 - 1] + list[m / 2]) / 2;
@@ -233,8 +233,10 @@ export function compareKeys(a: GerryKey, b: GerryKey): number {
   return w || any || (Math.abs(a.value - b.value) < 1e-9 ? 0 : a.value - b.value);
 }
 
-/** Spread of the win-chance curve behind expected seats and In reach: 2 points of two-party share. */
-export const EXPECTED_SPREAD = 0.02;
+/** Width of the seat curve behind the line settings and In reach (formerly "expected seats"). */
+export const EXPECTED_SPREAD = 0.002; // seat curve width: 0.2 points of two-party share (pipeline/metrics.py)
+/** In reach (margin < 0) keeps the wider 2-point curve (pipeline/metrics.py REACH_SPREAD). */
+export const REACH_SPREAD = 0.02;
 
 /** Soft seat counts (In reach) rounded to 0.05 seats, so the tie-breakers still decide close calls. */
 export const quantSeats = (x: number) => Math.round(x / 0.05) * 0.05;
@@ -243,16 +245,18 @@ export const quantSeats = (x: number) => Math.round(x / 0.05) * 0.05;
 /** A district's win chance at the setting's line (every setting but "Any"): normal curve centered on 50% + margin,
  *  2-point spread (+5..+20: a worse year; In reach: a 10-point better year). */
 export function winChance(t: number, margin: number): number {
-  return normCdf((t - 0.5 - margin) / EXPECTED_SPREAD);
+  return normCdf((t - 0.5 - margin) / (margin < 0 ? REACH_SPREAD : EXPECTED_SPREAD));
 }
 
 /** A district's share of the seat score (as metrics.reach_count): +5..+20 95% its win chance + 5% if won today;
- *  In reach its better-year win chance alone. */
+ *  In reach 85% its better-year win chance + 10% its win chance today (both on the 2-point curve) + 5% if won today. */
 export function seatValue(t: number, margin: number): number {
-  return margin < 0 ? winChance(t, margin) : 0.95 * winChance(t, margin) + (t > 0.5 ? 0.05 : 0);
+  const won = t > 0.5 ? 0.05 : 0;
+  return margin < 0 ? 0.85 * winChance(t, margin) + 0.1 * normCdf((t - 0.5) / REACH_SPREAD) + won
+    : 0.95 * winChance(t, margin) + won;
 }
 
-/** Expected seats of a plan (every setting but "Any"): the sum of win chances, as the site shows it. */
+/** Seats past the line of a plan (every setting but "Any"): the sum over districts on the seat curve, as the site shows it. */
 export function reachCount(ctx: PlanContext, assign: ArrayLike<number>, seats: number, target: "dem" | "rep", margin: number): number {
   const r = evaluatePlan(ctx, assign, seats, makeShares0(ctx));
   let s = 0;

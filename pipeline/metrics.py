@@ -15,7 +15,7 @@ Conventions -- every partisan metric is oriented so that > 0 favors Democrats:
                area_d = sum of precinct areas; perimeter_d = shared lengths of graph edges that
                cross district lines + outer-boundary lengths of the district's precincts.
   expected_seats  Dem expected seats: each district counted by its chance of a Democratic win,
-               Phi((share - 0.5) / 0.02) (a district at 50% counts half, one 2 points ahead about 0.84; as the
+               Phi((share - 0.5) / EXPECTED_SPREAD) (0.2 points: a district at 50% counts half, one 0.2 points ahead about 0.84; as the
                In reach setting's second level). Tie-breaker for ordering plans with equal seats.
   county_splits  sum over counties of (number of districts containing part of the county - 1)
   lean         sum_d share_d (tie-breaker when sorting plans)
@@ -35,7 +35,8 @@ def water_edge_mask(precincts, n_edges):
     """Boolean mask of graph edges whose boundary runs through water (web/public/data/<STATE>/water_edges.json,
     written by build_state.py); all False if the state has none."""
     from pathlib import Path
-    path = Path(__file__).resolve().parent.parent / "web/public/data" / precincts.get("state", "") / "water_edges.json"
+    from paths import WEB_ROOT  # (live or trial)
+    path = WEB_ROOT / precincts.get("state", "") / "water_edges.json"
     mask = np.zeros(n_edges, dtype=bool)
     if precincts.get("state") and path.exists():
         idx = np.asarray(__import__("json").loads(path.read_text()), dtype=np.int64)
@@ -177,7 +178,8 @@ def water_crossings(assign, seats, ctx):
     return pieces - len(set(a.tolist()))
 
 
-EXPECTED_SPREAD = 0.02  # win-chance curve behind "expected seats" (-5 setting): 2 points of two-party share
+EXPECTED_SPREAD = 0.002  # width of the seat curve: 0.2 points of two-party share (districts park ~0.6 points past a line)
+REACH_SPREAD = 0.02  # In reach (margin < 0) keeps the wider 2-point curve (an uncertain better year)
 
 
 def quant_seats(x):
@@ -195,8 +197,8 @@ def _norm_cdf(x):
     return np.where(x >= 0, 0.5 * (1 + erf), 0.5 * (1 - erf))
 
 
-def _win_chances(t, center):
-    z = (np.asarray(t, dtype=float) - center) / EXPECTED_SPREAD
+def _win_chances(t, center, spread=EXPECTED_SPREAD):
+    z = (np.asarray(t, dtype=float) - center) / spread
     return float(_norm_cdf(z).sum())
 
 
@@ -204,14 +206,16 @@ def expected_count(t, margin):
     """Expected seats (every setting but "Any", margin != 0): the sum of each district's win chance at the setting's
     line, a normal curve centered on 50% + margin with a 2-point spread (+5..+20: a worse year; In reach: a 10-point
     better year). What the site shows."""
-    return round(_win_chances(t, 0.5 + margin), 6)
+    return round(_win_chances(t, 0.5 + margin, REACH_SPREAD if margin < 0 else EXPECTED_SPREAD), 6)
 
 
 def reach_count(t, margin):
     """Seat score (every setting but "Any"), as in the Rust objective: +5..+20: 0.95 x expected seats + 0.05 x
-    districts won today; In reach: the expected seats (better-year win chances) alone."""
-    if margin < 0:
-        return _win_chances(t, 0.5 + margin)
+    districts won today; In reach: 0.85 x better-year win chances + 0.1 x win chances today (both on the 2-point
+    curve) + 0.05 x districts won today."""
+    if margin < 0:  # In reach: 85% better-year win chances + 10% win chances today (2-point curve) + 5% won today
+        return (0.85 * _win_chances(t, 0.5 + margin, REACH_SPREAD) + 0.1 * _win_chances(t, 0.5, REACH_SPREAD)
+                + 0.05 * int((np.asarray(t, dtype=float) > 0.5).sum()))
     return 0.95 * _win_chances(t, 0.5 + margin) + 0.05 * int((np.asarray(t, dtype=float) > 0.5).sum())
 
 
@@ -347,6 +351,16 @@ def tidy_from_meta(cfg, meta, plans, ctx):
     return absolute_tidy(cfg["tidy_weights"], max_pp, max_all)
 
 
+def tidy_terms(pp, tidy, crossings, k):
+    """The tie-breaker terms every setting shares: compactness with smoothly diminishing returns, m (1 - e^(-c/m)) with
+    m = the bar "pp_cap" (as in Rust), and detached pieces ("water", capped). pp: Polsby-Popper per district."""
+    c = compactness(pp)
+    cap = tidy.get("pp_cap", 0.0)
+    value = tidy["pp_mean"] * (cap * (1 - math.exp(-c / cap)) if cap > 0 else c)
+    wcap = max(1, round(tidy.get("water_cap", 1.0) * k), tidy.get("water_cap_min", 0))  # as in the Rust objective
+    return value + tidy.get("water", 0.0) * (1 - min(crossings, wcap) / wcap)
+
+
 def gerry_key(share, target, margin, pp, tidy, crossings=0):
     """Ranking key for a gerrymander: (seats won by more than `margin`, total seats won, tidy value, safety).
 
@@ -364,11 +378,7 @@ def gerry_key(share, target, margin, pp, tidy, crossings=0):
     # tie-breaker: safety summed over won seats (each seat counts the same in every state); In reach has none, its
     # own term already rewards safer seats
     value = (0.0 if margin != 0 else tidy["safety"] * float(per_seat.sum()))
-    c = compactness(pp)
-    cap = tidy.get("pp_cap", 0.0)  # smoothly diminishing returns, m (1 - e^(-c/m)) with m = the bar (as in Rust)
-    value += tidy["pp_mean"] * (cap * (1 - math.exp(-c / cap)) if cap > 0 else c)
-    cap = max(1, round(tidy.get("water_cap", 1.0) * len(share)), tidy.get("water_cap_min", 0))  # as in the Rust objective
-    value += tidy.get("water", 0.0) * (1 - min(crossings, cap) / cap)
+    value += tidy_terms(pp, tidy, crossings, len(share))
     if margin != 0:  # a straight sum: seat score plus the tie-breakers (one exchange rate, no levels)
         return round(reach_count(t, margin) + value, 9), 0, value, safety
     # (seats won, total seats won, tie-breaker value, safety): compared in that order

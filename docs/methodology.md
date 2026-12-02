@@ -23,7 +23,7 @@ page; tooltips on the site stay short and point here.
 - **Precincts in several pieces:** rebuilding precincts from blocks can leave a precinct in separate pieces. Empty
   pieces that touch other precincts go to the neighbor they share the most border with. A piece where people live
   becomes a unit of its own: its population is exact (from its Census blocks) and it gets the precinct's votes in
-  proportion to population (an estimate), so it connects only to its own neighbors. An empty island of a precinct
+  proportion to population (an estimate), so it connects only to its own neighbors. These estimated counts are tiny next to a district (typically a few dozen to a few hundred residents in a district of hundreds of thousands), so no map gains anything real from them. An empty island of a precinct
   split this way goes to the nearest unit of the same precinct (e.g. Patience Island goes with Prudence Island, not
   Portsmouth proper).
 - **Enacted maps:** the plans in force for the 2026 elections, from Census block equivalency files or the state's own
@@ -44,7 +44,7 @@ page; tooltips on the site stay short and point here.
   not taken for a bridge; parallel decks and ramps at one crossing count once). Across other open water a district
   may connect only by a ferry serving commuters, lifeline needs or road connections (not tours) between two landmasses: each stretch of the route over open water joins the populated precincts at its two ends; a stretch up to 15 km counts, a longer one only as an island's only way across (its shortest); a few others, reviewed one by one (a river ferry far from any bridge), are added by hand, or to reach an island (from the nearest land if
   there is no bridge or ferry). A connection that would pass over another precinct's land or water is not used: a
-  district must be able to use it on its own. Water and island connections start only from parts of a precinct where people live, and an uninhabited precinct (an empty island) keeps only one connection, to the populated neighbor it shares the longest border with (its other borders through water and its links are dropped), so it is never a stepping stone that joins two places farther apart than the rules allow. Ferry
+  district must be able to use it on its own. Water and island connections start only from parts of a precinct where people live, and an uninhabited precinct (an empty island) keeps only one connection, to the populated neighbor it shares the longest border with (its other borders through water and its links are dropped), so it is never a stepping stone that joins two places farther apart than the rules allow. Precincts sharing a land border of at least 10 m are always neighbors, also where the border runs along a separate part of a precinct (an island, a piece cut off by another precinct), unless the way from that part to the rest of the precinct passes over another precinct; such a way across is recorded like a water link, so two districts can never use crossing connections. Ferry
   routes and island links count as water crossings. This follows common state practice: Washington's law counts
   areas "connected by a ferry, highway, bridge, or tunnel" as contiguous, and other states accept water contiguity
   where the water is not a serious obstacle to travel. Touching at a corner does not count.
@@ -57,25 +57,24 @@ page; tooltips on the site stay short and point here.
 ## Seats
 
 - A district is won by the candidate with more of the two-party vote.
-- **Margin settings:** "Any" counts every seat won, by any margin (a map that wins everywhere by half a point
-  counts in full). Every other setting counts **expected seats** in another year: "+5" to "+20" a year that many
-  points worse for the party, **In reach** a 10-point better one. Each district counts by its win chance on a normal
-  curve with a 2-point spread (of two-party share) centered on the setting's line (e.g. 52.5% for "+5", 45% for
-  In reach). A district right on the line counts 0.5, one 2 points above it about 0.84, 4 points above about 0.98,
-  so a seat at +4.9 counts about as much as one at +5.0 and a map is never shut out of a setting by one seat a
-  tenth of a point short; seats with a real cushion count more. The spread matches how far districts' presidential
-  swings strayed from their state's swing from 2020 to 2024 (about 1.7 points). Public tools count fractional
-  seats the same way (Dave's Redistricting App with a wider curve, PlanScore from a model of past House results).
-  The site shows the expected seats themselves (e.g. "11.53 R seats expected in a 5-point worse year · 13 won
-  today").
-- **Seat score** (what the ranking uses): "+5" to "+20": 95% the expected seats plus 5% the districts won today
-  (so between two maps with nearly the same expected seats, the one that actually wins more ranks higher); In
-  reach: the expected seats alone.
+- **Margin settings:** "Any" counts every seat won, by any margin. Every other setting counts **seats past a line**
+  in another year: "+5" to "+20" a year that many points worse for the party, **In reach** a 10-point better one.
+  Each district counts on a narrow curve, 0.2 points of two-party share wide, centered on the setting's line
+  (e.g. 52.5% for "+5", 45% for In reach): right on the line it counts half, 0.2 points past it about 0.84, half a
+  point past it about 0.99. So a district 0.1 point short of the line still counts a little and a map is never shut
+  out of a setting by a hair, but the best map parks its districts only about 0.6 points past the line, as with a
+  hard line (a 2-point curve, used before, parked them some 4.5 points past it: "+5" maps then held their
+  districts at about +14). **In reach** keeps the wider 2-point curve: a better year is uncertain, so a district a
+  point or two short of its line still counts for part of a seat. This is a scoring rule, not a forecast; the chance of winning in a given year is shown
+  with the uniform-swing slider.
+- **Seat score** (what the ranking uses): "+5" to "+20": 95% the seats past the line plus 5% the districts won
+  today; In reach: 85% the seats past its line (better-year win chances) plus 10% the win chances today (both on
+  the 2-point curve) plus 5% the districts won today, so a map also keeps the seats it holds now safe.
 - **Upper limit:** the most seats the precinct votes allow if district shapes didn't matter:
   k seats are only possible if the party's best precincts (most margin per resident), enough to fill k districts,
   still clear the margin together. How concentrated a party's voters are decides how close a real map can get.
-  For the expected-seat settings: the j-th best district can do no better than the best pool of j districts'
-  worth of the party's precincts, so the limit is the sum over j of the win-chance curve at those pooled shares.
+  For the settings with a line: the j-th best district can do no better than the best pool of j districts'
+  worth of the party's precincts, so the limit is the sum over j of the seat curve at those pooled shares.
   It is a bound, not a target: no map can beat it, but the best real map may fall well short of it (e.g. North
   Carolina's Democratic In reach limit of 14, where about 12.5 is what the votes and contiguity allow).
 
@@ -87,10 +86,18 @@ page; tooltips on the site stay short and point here.
   irregular district pulls it down hard, so a good average can't hide it.
 - **Why compactness is always relative:** Polsby–Popper depends on the state's own shape. Coastlines, lakes and
   rivers count as perimeter, so a state like Maine or Massachusetts scores far lower than Pennsylvania even for its
-  most compact possible map. Comparing raw scores across states is meaningless; every compactness level here is a
-  share of the most compact map known for that chamber.
-- **Compactness levels** ("≥ 50%", etc.): a gerrymander at a level must be at least that share of the most compact
-  map known. The percentages are the same in every state.
+  most compact possible map. Comparing raw scores across states is meaningless; every compactness level here is a point on
+  the scale below, set by that chamber's own random maps and most compact map.
+- **The compactness scale:** 0% is the average compactness of the least compact 5% of the chamber's random maps
+  (the ensemble of valid random plans), 100% the most compact map known. A poorly shaped neutral map sits at 0% and
+  the best one at 100% (a typical random map lands somewhat above 0%), so the
+  state's own shape (a long coastline, many lakes) weighs on both ends and mostly cancels out: "60%" asks the same of
+  Michigan as of Pennsylvania.
+- **Compactness levels** (Any, ≥ 40%, ≥ 60%, ≥ 80%): a gerrymander at a level must reach that point on the scale.
+  These are hard requirements.
+- **Match seats to the vote** and **Highly competitive** are held to ≥ 60% on the same scale, and are ranked like
+  every other setting: their own score (seats following the statewide vote across uniform swings; districts inside
+  45–55%) plus the same tie-breakers (compactness, detached pieces). Both come in a county-following version too.
 - **The most compact map known** is the best of: our own compact searches, weighted Voronoi maps (below), the
   BDistricting plan for the chamber (bdistricting.com, Brian Olson; CC BY-SA 3.0), and every other map found,
   all polished for compactness.
@@ -111,9 +118,9 @@ seats trade at one fixed rate everywhere). The terms:
      compactness and m is 50% of the chamber's most compact map. An extra bit of compactness counts in full for a
      very irregular map, about a third as much at half the most compact map's score, and about 14% at the most
      compact map's score, so the first gains matter most and there is no single point where maps pile up. (m was
-     chosen by comparing the maps picked at 30% and 50%: the more compact picks cost at most a few hundredths of an
-     expected seat.) Settings that
-     need more compact maps use the compactness levels (50%, 70%, 90%), which are hard requirements;
+     chosen by comparing the maps picked at 30% and 50%: the more compact picks cost at most a few hundredths of a
+     seat past the line.) Settings that
+     need more compact maps use the compactness levels (40%, 60%, 80% on the scale above), which are hard requirements;
    - safety ("Any" only): 0.1 per won seat, √(margin over 50% ÷ 10 points), capped at 1. The other settings'
      expected counts already reward safer seats;
    - detached pieces (0.2): parts of a district not connected over land (joined only across a river, a bay, a bridge or a ferry), beyond its first; an island costs the same in every plan.
@@ -125,10 +132,10 @@ check (`pipeline/parity.py`) confirms all three give the same scores.
 
 - Up to 5 clearly different maps per setting: same seats, tie-breaker within 0.25 of the best, average compactness
   at least 85% of the best's, and at least 15% of residents in a different district from every map already shown.
-- Then, outside "Any", the map with the most expected seats at the best map's level, if the best map gave some of
+- Then, outside "Any", the map with the most seats past the line at the best map's level, if the best map gave some of
   that up to be more compact (kept however much less compact it is).
 - In "+5" to "+20", listed first: the map with the most districts actually over the setting's line (the old way of
-  counting: some only barely over), if no map shown already has that many, however many expected seats it gives up.
+  counting: some only barely over), if no map shown already has that many, however many seats past the line it gives up.
   Besides every map the search finds, each round "parks" the best maps of the setting and of the lower margins (same
   party, county mode and compactness level): votes move from districts with room to spare toward those just under
   the line, through chains of districts, population first, never pushing a district over the line back under. A

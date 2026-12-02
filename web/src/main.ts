@@ -9,7 +9,7 @@ import { TRIAL, dataUrl, getJSON, loadState, precinctShares, statewideShare } fr
 import type { ElectionMeta, ElectionVotes, Precincts, StateData } from "./data";
 import { histogramSvg, loadEnsemble, percentileOfPlan, planAssignment, planAtPercentile } from "./ensemble";
 import type { Ensemble, EnsembleStats } from "./ensemble";
-import { OPT_KINDS, choiceLabel, findPlan, findPlans, floorLevels, forgetOptimized, loadOptimized, optAssignment } from "./optimized";
+import { COUNTY_KINDS, OPT_KINDS, choiceLabel, findPlan, findPlans, floorLevels, forgetOptimized, loadOptimized, optAssignment } from "./optimized";
 import type { OptChoice, OptEntry, Optimized } from "./optimized";
 import { COMPETITIVE_HI, COMPETITIVE_LO, DEFAULT_TIDY, compareKeys, landPartsByDistrict, evaluatePlan, gerryKey, makeContext, median, percentileOf, reachCount, winChance } from "./metrics";
 import type { GerryKey, PlanContext, PlanResult, TidyWeights } from "./metrics";
@@ -993,7 +993,7 @@ const METRICS: MetricRow[] = [
   { label: "Mean–median", stat: "mean_median", value: (r) => r.meanMedian, fmt: (x) => `${signedPts(x)} pts`, hint: "Median district Harris share minus the mean district share. > 0 favors Democrats.", rel: "percentile" },
   { label: "Partisan bias at 50%", stat: "bias", value: (r) => r.bias, fmt: (x) => `${signedPts(x)}%`, hint: "Democratic seat share minus 50% after a uniform swing to a tied statewide vote. > 0 favors Democrats.", rel: "percentile" },
   { label: "Competitive districts", stat: "competitive", value: (r) => r.competitive, fmt: (x) => `${Math.round(x)}`, hint: "Districts with a Harris two-party share between 45% and 55%.", rel: "percentile" },
-  { label: "Expected seats", stat: "expected_seats", value: (r) => r.expectedSeats, fmt: (x) => x.toFixed(1), hint: "Democratic seats with each district counted by its chance of a Democratic win: a district at 50–50 counts half, one 2 points ahead about 0.84, one 5 points ahead about 0.99.", rel: "percentile" },
+  { label: "Seats, near-ties split", stat: "expected_seats", value: (r) => r.expectedSeats, fmt: (x) => x.toFixed(1), hint: "Democratic seats, with a district within a few tenths of a point of 50–50 counted partly: one at exactly 50–50 counts half, one 0.2 points ahead about 0.84, one 0.5 points ahead about 0.99.", rel: "percentile" },
   { label: "Compactness", stat: "pp_mean", value: (r) => r.ppMean, fmt: (x) => x.toFixed(3), hint: "Average inverse Polsby–Popper over districts (1 = all circles), so one irregular district pulls it down. Small number: share of the most compact map found. Details: Methodology page.", rel: "best" },
   { label: "County splits", stat: "county_splits", value: (r) => r.countySplits, fmt: (x) => `${Math.round(x)}`, hint: "For each county, the number of districts it is divided among, minus one; summed over counties.", rel: "none" },
 ];
@@ -1063,8 +1063,8 @@ function renderPlanSection() {
     const ex = (st.expected_seats ?? st.swing_seats)?.[ensembleIndex];
     $("pct-label").textContent = `${ordinal(planPct[view])} · D ${st.dem_seats[ensembleIndex]} seats`;
     $("pct-info").innerHTML = info(
-      "Random plans ordered by Democratic seats, then by expected Democratic seats." +
-      (ex !== undefined && st.expected_seats ? ` This plan: ${ex.toFixed(1)} expected seats.` : ""),
+      "Random plans ordered by Democratic seats, then by seats with near-ties split." +
+      (ex !== undefined && st.expected_seats ? ` This plan: ${ex.toFixed(1)} seats with near-ties split.` : ""),
       "About the percentile slider");
   }
   $("hist-info").innerHTML = info(
@@ -1083,7 +1083,7 @@ function renderMetricsTable(plans: [string, PlanResult][]) {
     const cells = plans.map(([, r]) => {
       const v = m.value(r);
       const p = m.rel === "percentile" && vals ? `<span class="pctile">${pctile(percentileOf(v, vals))}</span>`
-        : m.rel === "best" && bestPP ? `<span class="pctile">${Math.round((v / bestPP) * 100)}% of best</span>` : "";
+        : m.rel === "best" && bestPP ? `<span class="pctile" title="0% = a typical random map, 100% = the most compact map known">${compactPct(v)}% compact</span>` : "";
       return `<td>${m.fmt(v)}${p}</td>`;
     }).join("");
     return `<tr title="${esc(m.hint)}"><th scope="row">${m.label}</th>${cells}${vals ? `<td class="muted">${m.fmt(median(vals))}</td>` : ""}</tr>`;
@@ -1166,14 +1166,14 @@ function renderOptimizedControls(show: boolean) {
   }
   const gerry = c.kind === "gerrymander";
   $("gerry-controls").hidden = !gerry;
+  $("county-controls").hidden = !(gerry || COUNTY_KINDS.has(c.kind));
   const levels = floorLevels(optimized, c.county);
   const slider = $<HTMLInputElement>("pp-floor");
   slider.max = String(levels.length - 1);
   slider.value = String(Math.min(c.floorIndex, levels.length - 1));
   const f = levels[Number(slider.value)];
-  const best = c.county ? meta.max_pp_county : Math.max(meta.max_pp, meta.max_pp_county);
-  $("pp-floor-label").textContent = f > 0 ? `≥ ${Math.round((f / best) * 100)}% of most compact` : "no limit";
-  $("pp-floor-max").textContent = `${Math.round((levels[levels.length - 1] / best) * 100)}% of most compact`;
+  $("pp-floor-label").textContent = f > 0 ? `≥ ${compactPct(f, c.county)}% compact` : "no limit";
+  $("pp-floor-max").textContent = `${compactPct(levels[levels.length - 1], c.county)}% compact`;
   const margins = new Set(meta.plans.filter((e) => e.kind === "gerrymander").map((e) => e.margin));
   // margins at which no map wins this party a single seat at the current compactness floor and county setting
   // (e.g. R +20 in Maine, or D +20 at the strictest floor): greyed out
@@ -1213,7 +1213,7 @@ function renderOptimizedControls(show: boolean) {
     const fmtB = (b: number) => (c.margin !== 0 && !Number.isInteger(b) ? b.toFixed(2) : String(b));
     const year = `${Math.round(Math.abs(c.margin) * 200)}-point ${c.margin < 0 ? "better" : "worse"} year`;
     line = (c.margin !== 0
-      ? `${expected.toFixed(2)} ${party} seats expected in a ${year} · ${today} won today`
+      ? `${expected.toFixed(2)} ${party} seats past the line in a ${year} · ${today} won today`
       : `${e.wins} ${party} seats${byMargin(c.margin)}`) +
       (typeof bound === "number" ? `, ${bound > (c.margin !== 0 ? expected + 1e-9 : e.wins ?? 0) ? `upper limit ${fmtB(bound)}` : "at the upper limit"} ${info(
         `An upper limit from the precinct votes alone, as if district shapes didn't matter: the party's best ` +
@@ -1228,7 +1228,7 @@ function renderOptimizedControls(show: boolean) {
     const k = Math.min(c.alt, alts.length - 1);
     const differs = meta.plans[alts[k]].differs;
     const fullestNote = meta.plans[alts[k]].most_expected
-      ? " This one has the most expected seats found at this level; the best map gives a little of that up to be more compact." : "";
+      ? " This one has the most seats past the line found at this level; the best map gives a little of that up to be more compact." : "";
     step = `<span class="alt-step"><button type="button" data-step="-1" aria-label="Previous near-optimal map"${k === 0 ? " disabled" : ""}>‹</button>` +
       `${k + 1} of ${alts.length}<button type="button" data-step="1" aria-label="Next near-optimal map"${k === alts.length - 1 ? " disabled" : ""}>›</button></span>`;
     tip = `${alts.length} different maps with ${gerry ? "the same seats and " : ""}nearly the best score` +
@@ -1283,7 +1283,7 @@ function renderSummary() {
 
 /** " won by 10+" (positive margin), " won or within 5 points" (negative margin: districts the party wins or loses by
  *  less, i.e. that flip in a good year for it), "" for any margin. */
-const byMargin = (m: number) => m > 0 ? ` won by ${Math.round(m * 200)}+` : m < 0 ? ` in reach (expected in a ${Math.round(-m * 200)}-point better year)` : "";
+const byMargin = (m: number) => m > 0 ? ` won by ${Math.round(m * 200)}+` : m < 0 ? ` in reach (won in a ${Math.round(-m * 200)}-point better year)` : "";
 
 /** Two candidate rows: votes and percentage of all votes cast (third parties included in the total).
  *  The leader is bold. `swung` labels swing estimates. */
@@ -1322,8 +1322,8 @@ function chancePct(x: number): string {
   return `${v.toFixed(v < 1 || v > 99 ? 2 : 1)}%`;
 }
 
-/** Hover row on a served gerrymander in an expected-seat setting (all but "Any"): the district's win chance at
- *  the setting's line (In reach: its blended value), from the 2024 result as in the ranking. */
+/** Hover row on a served gerrymander in a setting with a line (all but "Any"): how much the district counts as past
+ *  the setting's line on the seat curve (0.2 points wide), from the 2024 result as in the ranking. */
 function expectedRow(assign: ArrayLike<number>, d: number): string {
   if (planMode[view] !== "optimized" || !optimized || optIndex < 0) return "";
   const e = optimized.meta.plans[optIndex];
@@ -1336,7 +1336,7 @@ function expectedRow(assign: ArrayLike<number>, d: number): string {
   const t = c.target === "dem" ? dem / (dem + rep) : rep / (dem + rep);
   const party = c.target === "dem" ? "D" : "R";
   const year = `${Math.round(Math.abs(c.margin) * 200)}-point ${c.margin < 0 ? "better" : "worse"} year`;
-  return `<span>${party} win chance, ${year}</span><span>${chancePct(winChance(t, c.margin))}</span>`;
+  return `<span>${party} past the line, ${year}</span><span>${chancePct(winChance(t, c.margin))}</span>`;
 }
 
 function onHover(e: MapLayerMouseEvent) {
@@ -1710,8 +1710,7 @@ function renderDrawPanel() {
     <td><span class="sw" style="background:${UNASSIGNED_COLOR}"></span>Unassigned</td>
     <td>${int(dr.pop[0])}</td><td></td><td></td><td></td><td class="muted">${dr.count[0] ? int(dr.count[0]) + " precincts" : "eraser"}</td></tr>`);
   const overall = filled ? filled / invSum : NaN; // harmonic mean, as the site's compactness score
-  const best = optimized ? Math.max(optimized.meta.max_pp, optimized.meta.max_pp_county) : 0;
-  const overallNote = !Number.isNaN(overall) && best ? ` <span class="muted">(${Math.round((overall / best) * 100)}% of best)</span>` : "";
+  const overallNote = !Number.isNaN(overall) && optimized ? ` <span class="muted" title="0% = a typical random map, 100% = the most compact map known">(${compactPct(overall)}% compact)</span>` : "";
   $("draw-table").innerHTML = `<table>
     <thead><tr><th>District</th><th>Population</th><th>Deviation</th><th>Margin</th><th title="Polsby–Popper: 4π·area ÷ perimeter² (1 = circle)">PP</th><th></th></tr></thead>
     <tbody>${rows.join("")}</tbody>
@@ -2304,11 +2303,20 @@ function tidyWeights(): TidyWeights {
   return { ...DEFAULT_TIDY, ...((optimized?.meta as unknown as { tidy_weights?: Partial<TidyWeights> })?.tidy_weights ?? {}) };
 }
 
-/** A compactness level as a percentage of the most compact map (ignoring counties). */
-function floorPercent(f: number, county = false): number {
+/** A compactness score on the site's scale: 0% = the mean of the chamber's random maps, 100% = the most compact map
+ *  known (county modes: the most compact county-following map). Older map sets without a random baseline: the
+ *  share of the most compact map. */
+function compactPct(pp: number, county = false): number {
   if (!optimized) return 0;
   const m = optimized.meta;
-  return Math.round((f / (county ? m.max_pp_county : Math.max(m.max_pp, m.max_pp_county))) * 100);
+  const best = county ? m.max_pp_county : Math.max(m.max_pp, m.max_pp_county);
+  const base = m.random_pp ?? 0;
+  return Math.round(((pp - base) / (best - base)) * 100);
+}
+
+/** A compactness level on the site's scale (see compactPct). */
+function floorPercent(f: number, county = false): number {
+  return compactPct(f, county);
 }
 
 /** "D gerrymander · +10 · ignoring counties · ≥ 70%" */

@@ -40,10 +40,37 @@ MIN_SHARED = 10.0     # shorter contacts are treated as corner/point contacts (n
 STAGE = {"msg": "starting", "t0": 0.0}
 
 
+def rss_gb(field="VmRSS"):
+    """This process's memory in use now (VmRSS), or its peak so far (VmHWM), in GB."""
+    try:
+        for line in open("/proc/self/status"):
+            if line.startswith(field + ":"):
+                return int(line.split()[1]) / 1e6
+    except OSError:
+        pass
+    return 0.0
+
+
+def release_memory():
+    """Hand memory freed by Python and GEOS back to the system (glibc keeps it otherwise, so a build's footprint
+    only grows)."""
+    import ctypes
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except OSError:
+        pass
+
+
 def stage(msg):
-    """What the build is doing now (shown by the watchdog when a step runs long)."""
+    """What the build is doing now (shown by the watchdog when a step runs long). Each new stage also returns freed
+    memory to the system and records the memory in use (build log: mem_trace.txt)."""
     import time
+    release_memory()
     STAGE["msg"], STAGE["t0"] = msg, time.time()
+    if STAGE.get("trace"):
+        STAGE["trace"].write(f"{time.strftime('%H:%M:%S')} now {rss_gb():6.2f} GB, peak so far {rss_gb('VmHWM'):6.2f} GB  "
+                             f"{msg[:150]}\n")
+        STAGE["trace"].flush()
 
 
 def start_watchdog(every=120):
@@ -61,7 +88,7 @@ def start_watchdog(every=120):
             time.sleep(every)
             mins = (time.time() - STAGE["t0"]) / 60
             if mins >= every / 60:
-                print(f"  [still working, {mins:.1f} min on: {STAGE['msg']}]", flush=True)
+                print(f"  [still working, {mins:.1f} min on: {STAGE['msg']}; memory {rss_gb():.1f} GB]", flush=True)
     threading.Thread(target=run, daemon=True).start()
 
 
@@ -79,7 +106,12 @@ class Log:
 
 # ---------------------------------------------------------------- download
 
-CENSUS_PAUSE_S = 20.0  # s: pause after each download from www2.census.gov (it blocked us after bursts)
+CENSUS_PAUSE_S = 20.0  # s: pause after each download from www2.census.gov (spacing downloads out, as asked)
+
+
+class Rejected(Exception):
+    """A site's firewall refused this one file. Only that file is skipped: other files from the site are still
+    requested (a refusal of one file says nothing about the rest)."""
 
 
 def fetch(url, dest):
@@ -93,14 +125,14 @@ def fetch(url, dest):
     import time
     lock_path = ROOT / "data/raw/.download.lock"
     lock_path.parent.mkdir(parents=True, exist_ok=True)
-    blocked = ROOT / "data/raw/.blocked"  # a site refused us: no more requests until a person clears this file
+    rejected = ROOT / "data/raw/.rejected"  # files a site's firewall refused, one URL per line: never asked for again
     with open(lock_path, "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if dest.exists():  # (another build fetched it while this one waited)
             return dest
         host = urllib.parse.urlparse(url).netloc
-        if blocked.exists() and host in blocked.read_text():
-            raise SystemExit(f"FAIL: {host} refused our requests earlier (see {blocked}); not requesting {url}")
+        if rejected.exists() and url in rejected.read_text().split():
+            raise Rejected(f"{url} was refused earlier (listed in {rejected}); not requesting it again")
         print(f"downloading {url}")
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (redistricting-sim pipeline)"})
         tmp = dest.with_suffix(dest.suffix + ".part")
@@ -110,9 +142,10 @@ def fetch(url, dest):
                     shutil.copyfileobj(r, f)
                 if b"Request Rejected" in tmp.read_bytes()[:2000]:  # the site's firewall: stop, don't retry
                     tmp.unlink()
-                    with open(blocked, "a") as fb:
-                        fb.write(f"{host} {time.strftime('%Y-%m-%d %H:%M')} {url}\n")
-                    raise SystemExit(f"FAIL: {host} rejected the request (firewall); downloads from it stopped")
+                    with open(rejected, "a") as fb:
+                        fb.write(f"{url} {time.strftime('%Y-%m-%d %H:%M')}\n")
+                    time.sleep(CENSUS_PAUSE_S if host == "www2.census.gov" else 1.0)
+                    raise Rejected(f"{url} was refused by the site's firewall (this file only)")
                 if dest.suffix == ".zip" and not zipfile.is_zipfile(tmp):  # an error page sent as a success
                     if attempt == 7:
                         raise SystemExit(f"FAIL: {url}: not a zip file after {attempt + 1} tries")
@@ -132,7 +165,7 @@ def fetch(url, dest):
                     raise
                 time.sleep(30 * 2 ** attempt)
         tmp.rename(dest)
-        time.sleep(CENSUS_PAUSE_S if host == "www2.census.gov" else 1.0)  # (spaced out: the Census site blocked bursts)
+        time.sleep(CENSUS_PAUSE_S if host == "www2.census.gov" else 1.0)  # (spaced out)
     return dest
 
 
@@ -273,9 +306,12 @@ def load_blocks(path, crs, log, state_name=None):
             nm = state_name.replace(" ", "_")
             z = fetch(f"https://prd-tnm.s3.amazonaws.com/StagedProducts/Hydrography/NHD/State/Shape/NHD_H_{nm}_State_Shape.zip",
                       Path(path).parent / "nhd" / f"NHD_H_{nm}_State_Shape.zip")
-            for z in [z]:
-                for lyr in ("NHDWaterbody", "NHDArea"):
-                    g = gpd.read_file(f"zip://{z}!Shape/{lyr}.shp", columns=["ftype"], engine="pyogrio",
+            import zipfile as _zf
+            with _zf.ZipFile(z) as zz:  # (a big state's layer comes in numbered parts: NHDWaterbody_0.shp, _1, ...)
+                layers = sorted(n for n in zz.namelist() if re.match(r"Shape/(NHDWaterbody|NHDArea)(_\d+)?\.shp$", n))
+            for z, lyr in [(z, n) for n in layers]:
+                if True:
+                    g = gpd.read_file(f"zip://{z}!{lyr}", columns=["ftype"], engine="pyogrio",
                                       bbox=tuple(b.to_crs(4269).total_bounds))
                     g = g[g.ftype.isin(NHD_WATER_FTYPES)]
                     geo = shapely.make_valid(shapely.force_2d(g.to_crs(crs).geometry.values))  # (NHD has elevations)
@@ -483,8 +519,11 @@ WATER_BAND_M = 250.0  # m: a precinct owns sea, bay and river water this close t
 
 
 def _wider_than(poly, width):
-    """Does the polygon contain a circle `width` across?"""
-    return not shapely.buffer(poly, -width / 2).is_empty
+    """Does the polygon contain a circle `width` across? (Its largest inscribed circle, found to within 10 m -- the
+    same question as shrinking it by width / 2, which on a sound with 300,000 vertices needs over 6 GB.)"""
+    if poly is None or poly.is_empty or poly.area < 3.14159 * (width / 2) ** 2:
+        return False
+    return shapely.length(shapely.maximum_inscribed_circle(poly, tolerance=min(10.0, width / 100))) >= width / 2
 
 
 def split_by_type(part, mainland, near, tree, spacing):
@@ -574,15 +613,31 @@ def owned_water(land, blocks, bl, max_area, lenient, log, spacing=100.0):
     reaches, touches = {}, {}
     MEET = 2 * WATER_BAND_M + 1.0  # a band meets the shore across within two bands of it
 
-    def reach(i, j):  # where i's band meets j's shore across the water: within MEET of j's land, but not near where
-        # their land touches (neighbors along one shore meet there trivially, at the end of their border)
-        if j not in reaches:
-            reaches[j] = shapely.buffer(land[j], MEET, quad_segs=4)
+    def shore_near(g, box, pad):  # the outline of g near a box (all that can be the nearest land to it)
+        x0, y0, x1, y1 = shapely.bounds(box)
+        return shapely.clip_by_rect(shapely.boundary(g), x0 - pad, y0 - pad, x1 + pad, y1 + pad)
+
+    def reach(i, j, c, big):  # where i's band piece c meets j's shore across the water: within MEET of j's land, but
+        # not near where their land touches (neighbors along one shore meet there trivially, at the end of their border).
+        # A body with many shore precincts (a sea): only j's outline near c is widened, and nothing is kept -- whole
+        # widened shapes for every shore precinct of the Gulf took over 13 GB
+        if big:
+            r = shapely.buffer(shore_near(land[j], c, MEET), MEET, quad_segs=4)
+        else:
+            if j not in reaches:
+                reaches[j] = shapely.buffer(land[j], MEET, quad_segs=4)
+            r = reaches[j]
+        if big:
+            # only where their land touches near c can matter (within MEET of it): that stretch alone, kept nowhere
+            # (a cache of whole shared borders widened by MEET, for every touching pair along a coast, took 15 GB)
+            t = shapely.intersection(shapely.buffer(shore_near(land[i], c, MEET + 2.0), 2.0, quad_segs=2),
+                                     shore_near(land[j], c, MEET + 2.0))
+            return r if t.is_empty else shapely.difference(r, shapely.buffer(t, MEET, quad_segs=4))
         k = (min(i, j), max(i, j))
         if k not in touches:
             t = shapely.intersection(shapely.buffer(land[i], 2.0, quad_segs=2), land[j])
             touches[k] = None if t.is_empty else shapely.buffer(t, MEET, quad_segs=4)
-        return reaches[j] if touches[k] is None else shapely.difference(reaches[j], touches[k])
+        return r if touches[k] is None else shapely.difference(r, touches[k])
 
     def add(i, g, touch):  # pieces of g touching `touch` (the precinct's land, or land + its band)
         nonlocal owned_area
@@ -638,7 +693,9 @@ def owned_water(land, blocks, bl, max_area, lenient, log, spacing=100.0):
             continue  # one precinct on its shores: no bands to meet
         # bands along each shore, kept where they meet the band of a precinct across the water
         t0 = _t.time()
-        bands = {i: [c for c in shapely.get_parts(shapely.intersection(g, band_zone(i)))
+        big = len(near) > 50  # (as the water split's tiling: a sea -- bands from nearby outline only, nothing kept)
+        bands = {i: [c for c in shapely.get_parts(shapely.intersection(g, (
+                     shapely.buffer(shore_near(land[i], g, WATER_BAND_M), WATER_BAND_M, quad_segs=4) if big else band_zone(i))))
                      if not c.is_empty and shapely.distance(c, land[i]) < 1.0] for i, g in cells.items()}
         flat = [(i, c) for i, cs in bands.items() for c in cs]
         kept = []
@@ -652,7 +709,7 @@ def owned_water(land, blocks, bl, max_area, lenient, log, spacing=100.0):
                 # only where the bands meet (the narrows: within two bands of the shore across), not the whole strip
                 # along this shore (a band running down a coast would otherwise be kept for one narrows at its end)
                 meet = _polygonal(shapely.make_valid(shapely.intersection(
-                    c, shapely.union_all([reach(i, j) for j in across]))))
+                    c, shapely.union_all([reach(i, j, c, big) for j in across]))))
                 for m in shapely.get_parts(meet):
                     if m.area > 1.0 and shapely.distance(m, land[i]) < 1.0:
                         out.setdefault(i, []).append(m)
@@ -677,6 +734,7 @@ def owned_water(land, blocks, bl, max_area, lenient, log, spacing=100.0):
                         pairs.append((keys[x], keys[y], line))
     out = {i: _polygonal(shapely.make_valid(shapely.union_all(gs))) for i, gs in out.items()}
     owned_water.water = water  # (for add_bridges: roads over water)
+    owned_water.owned = out  # (for the crossing step: open water = water minus owned)
     log("owned water timing: " + ", ".join(f"{k} {v / 60:.1f} min" for k, v in tm.items()))
     owned_water.open_parts = open_parts  # (which counties' roads are needed)
     log(f"owned water: {len(parts)} bodies ({water.area / 1e6:,.0f} km²); {n_open} open (joined to the sea, or over "
@@ -751,6 +809,7 @@ def fill_enclosed_gaps(geoms):
     than OPEN_AREA and wider than OPEN_WIDTH stays open. (A salt pond inside one town is joined to the sea through
     its unowned inlet, so it isn't enclosed and stays open.) Modifies geoms in place; returns (pieces, area)."""
     from water_display import voronoi_pieces
+    fill_enclosed_gaps.pieces = []
     u = shapely.union_all(geoms)
     tree = shapely.STRtree(geoms)
     n = area = 0
@@ -770,6 +829,7 @@ def fill_enclosed_gaps(geoms):
                     continue
                 for i, w in voronoi_pieces(piece, geoms, around, 100.0).items():
                     geoms[i] = _polygonal(shapely.make_valid(shapely.union(geoms[i], w)))
+                fill_enclosed_gaps.pieces.append(piece)
                 n += 1
                 area += piece.area
     return n, area
@@ -785,6 +845,15 @@ def close_hairlines(geoms, eps=1.0):
         if g is None or g.is_empty:
             continue
         g = _polygonal(shapely.make_valid(g))
+        if shapely.minimum_clearance(g) >= 2 * eps:
+            # no slit, hairline hole or near-touching edge anywhere (a cheap test; the closing below is slow on a
+            # marsh precinct with a huge outline): only drop zero-area specks
+            parts = [q for q in shapely.get_parts(g) if q.area >= 1.0]
+            new = shapely.MultiPolygon(parts) if len(parts) > 1 else (parts[0] if parts else g)
+            if len(parts) != len(shapely.get_parts(geoms[i])):
+                changed += 1
+            geoms[i] = new
+            continue
         closed = shapely.buffer(shapely.buffer(g, eps, quad_segs=2, join_style="mitre"), -eps, quad_segs=2,
                                 join_style="mitre")
         try:
@@ -1641,6 +1710,10 @@ def r1(x):
 # ---------------------------------------------------------------- main
 
 def main(code, enacted_splits=None):
+    import faulthandler
+    import signal
+    # `kill -USR1 <pid>` writes every thread's stack to the log (works even inside a long C call)
+    faulthandler.register(signal.SIGUSR1, all_threads=True)
     st = STATES[code]
     raw = ROOT / "data/raw" / code
     build = ROOT / "data/build" / code
@@ -1657,6 +1730,7 @@ def main(code, enacted_splits=None):
             have = json.loads(idx.read_text()) if idx.exists() and idx.stat().st_size else []
             idx.write_text(json.dumps(sorted(set(have) | {code})))
     log = Log(build / "build_log.txt")
+    STAGE["trace"] = open(build / "mem_trace.txt", "a")
     start_watchdog()
     log(f"=== build {code} ({st['name']}) ===")
 
@@ -1718,15 +1792,18 @@ def main(code, enacted_splits=None):
             for k, par in enumerate(piece_parent):
                 fams.setdefault(par, [par]).append(n_before + k)
             g = prec.geometry.values.copy()
+            stage("shapes: empty islands to the nearest unit of their own precinct")
             n_isl = islands_to_nearest_kin(g, land_geoms, list(fams.values()), blocks, bl)
             if n_isl:
                 prec["geometry"] = g
                 log(f"precinct pieces: {n_isl} empty islands given to the nearest unit of their own precinct")
         g = prec.geometry.values.copy()
+        stage(f"shapes: closing hairline slits and holes in {len(g):,} units")
         n_fix = close_hairlines(g)
         prec["geometry"] = g
         log(f"precinct shapes: hairline slits and holes closed, zero-area specks dropped in {n_fix} precincts")
         g = prec.geometry.values.copy()
+        stage("shapes: filling gaps enclosed by precincts")
         n_gap, a_gap = fill_enclosed_gaps(g)
         prec["geometry"] = g
         log(f"enclosed gaps: {n_gap} pieces of water or land left to nobody but surrounded by precincts "
@@ -1753,6 +1830,10 @@ def main(code, enacted_splits=None):
         # over no other precinct (allowed; a water crossing)
         n0 = len(edges)
         live_geoms = populated_parts(prec, blocks, bl)
+        blocks = None  # (the last use of the block shapes: free them -- 300,000 polygons in a big state)
+        EXTRA_WATER.clear()
+        SEA_WATER.clear()
+        release_memory()
         empty_units = set(np.flatnonzero(prec["pop"].values == 0).tolist())
         # ...only between landmasses (an island, a barrier island): within one landmass the owned water (channels up
         # to ~400 m) is the only water connection, so a district can't skip around a bay by hopping its mouth
@@ -1770,19 +1851,32 @@ def main(code, enacted_splits=None):
         # only counties whose precincts touch open water: a bridge is a road over open water, so no other county's
         # roads can matter (saves most of the per-county downloads)
         opn = getattr(owned_water, "open_parts", [])
-        cnty = np.array([str(c)[:5] for c in prec.county])
+        # (counties from the units' Census blocks: the 2020 counties the road files come by, also where precinct
+        # "counties" are something else, e.g. Connecticut's planning regions)
+        blk_cnty = bl.GEOID20.str[:5].values
         if opn:
             ptree = shapely.STRtree(prec.geometry.values)
             wet = np.unique(np.concatenate([ptree.query(w, predicate="dwithin", distance=5.0) for w in opn]))
-            need = sorted(set(cnty[wet].tolist()))
+            need = sorted(set(blk_cnty[np.isin(bl.pid.values, wet)].tolist()))
         else:
             need = []
-        log(f"roads: {len(need)} of {len(set(cnty))} counties touch open water (their TIGER roads are read for bridges)")
+        log(f"roads: {len(need)} of {len(set(blk_cnty))} counties touch open water (their TIGER roads are read for bridges)")
+        # the files still missing, listed in one place (raw/roads/NEEDED.txt) so a person can fetch them by hand
+        missing = [f"tl_2020_{c}_roads.zip" for c in need if not (raw / "roads" / f"tl_2020_{c}_roads.zip").exists()]
+        (raw / "roads").mkdir(exist_ok=True)
+        (raw / "roads" / "NEEDED.txt").write_text("".join(
+            f"https://www2.census.gov/geo/tiger/TIGER2020/ROADS/{f}\n" for f in missing))
+        if missing:
+            log(f"roads: {len(missing)} files still to download (listed in {raw / 'roads' / 'NEEDED.txt'})")
         road_parts = []
         for cfips in need:
             z = raw / "roads" / f"tl_2020_{cfips}_roads.zip"
             z.parent.mkdir(exist_ok=True)
-            fetch(f"https://www2.census.gov/geo/tiger/TIGER2020/ROADS/tl_2020_{cfips}_roads.zip", z)
+            try:
+                fetch(f"https://www2.census.gov/geo/tiger/TIGER2020/ROADS/tl_2020_{cfips}_roads.zip", z)
+            except Rejected as e:  # (e.g. Dukes County MA, 25007: refused every time, also by hand)
+                log(f"roads: county {cfips} skipped: {e}")
+                continue
             road_parts.append(gpd.read_file(z, columns=[], engine="pyogrio").to_crs(st["crs"]).geometry.values)
         edges = add_bridges(prec, edges, np.concatenate(road_parts) if road_parts else None, link_geom, link_kind, log)
         # landmasses: connected over land (and owned water); a ferry or bridge doesn't make one
@@ -1804,16 +1898,18 @@ def main(code, enacted_splits=None):
         edges, water_ids, link_geom, link_kind, edge_geoms, outer = prune_uninhabited_islands(
             prec, edges, water_ids, link_geom, link_kind, edge_geoms, outer, log)
         if block_pts is not None:
-            # a border reaching a precinct only through an uninhabited island part of it (an empty piece left with
-            # its precinct, not split off) is no connection at all: dropped, not kept as a water crossing
+            # a border reaching a precinct only through an uninhabited part of it that isn't joined to the rest (an
+            # empty piece left with its precinct, not split off: an island, or a piece beyond another precinct's land)
+            # is no connection at all: dropped. (Kept and only flagged, such a border can be a unit's only connection
+            # -- then no map at all could satisfy "districts may not rely on it".)
             from precinct_pieces import classify_pieces, edge_flags
             classes = classify_pieces(land_geoms, block_pts, block_pop, bl.pid.values.astype(np.int64))
-            via = {e for e, (kind, _) in edge_flags(edges, prec.geometry.values, classes).items() if kind == "water"}
+            via = set(edge_flags(edges, prec.geometry.values, classes))
             if via:
                 edges, water_ids, link_geom, link_kind, edge_geoms, outer = drop_edges(
                     edges, via, water_ids, link_geom, link_kind, edge_geoms, outer)
-            log(f"precinct pieces: {len(via)} borders reaching a precinct only through an uninhabited island part of "
-                f"it dropped")
+            log(f"precinct pieces: {len(via)} borders reaching a precinct only through an uninhabited part of it not "
+                f"joined to the rest (an island, or beyond another precinct's land) dropped")
     edges, synthetic, G = connect_components(prec, edges, log, same_county=st.get("island_same_county", False),
                                              link_geoms=live_geoms if land_geoms is not None else None)
 
@@ -1987,10 +2083,19 @@ def main(code, enacted_splits=None):
                 lines[k] = shapely.LineString(piece_links[str(k)])
             elif ln <= 0:
                 lines[k] = link_geom.get(k) or shapely.shortest_line(geoms_[a_], geoms_[b_])
-        is_w = bl.ALAND20.values == 0
-        open_w = shapely.difference(
-            shapely.union_all(list(shapely.buffer(blocks.geometry.values[is_w], 5.0)) + EXTRA_WATER),
-            shapely.union_all(shapely.buffer(shapely.make_valid(geoms_), 0.0)))
+        # open water: the water step's water minus what precincts own (owned bands and ponds, filled gaps) -- reused,
+        # not rebuilt from the blocks and the whole state's shapes (slow, and a memory peak at the end of a build)
+        stage("crossings: open water")
+        # (the open bodies of water, minus only the owned pieces inside them -- bands, filled gaps -- not every pond
+        # and river in the state merged: that took 2-3 GB in an inland state with hardly any open water)
+        opn = list(getattr(owned_water, "open_parts", []))
+        open_w = shapely.Polygon()
+        if opn:
+            open_u = shapely.union_all(opn)
+            owned_pieces = np.array([g for v in getattr(owned_water, "owned", {}).values() for g in shapely.get_parts(v)]
+                                    + list(getattr(fill_enclosed_gaps, "pieces", [])), dtype=object)
+            hit = shapely.STRtree(owned_pieces).query(open_u, predicate="intersects") if len(owned_pieces) else []
+            open_w = shapely.difference(open_u, shapely.union_all(owned_pieces[hit])) if len(hit) else open_u
         parts_ = [pt for pt in shapely.get_parts(open_w) if pt.area > 1e4]
         crossings = crossing_pairs_from(edges, lines, parts_)
         (web / "crossings.json").write_text(json.dumps(crossings))
@@ -2013,4 +2118,20 @@ if __name__ == "__main__":
     elif len(sys.argv) != 2 or sys.argv[1] not in STATES:
         raise SystemExit(f"usage: build_state.py <{'|'.join(STATES)}> [--names-only]")
     else:
-        main(sys.argv[1])
+        # one build at a time on this machine (a big state peaks at 10+ GB; two at once ran it out of memory): a
+        # second build waits here for the first to finish
+        import fcntl
+        lock_path = ROOT / "data/build/.build.lock"
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(lock_path, "w") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                print("another build is running: waiting for it to finish", flush=True)
+                fcntl.flock(lock, fcntl.LOCK_EX)
+            main(sys.argv[1])
+            if os.environ.get("MANDER_BUILD_OUT"):  # display-only lines for borders that aren't graph edges
+                from display_borders import patch
+                patch(Path(os.environ["MANDER_BUILD_OUT"]).resolve() / sys.argv[1], sys.argv[1])
+                from restore_borders import restore  # (and those borders as real edges, where no crossing can follow)
+                restore(Path(os.environ["MANDER_BUILD_OUT"]).resolve() / sys.argv[1], sys.argv[1])

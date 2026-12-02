@@ -104,6 +104,23 @@ def exact_pieces(part, geoms, near, curve_step=5.0, node=True):
     stage(f"exact split: merging the shore with {len(outl)} precinct outlines ({sum(len(shapely.get_coordinates(g)) for g in outl.values()):,} outline vertices)")
     # (merged on the 1 cm grid the Voronoi library works on: pieces closer than that, rounded separately, could
     # cross each other -- input it doesn't allow, which can leave it running indefinitely)
+    if node:
+        # only the outline pieces within 6 m of this shore can cut it: keep just those (merging whole outlines of a
+        # thousand precincts along a big river with its shore took 6 GB)
+        # (each precinct keeps its own pieces, for the owner lookup below: a shore piece lies on its precinct's
+        # outline, or within 5 m of it, so pieces farther than 6 m never matter)
+        shapely.prepare(shore)
+        near_outl = {}
+        for i, g in outl.items():
+            cs = [shapely.get_coordinates(ln) for ln in shapely.get_parts(g)]
+            segs_i = [np.stack([c[:-1], c[1:]], axis=1) for c in cs if len(c) > 1]
+            if not segs_i:
+                continue
+            sl = shapely.linestrings(np.concatenate(segs_i))
+            close = shapely.dwithin(shore, sl, 6.0)
+            if close.any():
+                near_outl[i] = shapely.MultiLineString(list(sl[close]))
+        outl = near_outl
     lines = shapely.get_parts(shapely.union_all([shore] + list(outl.values()), grid_size=0.01)) if node \
         else shapely.get_parts(shapely.set_precision(shore, 0.01))
     coords = [shapely.get_coordinates(x) for x in lines]
@@ -169,11 +186,13 @@ def exact_pieces(part, geoms, near, curve_step=5.0, node=True):
 
 def sampled_pieces(part, geoms, near, spacing):
     """{precinct: polygon} splitting `part` by nearest shore point of the precincts `near` (points every `spacing` m)."""
-    zone = shapely.buffer(part, 5.0)
     shores = {}
     if len(near) > SHORE_TILE_MIN:  # (a sea with thousands of shore precincts: cut each shore against nearby tiles of the zone only)
-        tiles = _tiles(zone, TILE_M)
+        # each tile of the water widened on its own (not the whole sea at once: a copy of millions of points)
+        tiles = [shapely.buffer(t, 5.0) for t in _tiles(part, TILE_M)]
         ztree = shapely.STRtree(tiles)
+    else:
+        zone = shapely.buffer(part, 5.0)
     for i in near:
         bnd = shapely.boundary(geoms[i])
         if len(near) > SHORE_TILE_MIN:

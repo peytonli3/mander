@@ -33,6 +33,7 @@ from refine import peninsulas  # noqa: E402
 from states import STATES  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
+from paths import ARCHIVE_ROOT, BUILD_ROOT, SUBMISSIONS_ROOT, WEB_ROOT  # noqa: E402,F401  (live or trial)
 
 
 def power_diagram(xy, pop, k, rng, rounds=15):
@@ -72,11 +73,11 @@ def power_diagram(xy, pop, k, rng, rounds=15):
 def main(code, chamber, n_maps, out, polish=120.0, n_county=8):
     st = STATES[code]
     seats, tol = st["chambers"][chamber]["seats"], st["chambers"][chamber]["pop_tolerance"]
-    web = ROOT / "web/public/data" / code
+    web = WEB_ROOT / code
     p = json.loads((web / "precincts.json").read_text())
     edges = json.loads((web / "graph.json").read_text())
     ctx = PlanContext(p, edges)
-    g = gpd.read_file(ROOT / "data/build" / code / "tiles_precincts.geojsonl", engine="pyogrio").sort_values("pid").to_crs(st["crs"])
+    g = gpd.read_file(BUILD_ROOT / code / "tiles_precincts.geojsonl", engine="pyogrio").sort_values("pid").to_crs(st["crs"])
     pts = g.geometry.representative_point()
     xy = np.c_[pts.x.values, pts.y.values] / 1000.0  # km
     pop = np.asarray(p["pop"], float) + 1e-3
@@ -108,7 +109,7 @@ def main(code, chamber, n_maps, out, polish=120.0, n_county=8):
                 continue
             raw.append(plan); caps.append(splits_of(plan) if kind == "voronoi_county" else -1); kinds.append(kind)
     # BDistricting's plan for this chamber (bdistricting.com, CC BY-SA 3.0), snapped to precincts, if present
-    bd = ROOT / "data/build" / code / f"bdistricting_{chamber}.npy"
+    bd = BUILD_ROOT / code / f"bdistricting_{chamber}.npy"
     if bd.exists():
         try:
             raw.append(np.asarray(repair_plan(np.load(bd), G, seats, tol, seed=7, label=f"{chamber} BDistricting"), dtype=np.int64))

@@ -55,6 +55,7 @@ from optimize import add_existing, assemble, plan_key, run_job, rustrecom_binary
 from states import STATES  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
+from paths import ARCHIVE_ROOT, BUILD_ROOT, SUBMISSIONS_ROOT, WEB_ROOT  # noqa: E402,F401  (live or trial)
 PY = [str(ROOT / ".venv/bin/python"), "-W", "ignore"]
 POOL_MAX, POOL_SEATS, POOL_DIFF = 16, 2, 0.25
 START_MIX = (("warm", 0.45), ("neighbor", 0.2), ("variety", 0.2), ("cold", 0.15))
@@ -401,7 +402,7 @@ def try_job(job):
     if cr:
         # the crack's own moves (re-splits, sorting, equalizing) never use connections no district may rely on
         # (through a precinct's separate land piece, or across open water with no bridge or ferry)
-        nr = ROOT / "web/public/data" / job["p"].get("state", "") / "piece_land_edges.json"
+        nr = WEB_ROOT / job["p"].get("state", "") / "piece_land_edges.json"
         bad = set(json.loads(nr.read_text())) if nr.exists() else set()
         R = Region(job["p"], [e for k, e in enumerate(job["edges"]) if k not in bad], cr["target"])
         rng = np.random.default_rng(job["seed"])
@@ -432,7 +433,7 @@ def park_job(job):
     this setting or a lower margin, move votes toward the districts just under the line (equalize with the line as
     its target: through chains of districts, population first, never pushing a district over the line back under).
     A map built for a lower margin often has spare votes spread wider, so it can clear more districts at +N."""
-    nr = ROOT / "web/public/data" / job["p"].get("state", "") / "piece_land_edges.json"
+    nr = WEB_ROOT / job["p"].get("state", "") / "piece_land_edges.json"
     bad = set(json.loads(nr.read_text())) if nr.exists() else set()
     R = Region(job["p"], [e for k, e in enumerate(job["edges"]) if k not in bad], job["target"])
     nb = [[] for _ in range(R.n)]
@@ -466,7 +467,7 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
     cfg = st["optimize"]
     ch = st["chambers"][chamber]
     seats, tol = ch["seats"], ch["pop_tolerance"]
-    web = ROOT / "web/public/data" / code
+    web = WEB_ROOT / code
     p = json.loads((web / "precincts.json").read_text())
     edges = json.loads((web / "graph.json").read_text())
     ctx = PlanContext(p, edges)
@@ -480,7 +481,7 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
     for i, e in ger:
         alts.setdefault(_skey(e), []).append(i)
     # scheduler state: per setting, tries and rounds without a gain
-    sf = ROOT / "data/build" / code / f"sched_{chamber}.json"
+    sf = BUILD_ROOT / code / f"sched_{chamber}.json"
     S = json.loads(sf.read_text()) if sf.exists() else {"round": 0, "settings": {}}
     S["round"] += 1
     bounds = meta.get("vote_bound", {})
@@ -546,7 +547,7 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
         return o
     # rescue first. (a) Every served map that fell below its level when the levels rose (optimize.record_fallen):
     # climb back without losing a seat, then polish; the rest wait for the next round
-    ff = ROOT / "data/build" / code / f"fallen_{chamber}.npz"
+    ff = BUILD_ROOT / code / f"fallen_{chamber}.npz"
     if ff.exists() and start_plan is None:
         fz = dict(np.load(ff, allow_pickle=True))
         f_plans, f_keys = list(fz["plans"]), [str(x) for x in fz["keys"]]
@@ -689,7 +690,8 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
         f"{cracked} cracked, {sorted_} sorted, {len(park)} parked, {f'{failed} FAILED, ' if failed else ''}{(time.time() - t0) / 60:.1f} min")
 
     # select: the tries' maps compete with the served maps and the archive
-    cands = {"compact": [], "compact_county": [], "competitive": [], "gerry": []}
+    from optimize import FAIR_KINDS
+    cands = {"compact": [], "compact_county": [], "gerry": [], **{k: [] for k in FAIR_KINDS}}
     prov = {}
     meta0 = add_existing(cands, web, chamber, n, prov)
     for jid, plan in out:
@@ -705,7 +707,7 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
     prop = (None, {kk: e[kk] for kk in ("target_seats", "swing_range", "pp_floor") if kk in e})
     extra = {kk: v for kk, v in meta0.items() if kk not in ("plans", "merged_from")}
     before = {k: _h(served[i]) for k, i in best.items()}
-    if not (ROOT / "data/build" / code / f"polished_{chamber}.json").exists():  # maps on the site now count as polished
+    if not (BUILD_ROOT / code / f"polished_{chamber}.json").exists():  # maps on the site now count as polished
         subprocess.run(PY + ["pipeline/refine.py", code, chamber, "--all-ranks", "--tidy-only", "--seed-cache",
                              "--out", tmp], cwd=ROOT, capture_output=True, text=True)
     assemble(code, chamber, cands, prop, web, extra, prov)
@@ -782,7 +784,7 @@ def chambers_all():
     out = []
     for code, st in STATES.items():
         for ch, c in st["chambers"].items():
-            if c["seats"] >= 2 and (ROOT / "web/public/data" / code / f"optimized_{ch}.json").exists():
+            if c["seats"] >= 2 and (WEB_ROOT / code / f"optimized_{ch}.json").exists():
                 out.append((code, ch))
     return out
 
@@ -801,13 +803,13 @@ def bootstrap(code, chamber, minutes, tries, rng, log):
     (optimize.py --only-base), BDistricting's plan and weighted Voronoi starts (voronoi.py, polished for compactness),
     then scheduler rounds for `minutes` (the first rounds mostly from the party's favorable random plans), a full
     polish of every served map, the population equalizing step, and the national map."""
-    web = ROOT / "web/public/data" / code
+    web = WEB_ROOT / code
     t0 = time.time()
     if not (web / f"optimized_{chamber}.json").exists():
         if not _run(log, ["pipeline/optimize.py", code, chamber, "--only-base", "--fresh"], f"[{code} {chamber}] base maps"):
             return
     _run(log, ["pipeline/bdistricting.py", code, chamber], f"[{code} {chamber}] BDistricting")
-    vdir = ROOT / "data/build" / code / f"voronoi_{chamber}"
+    vdir = BUILD_ROOT / code / f"voronoi_{chamber}"
     if _run(log, ["pipeline/voronoi.py", code, chamber, "16", str(vdir), "120"], f"[{code} {chamber}] Voronoi starts"):
         files = sorted(str(f) for f in vdir.glob("*.json"))
         if files:
@@ -815,9 +817,16 @@ def bootstrap(code, chamber, minutes, tries, rng, log):
                  f"[{code} {chamber}] compact starts merged")
     log(f"[{code} {chamber}] bootstrap: base and compact maps in {(time.time() - t0) / 60:.0f} min; scheduler rounds "
         f"for {minutes:.0f} min")
-    end = time.time() + 60 * minutes
+    end = time.time() + 60 * minutes  # (a cap: the rounds stop earlier once the search has stopped improving)
+    sf = BUILD_ROOT / code / f"sched_{chamber}.json"
     while time.time() < end:
         round_once(code, chamber, tries, rng, log)
+        # no more progress: every setting has been tried since its last new best map without finding a better one
+        st_ = json.loads(sf.read_text())["settings"] if sf.exists() else {}
+        if st_ and all(v["stale"] >= 1 for v in st_.values()):
+            log(f"[{code} {chamber}] every setting tried again without a better map: rounds stop after "
+                f"{(time.time() - t0) / 60:.0f} min")
+            break
     tmp = Path(tempfile.mkdtemp(prefix="mander-boot-"))
     if _run(log, ["pipeline/refine.py", code, chamber, "--seconds", "90", "--all-ranks", "--tidy-only", "--out", str(tmp / "p")],
             f"[{code} {chamber}] full polish"):
@@ -839,7 +848,7 @@ def followup(code, chamber, path, tries, rng, log):
     import networkx as nx
     st = STATES[code]
     ch = st["chambers"][chamber]
-    web = ROOT / "web/public/data" / code
+    web = WEB_ROOT / code
     p = json.loads((web / "precincts.json").read_text())
     edges = json.loads((web / "graph.json").read_text())
     ctx = PlanContext(p, edges)
@@ -908,7 +917,7 @@ def main():
     todo = chambers_all() if a.all else [(a.state, a.chamber)]
     limit = time.time() + 60 * (a.minutes or 0) + 3600 * (a.hours or 0) if (a.minutes or a.hours) else None
     rng = np.random.default_rng(a.seed)
-    logf = ROOT / "data/build/scheduler.log"
+    logf = BUILD_ROOT / "scheduler.log"
 
     def log(msg):
         line = f"{time.strftime('%m-%d %H:%M')} {msg}"

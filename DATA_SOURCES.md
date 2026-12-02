@@ -231,10 +231,12 @@ Configured in `pipeline/states.py`; each gets a full section here once built and
   Lake, Lake Okeechobee and Lake St. Clair stay open like the ocean.
 - **Census water blocks** (from each state's `blocks.zip`) and **TIGER area water** (per county): see "Water" under
   Rules shared by states built from Census blocks.
-- **Download etiquette:** Census files are fetched one at a time with a pause between files, retrying on 429/5xx
-  with backoff. On 2026-12-01 www2.census.gov's firewall began answering "Request Rejected" after the overnight
-  all-states build; the pipeline then records the host in `data/raw/.blocked` and makes no further requests to it
-  until a person removes that file.
+- **Download etiquette:** Census files are fetched one at a time with a pause between files (20 s), retrying on
+  429/5xx with backoff. A file the site's firewall answers with "Request Rejected" is recorded in
+  `data/raw/.rejected` and never requested again; other files are still fetched. One file is refused every time,
+  also when downloaded by hand: Dukes County, MA roads (`tl_2020_25007_roads.zip`), so Martha's Vineyard and
+  Nantucket get no road-bridge links (they have no road bridge to the mainland; their links come from ferries).
+  A build that needs road files lists their links in `data/raw/<ST>/roads/NEEDED.txt` (for fetching by hand).
 
 ## States not yet built: plans in force for 2026 (research 2026-11-29)
 

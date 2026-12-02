@@ -44,6 +44,7 @@ from metrics import PlanContext, metrics_json, plan_metrics, relabel_like  # noq
 from states import STATES  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
+from paths import ARCHIVE_ROOT, BUILD_ROOT, SUBMISSIONS_ROOT, WEB_ROOT  # noqa: E402,F401  (live or trial)
 
 
 # ---------------------------------------------------------------- metrics
@@ -163,7 +164,7 @@ def run(code, chamber, engine, chains, out_dir, n_plans=None):
     n_plans, thin = n_plans or ens["n_plans"], cfg["thin"]
     # round burn-in up to a multiple of thin (the Rust writer samples multiples of thin)
     burn_in = -(-cfg["burn_in"] // thin) * thin
-    web = ROOT / "web/public/data" / code
+    web = WEB_ROOT / code
     p, g = load_graph(web)
     n = p["n"]
     pop = np.array(p["pop"], dtype=float)
@@ -244,7 +245,7 @@ def run(code, chamber, engine, chains, out_dir, n_plans=None):
 
 def restats(code, chamber, out_dir, relabel=False):
     """Recompute the per-plan metrics in an existing stats JSON from its saved plans."""
-    web = ROOT / "web/public/data" / code
+    web = WEB_ROOT / code
     p, edges = load_graph(web, with_edges=True)
     path = out_dir / f"ensemble_{chamber}_stats.json"
     stats = json.loads(path.read_text())
@@ -281,7 +282,7 @@ if __name__ == "__main__":
     chambers = list(STATES[a.state]["chambers"]) if a.chamber == "all" else [a.chamber]
     for c in chambers:
         if a.restats:
-            restats(a.state, c, a.out or ROOT / "web/public/data" / a.state, a.relabel)
+            restats(a.state, c, a.out or WEB_ROOT / a.state, a.relabel)
             continue
         run(a.state, c, a.engine or ens.get("engine", "gerrychain"), a.chains or ens.get("chains", 1),
-            a.out or ROOT / "web/public/data" / a.state, a.n_plans)
+            a.out or WEB_ROOT / a.state, a.n_plans)

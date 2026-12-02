@@ -2,6 +2,8 @@
 import { dataUrl } from "./data";
 
 export type OptKind = "gerrymander" | "proportional" | "competitive" | "compact" | "compact_county";
+/** Settings that come in a county-following version too (served as "<kind>_county"). */
+export const COUNTY_KINDS = new Set<string>(["proportional", "competitive"]);
 
 export interface OptEntry {
   kind: OptKind;
@@ -37,6 +39,7 @@ export interface OptimizedMeta {
   method: string;
   pp_floor_levels: { off: number[]; county: number[] };
   max_pp: number;
+  random_pp?: number; // mean compactness of the least compact 5% of the chamber's random maps: 0% on the site's compactness scale
   max_pp_county: number;
   min_county_splits: number;
   county_split_cap: number;
@@ -104,8 +107,10 @@ export function floorLevels(o: Optimized, county: boolean): number[] {
 /** Indices of the plans for a choice's setting: the best first, then its near-optimal alternatives. */
 export function findPlans(o: Optimized, c: OptChoice): number[] {
   if (c.kind !== "gerrymander") {
+    // match seats to the vote and highly competitive: the county-following version when counties are kept
+    const want = COUNTY_KINDS.has(c.kind) && c.county ? `${c.kind}_county` : c.kind;
     const out: number[] = [];
-    o.meta.plans.forEach((e, k) => { if (e.kind === c.kind) out.push(k); });
+    o.meta.plans.forEach((e, k) => { if (e.kind === want) out.push(k); });
     return out.sort((x, y) => (o.meta.plans[x].rank ?? 0) - (o.meta.plans[y].rank ?? 0));
   }
   const floor = floorLevels(o, c.county)[Math.min(c.floorIndex, floorLevels(o, c.county).length - 1)];
@@ -137,7 +142,8 @@ export function choiceLabel(c: OptChoice): string {
     case "compact":
     case "compact_county": {
       const name = { proportional: "proportional", competitive: "competitive", compact: "compact", compact_county: "compact, counties" }[c.kind];
-      return `${name}${c.alt ? ` (alternative ${c.alt + 1})` : ""}`;
+      const counties = COUNTY_KINDS.has(c.kind) && c.county ? ", counties" : "";
+      return `${name}${counties}${c.alt ? ` (alternative ${c.alt + 1})` : ""}`;
     }
   }
 }
