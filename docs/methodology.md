@@ -10,18 +10,27 @@ page; tooltips on the site stay short and point here.
   data views only: they recolor the map but never change which maps are found or chosen.
 - **Population:** 2020 Census, by block.
 - **Precincts:** each precinct is rebuilt from the Census blocks inside it, so precincts tile the land exactly.
-  Water belongs to the precincts around it by body of water (all touching water together): a lake or pond up to
-  500 km² entirely; in anything larger (the sea, sounds, bays, the Great Lakes and the rivers that reach them) only
-  water within 500 m of land, such as rivers up to about 1 km wide, canals and narrow channels. The rest is open
-  water. The largest lakes stay open whatever their size (see Display only).
+  Blocks that are partly water keep only their land (water from the USGS National Hydrography Dataset: lakes, ponds, reservoirs, rivers, bays, estuaries and the sea; marshes and tidal flats count as land, as in the Census). *(Rules below as of the 2026-12-01
+  rebuild; live states switch over once checked.)*
+- **Water** belongs to the precincts around it, by one rule. Water joined to the sea (reaching the ocean coastline),
+  and any lake or enclosed water bigger than 200 km² and wider than 5 km, is open water. Everywhere else water is
+  owned whole: ponds, lakes, and river reaches or bays cut off from open water. In open water a precinct owns only
+  the 250 m nearest its shore, and only where that band meets the band of another precinct across the water (a river
+  or channel up to about 500 m wide); the meeting part is owned, not the whole strip along the shore. Two precincts whose land touches somewhere (a river with a bridge block) still meet across the water, except within two bands of the place their land touches (where neighbors along one shore meet anyway). Water inside a single precinct that is joined to the sea stays open. Finally, any area left to nobody but completely surrounded by precincts (a sliver of river, a pond,
+  water sealed off from the sea by owned narrows) is split among the precincts around it by equal distance. Owned water is split among the precincts on its shores by nearest shore: exactly (equal distance) for rivers, estuaries, ponds, small lakes and canals; by shore points every 100 m for open sea and bays (USGS types) and any water over 200 km² and 5 km wide, where nothing is across and the exact middle doesn't matter. A
+  precinct never owns water its land doesn't touch. The largest lakes stay open (see Display only); salt ponds
+  behind a barrier beach that reach the sea stay open.
 - **Precincts in several pieces:** rebuilding precincts from blocks can leave a precinct in separate pieces. Empty
   pieces that touch other precincts go to the neighbor they share the most border with. A piece where people live
   becomes a unit of its own: its population is exact (from its Census blocks) and it gets the precinct's votes in
-  proportion to population (an estimate), so it connects only to its own neighbors. A remaining (empty) piece across
-  water from its precinct's main part (where most residents live) makes connections through it count as water
-  connections; a piece cut off by other precincts' land may never be what holds a district together.
+  proportion to population (an estimate), so it connects only to its own neighbors. An empty island of a precinct
+  split this way goes to the nearest unit of the same precinct (e.g. Patience Island goes with Prudence Island, not
+  Portsmouth proper).
 - **Enacted maps:** the plans in force for the 2026 elections, from Census block equivalency files or the state's own
-  files. A precinct split by an enacted line goes to the district holding most of its residents.
+  files. Precinct and district lines rarely match exactly. Empty slivers of a precinct that lie in another district
+  go to a neighboring precinct in that district (no people move). A precinct with residents on both sides of an
+  enacted line is split along it, into units with exact populations and votes shared by population, so every
+  enacted district is drawn exactly as enacted. No special connections are made for enacted plans, and they are not adjusted: a piece of an enacted district cut off from the rest under this site's rules (an island across a lake) stays cut off, and the district counts as not contiguous here.
 - Sources per state: `DATA_SOURCES.md`.
 
 ## The rules every map follows
@@ -29,14 +38,16 @@ page; tooltips on the site stay short and point here.
 - **Population:** every district within ±1% of the ideal population for the U.S. House (±5% for legislatures, the
   usual range courts accept). Districts are built from whole precincts, so exact equality is not possible; a last
   polishing step lowers the average deviation where it can without changing anything else.
-- **Contiguity:** districts connect over land, including across the water a precinct owns (rivers, lakes; see
-  Data), and over bridges and tunnels (major roads crossing open water, from the Census's road files). Across other
-  open water a district may connect only by a regular ferry route, or to reach an island (at any distance, from the
-  nearest land if there is no bridge or ferry); open water between two parts of the same landmass with neither may
-  not hold a district together, unless an enacted plan does exactly that. Ferry routes and island links count as
-  water crossings. This follows common state practice: Washington's law counts areas "connected by a ferry,
-  highway, bridge, or tunnel" as contiguous, and other states accept water contiguity where the water is not a
-  serious obstacle to travel. Touching at a corner does not count.
+- **Contiguity:** districts connect over land, including across the water a precinct owns (see Data), and over
+  bridges and tunnels (roads of any class crossing open water, from the Census road files; a road counts only if it
+  runs fairly directly, at most 1.6 times the straight distance plus 50 m, so a road that merely follows a shore is
+  not taken for a bridge; parallel decks and ramps at one crossing count once). Across other open water a district
+  may connect only by a ferry serving commuters, lifeline needs or road connections (not tours) between two landmasses: each stretch of the route over open water joins the populated precincts at its two ends; a stretch up to 15 km counts, a longer one only as an island's only way across (its shortest); a few others, reviewed one by one (a river ferry far from any bridge), are added by hand, or to reach an island (from the nearest land if
+  there is no bridge or ferry). A connection that would pass over another precinct's land or water is not used: a
+  district must be able to use it on its own. Water and island connections start only from parts of a precinct where people live, and an uninhabited precinct (an empty island) keeps only one connection, to the populated neighbor it shares the longest border with (its other borders through water and its links are dropped), so it is never a stepping stone that joins two places farther apart than the rules allow. Ferry
+  routes and island links count as water crossings. This follows common state practice: Washington's law counts
+  areas "connected by a ferry, highway, bridge, or tunnel" as contiguous, and other states accept water contiguity
+  where the water is not a serious obstacle to travel. Touching at a corner does not count.
 - **No crossing water connections:** two districts may not each depend on water links that cross each other (a
   district's water connection is needed if the district falls apart without it; if every link that could provide it
   crosses a needed link of another district, the map is not allowed).
@@ -105,7 +116,7 @@ seats trade at one fixed rate everywhere). The terms:
      need more compact maps use the compactness levels (50%, 70%, 90%), which are hard requirements;
    - safety ("Any" only): 0.1 per won seat, √(margin over 50% ÷ 10 points), capped at 1. The other settings'
      expected counts already reward safer seats;
-   - detached pieces (0.2): parts of a district joined only across water, beyond one per landmass it touches.
+   - detached pieces (0.2): parts of a district not connected over land (joined only across a river, a bay, a bridge or a ferry), beyond its first; an island costs the same in every plan.
 
 The same ranking runs in the search (Rust), the selection and polish (Python) and the site (TypeScript); a parity
 check (`pipeline/parity.py`) confirms all three give the same scores.

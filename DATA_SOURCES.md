@@ -95,16 +95,25 @@ district perimeters.
 - **Precinct shapes** are rebuilt as the union of the Census 2020 land blocks assigned to each NYT precinct
   (votes unchanged), so precincts tile all land and only open water separates them. Holes inside a precinct
   (lakes, unassigned slivers) are filled.
-- **Inland water:** Census water blocks of up to 5 km² (rivers, ponds, small lakes) join the precinct they share
-  the longest boundary with, so a river between two towns is split along its course and counts as land for
-  adjacency and perimeter. Larger water stays open water.
+- **Water** (from the 2026-12-01 rebuild): water is the Census water blocks plus the water of the USGS National
+  Hydrography Dataset cut out of blocks that hold both land and water (always, unless no land would remain). NHD
+  feature types used: lake/pond 390, reservoir 436, estuary 493 (NHDWaterbody); bay/inlet 312, canal/ditch 336, rapids
+  431, sea/ocean 445, stream/river 460 (NHDArea). Not used: swamp/marsh, foreshore, inundation areas, areas of complex
+  channels, structures. (Earlier builds used TIGER AREAWATER per county; `MANDER_WATER=tiger` still does. Compared on
+  Rhode Island: 3 km² of 2,820 km² colored differently, mostly salt-pond edges.) Water joined to the ocean coastline, or bigger than 200 km² and wider than 5 km, is open; open water within
+  250 m of a shore is owned only where it meets another precinct's 250 m band across (only the meeting part); all
+  other water is owned whole, split by nearest shore (`build_state.owned_water`; rule in docs/methodology.md).
 - **Corner contact:** a shared border shorter than both 1% of the smaller unit's perimeter and 200 m is treated
   as a corner (point) contact and does not make two precincts neighbors; Census lines rarely meet exactly where
   four units touch.
-- **Water contiguity:** precincts facing each other across open water within 2 km, with no other precinct
-  between, are neighbors (no shared boundary, so nothing is added to district perimeters). Every connection an
-  enacted plan relies on is added too (a detached piece of an enacted district is linked to the rest at the
-  closest pair of precincts), plus one synthetic edge for any otherwise isolated precinct.
+- **Water contiguity:** bridges/tunnels (TIGER roads over open water), ferry routes and island links. Any link
+  that passes over another precinct's land or water is left out (`build_state.drop_over_links`). Ferry routes join
+  the precincts at the ends of each stretch over open water. There are no enacted-plan links and no adjustments (from the 2026-12-01 rebuild): a cut-off piece of
+  an enacted district stays cut off and is reported. Water and island links start only from populated parts;
+  uninhabited units link only to their nearest populated unit.
+- **Enacted lines** (from the 2026-12-01 rebuild): empty blocks of a precinct lying in another enacted district go
+  to a neighboring precinct in that district (`merge_empty_slivers`); precincts with residents on both sides of an
+  enacted line are split along it (`early_enacted_splits`, list cached in `data/build/<ST>/enacted_splits.json`).
 - **Detached pieces:** a district whose land parts connect only across open water counts one "detached piece"
   per extra part; the optimizer's tie-breaker discourages them (rivers and small lakes count as land).
 - **Plans:** Census block equivalency files as submitted by the states; districts are rebuilt from whole
@@ -176,7 +185,7 @@ Configured in `pipeline/states.py`; each gets a full section here once built and
   michigan.gov/micrc; blocks outside the five redrawn counties keep their 2022 district); House 2024 plan
   (sldl24). Islands join their own county; the Mackinac Bridge is an explicit link.
 - **Texas:** U.S. House PLANC2333 (2025); the block file must be downloaded by hand (the server cuts automated
-  downloads short).
+  downloads short). Until `data/raw/TX/baf_congress.zip` exists, Texas builds its legislature only (`states.py`).
 - **Connecticut:** results by town; counties replaced by the nine planning regions (Census 2022 county
   equivalents) for county-split counts; towns split by enacted plans as in Maine.
 - **Alaska:** precinct results from the Division of Elections (`ENRbyPrecinct.csv`, saved by hand), with absentee,
@@ -190,12 +199,26 @@ Configured in `pipeline/states.py`; each gets a full section here once built and
 
 ## Reference maps and geography used by the pipeline
 
-- **Bridges and tunnels:** Census TIGER/Line 2020 primary and secondary roads,
-  `https://www2.census.gov/geo/tiger/TIGER2020/PRISECROADS/tl_2020_<FIPS>_prisecroads.zip`. A road running over
+- **USGS National Hydrography Dataset** (high resolution, state extracts, public domain),
+  `https://prd-tnm.s3.amazonaws.com/StagedProducts/Hydrography/NHD/State/Shape/NHD_H_<State_Name>_State_Shape.zip`,
+  saved as `data/raw/<ST>/nhd/`: water cut out of mixed land/water blocks (see Water above). One file per state
+  instead of one TIGER file per county.
+
+- **Bridges and tunnels:** Census TIGER/Line 2020 roads, all classes, per county
+  (`https://www2.census.gov/geo/tiger/TIGER2020/ROADS/tl_2020_<county>_roads.zip`; earlier builds used the primary
+  and secondary roads file `PRISECROADS/tl_2020_<FIPS>_prisecroads.zip`). A crossing must run at most 1.6× the
+  straight distance + 50 m; crossings within 150 m of each other count once. Only counties whose precincts touch open water are downloaded (a bridge is a road over open water; other counties' roads cannot matter). A road running over
   open water (outside every precinct's land and owned water) joins the precincts at its two ends as land
   (`build_state.classify_connections`). Local streets are not in this file; narrow crossings are covered by water
   ownership instead (rivers up to ~1 km).
-- **Ferry routes:** listed per state in `pipeline/states.py` (`links`; Washington State Ferries so far). Connections
+- **Ferry routes:** BTS National Transportation Atlas Database ferry routes (National Census of Ferry Operators);
+  only segments flagged commuter transit, lifeline or roadway connection; a route counts when both terminals are
+  within 300 m of this state's precincts; each stretch over open water between two landmasses with populated ends
+  counts up to 15 km (FERRY_MAX_M), a longer one only as an island's only way across (shortest first). In-state list:
+  `data/trial/_logs/ferries_in_state.csv`. Every route that doesn't count is listed per state in
+  `ferry_candidates.json`; routes approved by hand go in `states.py` (`ferries_added`, BTS segment ids) and count
+  regardless of landmass or length (`pipeline/add_ferries.py <ST>` adds them to a built state). Earlier
+  hand-listed links stay in `pipeline/states.py` (`links`). Connections
   enacted plans use across open water (e.g. New York's Staten Island–Lower Manhattan Assembly district) are kept
   from the plans themselves.
 - **BDistricting** (Brian Olson, https://bdistricting.com/2020/), 2020 neutral compact plans per chamber,
@@ -206,8 +229,12 @@ Configured in `pipeline/states.py`; each gets a full section here once built and
   `data/raw/US/coastline.zip`: tells ocean (and water joined to it) from inland water for drawing district lines
   through lakes (display only). The Great Lakes, Lake Champlain, Lake Pontchartrain, Lake Winnebago, the Great Salt
   Lake, Lake Okeechobee and Lake St. Clair stay open like the ocean.
-- **Census water blocks** (from each state's `blocks.zip`): inland water up to 5 km² belongs to the precincts around
-  it; larger water is open.
+- **Census water blocks** (from each state's `blocks.zip`) and **TIGER area water** (per county): see "Water" under
+  Rules shared by states built from Census blocks.
+- **Download etiquette:** Census files are fetched one at a time with a pause between files, retrying on 429/5xx
+  with backoff. On 2026-12-01 www2.census.gov's firewall began answering "Request Rejected" after the overnight
+  all-states build; the pipeline then records the host in `data/raw/.blocked` and makes no further requests to it
+  until a person removes that file.
 
 ## States not yet built: plans in force for 2026 (research 2026-11-29)
 

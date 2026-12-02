@@ -122,25 +122,16 @@ def coarsen(p, edges, water, seats, tol, per_district):
     return cp, cedges, cwater, f2c
 
 
-def landmass_ids(n, edges, water):
-    """Connected land of each node (mainland, each island): components over land edges."""
-    from scipy.sparse import coo_matrix
-    from scipy.sparse.csgraph import connected_components
-    e = np.asarray(edges, float).reshape(-1, 3)
-    land = (e[:, 2] > 0) & ~np.asarray(water, bool)
-    g = coo_matrix((np.ones(int(land.sum())), (e[land, 0].astype(int), e[land, 1].astype(int))), shape=(n, n))
-    return connected_components(g, directed=False)[1]
-
-
 def graph_dict(p, edges, water=None):
     water = water_edge_mask(p, len(edges)) if water is None else water
-    landmass = landmass_ids(p["n"], edges, water)
     counties = sorted(set(p["county"]))
     cid = {c: i for i, c in enumerate(counties)}
     g = nx.Graph()
     for i in range(p["n"]):
         g.add_node(i, pop=p["pop"][i], dem=p["dem"][i], rep=p["rep"][i], area=p["area"][i],
-                   outer=p["outer_len"][i], county=cid[p["county"][i]], landmass=int(landmass[i]), start=0)
+                   outer=p["outer_len"][i], county=cid[p["county"][i]], landmass=0, start=0)
+        # (one landmass for all: the engine counts every land piece of a district beyond its first -- parts joined
+        # only across a river count; an island costs the same in every plan, so it doesn't change the choice)
     for k, (a, b, length) in enumerate(edges):
         g.add_edge(a, b, shared_perim=length, water=float(water[k]))
     return nx.readwrite.json_graph.adjacency_data(g)
@@ -351,7 +342,7 @@ def run_job(job):
         objective.setdefault("water_cap", job.get("water_cap", 1.0))
         objective.setdefault("water_cap_min", job.get("water_cap_min", 0.0))
         objective.setdefault("water_col", "water")  # boundaries through water don't join land pieces
-        objective.setdefault("landmass_col", "landmass")  # count detached pieces only (islands cost nothing)
+        objective.setdefault("landmass_col", "landmass")  # (one landmass for all: every extra land piece counts)
         if floor is not None:
             objective["pp_floor"] = floor
         budget = job["max_steps"] if li == 0 else job["level_max_steps"]

@@ -11,7 +11,7 @@ import { histogramSvg, loadEnsemble, percentileOfPlan, planAssignment, planAtPer
 import type { Ensemble, EnsembleStats } from "./ensemble";
 import { OPT_KINDS, choiceLabel, findPlan, findPlans, floorLevels, forgetOptimized, loadOptimized, optAssignment } from "./optimized";
 import type { OptChoice, OptEntry, Optimized } from "./optimized";
-import { COMPETITIVE_HI, COMPETITIVE_LO, DEFAULT_TIDY, compareKeys, detachedByDistrict, evaluatePlan, gerryKey, makeContext, median, percentileOf, reachCount, winChance } from "./metrics";
+import { COMPETITIVE_HI, COMPETITIVE_LO, DEFAULT_TIDY, compareKeys, landPartsByDistrict, evaluatePlan, gerryKey, makeContext, median, percentileOf, reachCount, winChance } from "./metrics";
 import type { GerryKey, PlanContext, PlanResult, TidyWeights } from "./metrics";
 import { DISTRICT_PALETTE, Drawing, UNASSIGNED_COLOR, adjacency, colorDistricts, decodePlan, encodePlan } from "./draw";
 import type { Adjacency, PlanFile } from "./draw";
@@ -1675,7 +1675,7 @@ function renderDrawPanel() {
   const ch = data.enacted[view];
   const n = dr.seats;
   pieces = usablePieces(dr.assign, n); // over the connections a district may rely on (as the pipeline)
-  const detached = detachedByDistrict(ctx, dr.assign, n);
+  const detached = landPartsByDistrict(ctx, dr.assign, n);
   const crossing = crossingConflicts(dr.assign, n);
   // a focused warning that is fixed (the district is whole again) ends the focus
   if (pieceFocus && (pieceFocus.d > n || (pieceFocus.kind === "pieces" ? pieces[pieceFocus.d] <= 1 : !detached[pieceFocus.d]))) {
@@ -1704,7 +1704,7 @@ function renderDrawPanel() {
       <td class="${devBad ? "warn" : ""}">${empty ? "" : signedPct(dev)}</td>
       <td style="color:${Number.isNaN(sh) ? "inherit" : sh > 0.5 ? DEM : REP}">${Number.isNaN(sh) ? "" : marginLabel(sh)}</td>
       <td>${empty ? "" : pp[k].toFixed(3)}</td>
-      <td class="${empty ? "empty" : split ? "warn" : "detached"}${pieceFocus?.d === k ? " focused" : ""}"${split || detached[k] ? ` data-focus="${split ? "pieces" : "detached"}" role="button" tabindex="0"` : ""} title="${split ? "Not contiguous. Click to show its pieces, each in its own color" : crosses ? `Relies on a water connection that crosses one district ${crosses} relies on: two districts can't both depend on crossing water connections` : detached[k] ? "Parts joined only across open water. Click to show them, each in its own color" : ""}">${warn}</td></tr>`);
+      <td class="${empty ? "empty" : split ? "warn" : "detached"}${pieceFocus?.d === k ? " focused" : ""}"${split || detached[k] ? ` data-focus="${split ? "pieces" : "detached"}" role="button" tabindex="0"` : ""} title="${split ? "Not contiguous. Click to show its pieces, each in its own color" : crosses ? `Relies on a water connection that crosses one district ${crosses} relies on: two districts can't both depend on crossing water connections` : detached[k] ? "Parts not connected over land (joined only across water, by a bridge or a ferry). Click to show them, each in its own color" : ""}">${warn}</td></tr>`);
   }
   rows.push(`<tr class="row${selDistrict === 0 ? " sel" : ""}" data-d="0">
     <td><span class="sw" style="background:${UNASSIGNED_COLOR}"></span>Unassigned</td>

@@ -165,15 +165,16 @@ def plan_difference(a, b, pop, seats):
 
 
 def water_crossings(assign, seats, ctx):
-    """Detached pieces of a plan: over all districts, land pieces beyond one per landmass the district touches
-    (a district split into separate parts of the mainland, or of one island). Pieces join only over land
-    (zero-length graph edges are open-water or synthetic links); holding an island costs nothing."""
+    """Detached pieces of a plan: over all districts, land pieces beyond each district's first -- parts joined only
+    across water (a river, a bay, a bridge or ferry link) count. Pieces join only over land (zero-length graph edges
+    are open-water or synthetic links; boundaries through owned water don't join). An island costs one piece to
+    whichever district holds it, the same in every plan, so it doesn't change which plan is preferred."""
     a = np.asarray(assign, dtype=np.int64)
     m = ctx.land & (a[ctx.ea] == a[ctx.eb])
     n = len(a)
     g = coo_matrix((np.ones(int(m.sum())), (ctx.ea[m], ctx.eb[m])), shape=(n, n))
     pieces = int(connected_components(g, directed=False)[0])
-    return pieces - len(set(zip(a.tolist(), ctx.landmass.tolist())))
+    return pieces - len(set(a.tolist()))
 
 
 EXPECTED_SPREAD = 0.02  # win-chance curve behind "expected seats" (-5 setting): 2 points of two-party share

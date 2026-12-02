@@ -166,6 +166,11 @@ STATES["NY"] = {
     "fips": "36",
     # NAD83 / UTM zone 18N (meters): covers all but the far west, where scale error stays < 0.1%.
     "crs": "EPSG:26918",
+    # ferries reviewed by hand (BTS segment ids, ferry_candidates.json), counted although they fail the automatic rule:
+    # Haverstraw-Ossining across the Hudson (no bridge for ~15 km either way); Bay Shore to the car-free Fire Island
+    # communities (Fire Island joins the mainland only by causeways at its ends). Non-tourist routes only.
+    "ferries_added": [883,
+                      438, 439, 440, 441, 442, 443, 445, 446, 1435, 1885, 1886, 1887, 1888, 1890, 1891, 1892],
     "census_total_pop": 20_201_249,
     "election": "pres2024",
     "sources": {
@@ -183,11 +188,10 @@ STATES["NY"] = {
     # NYT's New York City precincts leave gaps along streets, highways and parks (neighbors don't touch),
     # so precinct shapes are rebuilt from the Census land blocks assigned to them (votes unchanged).
     "precinct_shapes": "blocks",
-    # lakes inside precincts are filled, and inland water goes to the precinct it borders most, so district lines
-    # show on rivers and lakes (as on official maps): whole bodies up to inland_water_km2, and in larger ones
-    # (sounds, bays, the sea) only water within 500 m of land (rivers, channels); see assign_water_blocks
+    # water belongs to the precincts around it (build_state.owned_water; rule in docs/methodology.md), so district
+    # lines show on rivers and lakes as on official maps
     "fill_holes": True,
-    "inland_water_km2": 500,  # a body of water up to this size is owned whole; larger ones only within 500 m of land
+    "inland_water_km2": 500,  # (only switches water ownership on; the sizes are OPEN_AREA/OPEN_WIDTH in build_state)
     # boundaries shorter than 1% of the smaller unit's perimeter are corner contacts, not adjacency
     "corner_fraction": 0.01,
     "water_contiguity_m": 2_000,
@@ -556,3 +560,9 @@ for _i, (_ab, _nm, _fp, _crs, _pop, _seats, _plan, _water, _extra) in enumerate(
                          water_rule=_water, **_extra)
     if _extra.get("unit_label") == "town":
         STATES[_ab]["sources"]["cousub"] = f"https://www2.census.gov/geo/tiger/TIGER2020/COUSUB/tl_2020_{_fp}_cousub.zip"
+
+# Texas: the 2025 congressional plan (PLANC2333) is a manual download from data.capitol.texas.gov; until it's in
+# data/raw/TX, Texas builds with its legislative chambers only (the user's decision, 2026-12-01)
+if not (__import__("pathlib").Path(__file__).resolve().parent.parent / "data/raw/TX/baf_congress.zip").exists():
+    STATES["TX"]["chambers"].pop("congress", None)
+    STATES["TX"]["ensemble"] = {k: v for k, v in STATES["TX"].get("ensemble", {}).items() if k != "congress"}

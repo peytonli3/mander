@@ -195,9 +195,10 @@ export function lowQuarterMean(pp: ArrayLike<number>, seats: number): number {
 export interface TidyWeights { safety: number; pp_min: number; pp_mean: number; water: number; water_cap: number; water_cap_min: number; pp_all?: number; reach?: number; pp_cap?: number; pp_cap_slope?: number }
 export const DEFAULT_TIDY: TidyWeights = { safety: 0.4, pp_min: 0.3, pp_mean: 0.25, water: 0.25, water_cap: 2, water_cap_min: 30 };
 
-/** Detached pieces per district (index = district): land pieces beyond one per landmass the district touches,
- *  i.e. parts of the same mainland or island joined only across open water. Islands cost nothing. */
-export function detachedByDistrict(ctx: PlanContext, assign: ArrayLike<number>, seats: number): Int32Array {
+/** Detached pieces per district (index = district): land pieces beyond the first, whatever the landmass -- two parts
+ *  joined only across water (a river, a bay, a bridge or ferry) count as separate. An island costs one piece to
+ *  whichever district holds it, the same in every plan. Must match pipeline/metrics.py water_crossings. */
+export function landPartsByDistrict(ctx: PlanContext, assign: ArrayLike<number>, seats: number): Int32Array {
   const parent = Int32Array.from({ length: ctx.n }, (_, i) => i);
   const find = (x: number): number => { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; };
   for (let k = 0; k < ctx.ea.length; k++) {
@@ -205,21 +206,15 @@ export function detachedByDistrict(ctx: PlanContext, assign: ArrayLike<number>, 
     if (ctx.land[k] && assign[a] && assign[a] === assign[b]) { const x = find(a), y = find(b); if (x !== y) parent[x] = y; }
   }
   const pieces = Array.from({ length: seats + 1 }, () => new Set<number>());
-  const masses = Array.from({ length: seats + 1 }, () => new Set<number>());
-  for (let i = 0; i < ctx.n; i++) {
-    const d = assign[i];
-    if (!d) continue;
-    pieces[d].add(find(i));
-    masses[d].add(ctx.landmass[i]);
-  }
-  return Int32Array.from(pieces, (s, d) => s.size - masses[d].size);
+  for (let i = 0; i < ctx.n; i++) if (assign[i]) pieces[assign[i]].add(find(i));
+  return Int32Array.from(pieces, (s) => Math.max(0, s.size - 1));
 }
 
-/** Total detached pieces of a plan (see detachedByDistrict). */
+/** Total detached pieces of a plan (see landPartsByDistrict). */
 export function waterCrossings(ctx: PlanContext, assign: ArrayLike<number>): number {
   let seats = 0;
   for (let i = 0; i < ctx.n; i++) seats = Math.max(seats, assign[i]);
-  return detachedByDistrict(ctx, assign, seats).reduce((a, b) => a + b, 0);
+  return landPartsByDistrict(ctx, assign, seats).reduce((a, b) => a + b, 0);
 }
 
 export interface GerryKey { expected: number; wins: number; winsCount: number; winsAny: number; value: number; safety: number; ppMin: number; ppMean: number; crossings: number; countySplits: number; maxDev: number }
