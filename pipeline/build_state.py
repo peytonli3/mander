@@ -10,6 +10,7 @@ files to web/public/data/<STATE>/.
 import gzip
 import json
 import os
+import pickle
 import re
 import shutil
 import subprocess
@@ -278,9 +279,12 @@ def _polygonal(geom):
 
 
 EXTRA_WATER = []  # water cut out of blocks that hold both land and water (load_blocks), for owned_water
-SEA_WATER = []  # NHD sea/ocean and bay/inlet water, and any feature over OPEN_AREA and OPEN_WIDTH (load_blocks):
+OCEAN_WATER = []  # NHD sea/ocean features only (load_blocks): the open sea, for own_all_water states
+KEEP_RULES_WATER = []  # own_all_water states: NHD rivers, and lakes/reservoirs over 250 km², kept under the usual rules
+OWN_ALL_LAKE_M2 = 250e6  # (the user's limit, 2026-12-03: Lake Pontchartrain stays open)
+SEA_WATER = []  # NHD sea/ocean, bay/inlet and estuary water, and any feature over OPEN_AREA and OPEN_WIDTH (load_blocks):
 # split among precincts roughly (split_by_type)
-NHD_SEA_FTYPES = [445, 312]  # sea/ocean, bay/inlet
+NHD_SEA_FTYPES = [445, 312, 493]  # sea/ocean, bay/inlet, estuary (estuaries split roughly too: user, 2026-12-04)
 
 
 # NHD feature types that are water (as TIGER counts it): lake/pond, reservoir, estuary (waterbodies); bay/inlet, canal,
@@ -299,6 +303,8 @@ def load_blocks(path, crs, log, state_name=None):
     mixed = np.flatnonzero((b.ALAND20.values > 0) & (b.AWATER20.astype(float).values > 0))
     EXTRA_WATER.clear()
     SEA_WATER.clear()
+    OCEAN_WATER.clear()
+    KEEP_RULES_WATER.clear()
     if len(mixed):
         aw = []
         if os.environ.get("MANDER_WATER", "nhd") == "nhd":
@@ -316,11 +322,14 @@ def load_blocks(path, crs, log, state_name=None):
                     g = g[g.ftype.isin(NHD_WATER_FTYPES)]
                     geo = shapely.make_valid(shapely.force_2d(g.to_crs(crs).geometry.values))  # (NHD has elevations)
                     aw.append(geo)
-                    # rough split: sea/ocean and bay/inlet water, and any single feature too large for the exact one
+                    # rough split: sea/ocean, bay/inlet and estuary water, and any single feature too large for the exact one
                     # (bigger than OPEN_AREA and wider than OPEN_WIDTH: Long Island Sound, a Great Lake, Oneida Lake)
                     big = shapely.area(geo) > OPEN_AREA
                     big[big] = [_wider_than(x, OPEN_WIDTH) for x in geo[big]]
                     SEA_WATER.extend(geo[g.ftype.isin(NHD_SEA_FTYPES).values | big].tolist())
+                    OCEAN_WATER.extend(geo[(g.ftype == 445).values].tolist())
+                    keep = (g.ftype == 460).values | (g.ftype.isin([390, 436]).values & (shapely.area(geo) > OWN_ALL_LAKE_M2))
+                    KEEP_RULES_WATER.extend(geo[keep].tolist())
             log(f"Census blocks: water from USGS NHD ({sum(len(a) for a in aw):,} features)")
         else:
             raw = Path(path).parent / "areawater"
@@ -528,8 +537,8 @@ def _wider_than(poly, width):
 
 def split_by_type(part, mainland, near, tree, spacing):
     """{precinct: polygon}: a body of water split among the precincts on its shores by nearest shore -- exactly
-    (equal distance) for rivers, estuaries, ponds, small lakes and canals; roughly (shore points every `spacing` m)
-    for open sea and bays (USGS NHD sea/ocean, bay/inlet) and for any single USGS feature bigger than OPEN_AREA and
+    (equal distance) for rivers, ponds, small lakes and canals; roughly (shore points every `spacing` m)
+    for open sea, bays and estuaries (USGS NHD sea/ocean, bay/inlet, estuary) and for any single USGS feature bigger than OPEN_AREA and
     wider than OPEN_WIDTH (Long Island Sound, not the Hudson joined to it), where nothing is across and the exact
     middle doesn't matter (and the exact split is slowest)."""
     from water_display import voronoi_pieces
@@ -553,12 +562,68 @@ def split_by_type(part, mainland, near, tree, spacing):
         nr = tree.query(reg, predicate="dwithin", distance=5.0).tolist()
         stage(f"water split, region {k_reg + 1}/{len(regions)} ({'rough' if rgh else 'exact'}): {reg.area / 1e6:,.1f} km², "
               f"{len(nr)} shore precincts, {len(shapely.get_coordinates(reg)):,} vertices")
-        for i, w in (voronoi_pieces(reg, mainland, nr, spacing, rough=rgh) if nr else {}).items():
+        if not nr:
+            continue
+        if rgh or len(nr) == 1:
+            got = voronoi_pieces(reg, mainland, nr, spacing, rough=rgh)
+        else:
+            got = _exact_simplified(reg, mainland, nr, spacing)
+        for i, w in got.items():
             cells.setdefault(i, []).append(w)
     return {i: _polygonal(shapely.make_valid(shapely.union_all(ws))) for i, ws in cells.items()}
 
 
-def owned_water(land, blocks, bl, max_area, lenient, log, spacing=100.0):
+EXACT_SIMPLIFY_M = 5.0  # the exact split works on the water piece simplified to 5 m (user, 2026-12-04)
+
+
+def _exact_simplified(reg, mainland, nr, spacing):
+    """Exact split of one water piece, computed on its outline simplified to EXACT_SIMPLIFY_M (the dividing lines
+    move by at most about that much; a shoreline of 400,000 points took over half an hour), then cut back to the
+    piece itself: each precinct gets its cell inside the real piece, and the slivers between the simplified and the
+    real outline go to the cell they share the most boundary with."""
+    from water_display import voronoi_pieces
+    simple = _polygonal(shapely.make_valid(shapely.simplify(reg, EXACT_SIMPLIFY_M, preserve_topology=True)))
+    if simple.is_empty:
+        return voronoi_pieces(reg, mainland, nr, spacing)
+    got = voronoi_pieces(simple, mainland, nr, spacing)
+    ids = list(got)
+    if not ids:
+        return {}
+    clipped = {i: _polygonal(shapely.make_valid(shapely.intersection(got[i], reg))) for i in ids}
+    left = _polygonal(shapely.make_valid(shapely.difference(reg, shapely.union_all(list(clipped.values())))))
+    ids = [i for i in ids if not clipped[i].is_empty]
+    if not ids:  # (nothing of the simplified split inside the piece: split the piece itself)
+        return voronoi_pieces(reg, mainland, nr, spacing)
+    if not left.is_empty:
+        arr = np.array([clipped[i] for i in ids], dtype=object)
+        tree = shapely.STRtree(arr)
+        add = {}
+        halo = {}  # each cell's 1 cm halo, made once (not once per sliver: a cell can have thousands of slivers)
+
+        def touch(j, q):
+            if j not in halo:
+                halo[j] = shapely.buffer(arr[j], 0.01)
+                shapely.prepare(halo[j])
+            x0, y0, x1, y1 = shapely.bounds(q)
+            return shapely.length(shapely.intersection(shapely.boundary(q),
+                                                       shapely.clip_by_rect(halo[j], x0 - 1, y0 - 1, x1 + 1, y1 + 1)))
+        for q in shapely.get_parts(left):
+            if q.area <= 0:
+                continue
+            cand = tree.query(q, predicate="dwithin", distance=EXACT_SIMPLIFY_M * 2)
+            if not len(cand):
+                cand = [int(tree.nearest(q))]
+            j = max(cand, key=lambda j: touch(int(j), q)) if len(cand) > 1 else cand[0]
+            add.setdefault(ids[int(j)], []).append(q)
+        for i, qs in add.items():
+            clipped[i] = _polygonal(shapely.make_valid(shapely.union_all([clipped[i], *qs])))
+    return {i: clipped[i] for i in ids}
+
+
+WATER_CKPT = {}  # {"dir": the build folder, "key": the inputs' signature}: set by main for the water-step checkpoints
+
+
+def owned_water(land, blocks, bl, max_area, lenient, log, spacing=100.0, own_all=False):
     """Each precinct's share of the water (methodology, Data), by one rule: water joined to the sea (open water that
     reaches the ocean coastline), or bigger than OPEN_AREA and wider than OPEN_WIDTH, is open -- except where the band
     of WATER_BAND_M along a shore meets the band of another precinct's shore across (rivers and channels up to
@@ -574,15 +639,92 @@ def owned_water(land, blocks, bl, max_area, lenient, log, spacing=100.0):
     # water: the water blocks and the water cut out of mixed blocks. Census blocks tile the state, so this never
     # overlaps a unit built from land blocks; only a unit with no land block keeps its own (precinct file) shape,
     # which can reach into the water -- only those are subtracted (not the whole state's land: slow in a marshy state)
-    stage(f"water step: merging {int(is_w.sum()):,} water blocks and {len(EXTRA_WATER):,} water pieces cut from "
-          f"mixed blocks")
-    water = shapely.union_all(list(blocks.geometry.values[is_w]) + EXTRA_WATER)
-    with_land = set(bl.pid.values[~is_w].tolist())
-    own_shape = [land[i] for i in range(len(land)) if i not in with_land and land[i] is not None and not land[i].is_empty]
-    if own_shape:
-        water = shapely.difference(water, shapely.union_all(own_shape))
-    water = _polygonal(shapely.make_valid(water))
-    parts = [g for g in shapely.get_parts(water) if g.area > 1.0]  # (every body of water, however small: a sliver of river left to nobody shows as a gap)
+    # checkpoint (2026-12-05): the merged water bodies, saved once the merge is done (an hour in Texas), so a build
+    # that dies later in the water step restarts at its bodies; the bodies' flags (own_all) saved with them
+    ck_m = WATER_CKPT["dir"] / "checkpoint_water_merged.pkl" if WATER_CKPT else None
+    merged = None
+    if ck_m is not None and ck_m.exists():
+        try:
+            with open(ck_m, "rb") as fh:
+                merged = pickle.load(fh)
+            if merged.get("key") != WATER_CKPT["key"]:
+                merged = None
+        except Exception as e:
+            log(f"checkpoint (merged water): not usable ({e})")
+            merged = None
+    if merged is not None:
+        parts, water_km2 = merged["parts"], merged["water_km2"]
+        own_ids = {id(g) for g, fl in zip(parts, merged["own"]) if fl}
+        sea_ids = {id(g) for g, fl in zip(parts, merged["sea"]) if fl}
+        del merged
+        EXTRA_WATER.clear()
+        log(f"checkpoint: merged water loaded from the last run ({len(parts):,} bodies)")
+    else:
+        stage(f"water step: merging {int(is_w.sum()):,} water blocks and {len(EXTRA_WATER):,} water pieces cut from "
+              f"mixed blocks")
+        # (the water blocks and the water pieces cut from mixed blocks don't overlap -- they come from different blocks --
+        # so they form a coverage: merged along shared edges, far faster and lighter than a general union, which took
+        # over 30 min and 11 GB for Texas; the general union only if the coverage merge fails)
+        wgeoms = np.array([g for g in list(blocks.geometry.values[is_w]) + EXTRA_WATER if g is not None and not g.is_empty],
+                          dtype=object)
+        EXTRA_WATER.clear()  # (merged into wgeoms: not needed again)
+        try:
+            water = shapely.coverage_union_all(wgeoms)
+        except shapely.errors.GEOSException:
+            # overlapping pieces (NHD's layers overlap, so the pieces cut from them do): cleaned into a coverage first
+            # (overlaps given to one side, edges matched), then merged the same fast way; a general union only if that fails
+            # (cleaning 79,000 pieces into a coverage took 12 GB for Texas): a union per group of touching pieces
+            # (disjoint subsets), much lighter than one union of everything; a general union on a 1 cm grid last
+            stage(f"water step: merging {len(wgeoms):,} overlapping water pieces by touching groups")
+            try:
+                water = shapely.disjoint_subset_union_all(shapely.make_valid(wgeoms))
+            except Exception:
+                water = shapely.union_all(wgeoms, grid_size=0.01)
+        with_land = set(bl.pid.values[~is_w].tolist())
+        own_shape = [land[i] for i in range(len(land)) if i not in with_land and land[i] is not None and not land[i].is_empty]
+        if own_shape:
+            water = shapely.difference(water, shapely.union_all(own_shape))
+        del wgeoms  # (merged: the pieces aren't needed again)
+        water = _polygonal(shapely.make_valid(water))
+        own_ids, sea_ids = set(), set()
+        if own_all:
+            # own_all_water (Louisiana's bayous): all water is divided among the precincts on its shores (each keeping
+            # only pieces joined to its land), except the open sea (NHD sea/ocean), rivers, and lakes over 250 km², which
+            # keep the usual rules
+            # the open sea (NHD sea/ocean) is left open with no shore bands at all (user, 2026-12-04: Louisiana's Gulf
+            # band step ran out of memory twice); rivers and big lakes keep the usual rules
+            def _union_hit(geoms):
+                arr = np.array(geoms, dtype=object)
+                hit = shapely.STRtree(arr).query(water, predicate="intersects") if len(arr) else []
+                return shapely.union_all(arr[hit]) if len(hit) else shapely.Polygon()
+            oc = _union_hit(OCEAN_WATER)
+            keep = shapely.difference(_union_hit(KEEP_RULES_WATER), oc)
+            own_w = _polygonal(shapely.make_valid(shapely.difference(water, shapely.union_all([oc, keep]))))
+            sea_w = _polygonal(shapely.make_valid(shapely.intersection(water, oc)))
+            usual = _polygonal(shapely.make_valid(shapely.intersection(water, keep)))
+            own_parts = [g for g in shapely.get_parts(own_w) if g.area > 1.0]
+            own_ids = {id(g) for g in own_parts}
+            sea_parts = [g for g in shapely.get_parts(sea_w) if g.area > 1.0]
+            sea_ids = {id(g) for g in sea_parts}
+            parts = own_parts + sea_parts + [g for g in shapely.get_parts(usual) if g.area > 1.0]
+        else:
+            parts = [g for g in shapely.get_parts(water) if g.area > 1.0]  # (every body of water, however small: a sliver of river left to nobody shows as a gap)
+        # the merged water is not needed past here: the bodies above are copies of it, so keeping it held the state's water
+        # twice for the whole loop (several GB in Texas; the bands step of its coast ran out of memory, 2026-12-04)
+        water_km2 = water.area / 1e6
+        del water
+        if own_all:
+            del own_w, sea_w, usual
+        release_memory()
+        if ck_m is not None:
+            try:
+                with open(ck_m, "wb") as fh:
+                    pickle.dump({"key": WATER_CKPT["key"], "parts": parts, "water_km2": water_km2,
+                                 "own": [id(g) in own_ids for g in parts], "sea": [id(g) in sea_ids for g in parts]},
+                                fh, protocol=5)
+                log(f"checkpoint: merged water saved ({ck_m.stat().st_size / 1e6:,.0f} MB)")
+            except Exception as e:
+                log(f"checkpoint (merged water): not saved ({e})")
     coast = gpd.read_file(ROOT / "data/raw/US/coastline.zip").to_crs(blocks.crs)
     xmin, ymin, xmax, ymax = shapely.total_bounds(land)
     coast = coast.cx[xmin - 5e4:xmax + 5e4, ymin - 5e4:ymax + 5e4]
@@ -600,14 +742,16 @@ def owned_water(land, blocks, bl, max_area, lenient, log, spacing=100.0):
     n_open = 0
     open_parts = []
 
-    def is_open(w):  # joined to the sea, or big and wide
+    def is_open(w):  # joined to the sea, or big and wide (own_all_water: never for the divided water)
+        if id(w) in own_ids:
+            return False
         return (sea_zone is not None and w.intersects(sea_zone)) or (w.area > OPEN_AREA and _wider_than(w, OPEN_WIDTH))
 
     zones = {}
 
     def band_zone(i):  # (each precinct's band zone, once: a town touches many ponds)
         if i not in zones:
-            zones[i] = shapely.buffer(land[i], WATER_BAND_M, quad_segs=4)
+            zones[i] = shapely.buffer(shapely.simplify(land[i], EXACT_SIMPLIFY_M), WATER_BAND_M, quad_segs=4)
         return zones[i]
 
     reaches, touches = {}, {}
@@ -615,7 +759,10 @@ def owned_water(land, blocks, bl, max_area, lenient, log, spacing=100.0):
 
     def shore_near(g, box, pad):  # the outline of g near a box (all that can be the nearest land to it)
         x0, y0, x1, y1 = shapely.bounds(box)
-        return shapely.clip_by_rect(shapely.boundary(g), x0 - pad, y0 - pad, x1 + pad, y1 + pad)
+        # simplified to 5 m before it is widened into a band (user, 2026-12-05: a detailed coastline's widened outline
+        # took 4-5 GB at once in Texas)
+        return shapely.simplify(shapely.clip_by_rect(shapely.boundary(g), x0 - pad, y0 - pad, x1 + pad, y1 + pad),
+                                EXACT_SIMPLIFY_M)
 
     def reach(i, j, c, big):  # where i's band piece c meets j's shore across the water: within MEET of j's land, but
         # not near where their land touches (neighbors along one shore meet there trivially, at the end of their border).
@@ -625,7 +772,7 @@ def owned_water(land, blocks, bl, max_area, lenient, log, spacing=100.0):
             r = shapely.buffer(shore_near(land[j], c, MEET), MEET, quad_segs=4)
         else:
             if j not in reaches:
-                reaches[j] = shapely.buffer(land[j], MEET, quad_segs=4)
+                reaches[j] = shapely.buffer(shapely.simplify(land[j], EXACT_SIMPLIFY_M), MEET, quad_segs=4)
             r = reaches[j]
         if big:
             # only where their land touches near c can matter (within MEET of it): that stretch alone, kept nowhere
@@ -659,6 +806,8 @@ def owned_water(land, blocks, bl, max_area, lenient, log, spacing=100.0):
     openf = shapely.intersects(sea_zone, parr) if sea_zone is not None else np.zeros(len(parr), dtype=bool)
     for k in np.flatnonzero(shapely.area(parr) > OPEN_AREA):
         openf[k] |= _wider_than(parr[k], OPEN_WIDTH)
+    if own_ids:
+        openf[np.array([id(g) in own_ids for g in parr])] = False
     k1 = np.flatnonzero(one & ~openf)
     k1 = k1[shapely.distance(parr[k1], land[owner1[k1]]) < 1.0] if len(k1) else k1
     for k in k1.tolist():
@@ -670,7 +819,56 @@ def owned_water(land, blocks, bl, max_area, lenient, log, spacing=100.0):
     log(f"owned water: {len(k1)} bodies with one precinct on their shore owned whole, {len(k2)} joined to the sea left "
         f"open, {int((cnt >= 2).sum())} shared by several precincts")
     parts = parr[cnt >= 2].tolist()
+    # checkpoint (2026-12-05): progress through the shared bodies, saved every 10 minutes (and right after a slow split,
+    # before its bands), so a build that dies here restarts at the body it was on. Only what the loop added is saved
+    # (the single-owner bodies above are recomputed in seconds).
+    ck_p = WATER_CKPT["dir"] / "checkpoint_water_progress.pkl" if WATER_CKPT else None
+    base_len = {i: len(v) for i, v in out.items()}
+    base_open = len(open_parts)
+    k_start, pending = 0, None
+    if ck_p is not None and ck_p.exists():
+        try:
+            with open(ck_p, "rb") as fh:
+                pr = pickle.load(fh)
+            if pr.get("key") == WATER_CKPT["key"] and pr.get("n") == len(parts):
+                for i, gs in pr["added"].items():
+                    out.setdefault(i, []).extend(gs)
+                open_parts.extend(pr["open"])
+                pairs.extend(pr["pairs"])
+                owned_area, band_area, n_open, tm = pr["owned_area"], pr["band_area"], pr["n_open"], pr["tm"]
+                k_start, pending = pr["next"], pr.get("cells")
+                log(f"checkpoint: water step resumed at body {k_start + 1:,} of {len(parts):,}"
+                    + (" (its split already done)" if pending else ""))
+            del pr
+        except Exception as e:
+            log(f"checkpoint (water progress): not usable ({e})")
+            k_start, pending = 0, None
+    last_save = _t.time()
+
+    def save_progress(next_k, cells_now=None):
+        nonlocal last_save
+        if ck_p is None:
+            return
+        try:
+            added = {i: v[base_len.get(i, 0):] for i, v in out.items() if len(v) > base_len.get(i, 0)}
+            tmp_p = ck_p.with_suffix(".tmp")
+            with open(tmp_p, "wb") as fh:
+                pickle.dump({"key": WATER_CKPT["key"], "n": len(parts), "next": next_k, "added": added,
+                             "open": open_parts[base_open:], "pairs": pairs, "owned_area": owned_area,
+                             "band_area": band_area, "n_open": n_open, "tm": tm,
+                             "cells": (next_k, cells_now) if cells_now is not None else None}, fh, protocol=5)
+            tmp_p.replace(ck_p)  # (never a half-written checkpoint)
+            log(f"checkpoint: water step saved at body {next_k + 1:,} of {len(parts):,}"
+                + (" (its split done)" if cells_now is not None else ""))
+        except Exception as e:
+            log(f"checkpoint (water progress): not saved ({e})")
+        last_save = _t.time()
+
     for k_part, part in enumerate(parts):
+        if k_part < k_start:
+            continue  # (done in an earlier run: restored from the checkpoint)
+        if _t.time() - last_save > float(os.environ.get("MANDER_CKPT_EVERY_S", 600)):  # (env: tests)
+            save_progress(k_part)
         near = tree.query(part, predicate="dwithin", distance=5.0).tolist()
         t_part = _t.time()
         desc = (f"body {k_part + 1}/{len(parts)}: {part.area / 1e6:,.1f} km², {len(near)} shore precincts, "
@@ -679,9 +877,19 @@ def owned_water(land, blocks, bl, max_area, lenient, log, spacing=100.0):
         stage(f"water step, {desc}")
         if not near:
             continue
+        if id(part) in sea_ids:  # (own_all_water: the open sea stays open, no split, no bands)
+            n_open += 1
+            open_parts.append(part)
+            continue
         t0 = _t.time()
-        cells = split_by_type(part, mainland, near, tree, spacing)
-        tm["split"] += _t.time() - t0
+        if pending is not None and pending[0] == k_part:
+            cells = pending[1]  # (this body's split, saved before its bands in an earlier run)
+            pending = None
+        else:
+            cells = split_by_type(part, mainland, near, tree, spacing)
+            tm["split"] += _t.time() - t0
+            if _t.time() - t0 > 300:
+                save_progress(k_part, cells)  # (a slow split: saved before the bands)
         stage(f"water step, bands of {desc}")
         if not is_open(part):
             for i, g in cells.items():  # owned whole (a pond, a lake, a river reach not joined to the sea)
@@ -693,12 +901,57 @@ def owned_water(land, blocks, bl, max_area, lenient, log, spacing=100.0):
             continue  # one precinct on its shores: no bands to meet
         # bands along each shore, kept where they meet the band of a precinct across the water
         t0 = _t.time()
-        big = len(near) > 50  # (as the water split's tiling: a sea -- bands from nearby outline only, nothing kept)
-        bands = {i: [c for c in shapely.get_parts(shapely.intersection(g, (
-                     shapely.buffer(shore_near(land[i], g, WATER_BAND_M), WATER_BAND_M, quad_segs=4) if big else band_zone(i))))
-                     if not c.is_empty and shapely.distance(c, land[i]) < 1.0] for i, g in cells.items()}
-        flat = [(i, c) for i, cs in bands.items() for c in cs]
+        # (as the water split's tiling: a sea -- bands from nearby outline only, nothing kept; always so in own_all_water
+        # states, whose marsh precincts' whole-land buffers took over 11 GB on an 86 km² river body in Louisiana)
+        big = len(near) > 50 or own_all
         kept = []
+        # no bands on the open Gulf (USGS sea/ocean water), in every state (user, 2026-12-05; Louisiana's own_all rule
+        # already skips its sea): bands only in bays, channels and inland water
+        oc_here = None
+        if OCEAN_WATER:
+            if getattr(owned_water, "ocean_n", -1) != len(OCEAN_WATER):
+                owned_water.ocean_geoms = np.array(OCEAN_WATER, dtype=object)
+                owned_water.ocean_tree, owned_water.ocean_n = shapely.STRtree(owned_water.ocean_geoms), len(OCEAN_WATER)
+            hit = owned_water.ocean_tree.query(part, predicate="intersects")
+            if len(hit):
+                oc_here = _polygonal(shapely.make_valid(shapely.intersection(
+                    shapely.union_all(owned_water.ocean_geoms[hit]), part)))
+                oc_here = None if oc_here.is_empty else oc_here
+
+        def no_sea(b):  # a band without the open sea in it
+            if oc_here is None or b.is_empty:
+                return b
+            x0, y0, x1, y1 = shapely.bounds(b)
+            sea = shapely.clip_by_rect(oc_here, x0 - 1, y0 - 1, x1 + 1, y1 + 1)
+            return b if sea.is_empty else _polygonal(shapely.make_valid(shapely.difference(b, sea)))
+        if big:
+            # one precinct's band at a time, and the precincts across it found from their land (within a band of it),
+            # not from every band held at once (a Gulf body's 1,000+ bands took 9-11 GB)
+            near_set = set(near)
+            for k_i, i in enumerate(list(cells)):
+                g = cells[i] if lenient else cells.pop(i)  # (a cell is done once its band is: freed, unless needed below)
+                if k_i % 50 == 49:
+                    release_memory()  # (hand memory back inside the step too: Texas grew 5 GB in one body)
+                band = no_sea(shapely.intersection(g, shapely.buffer(shore_near(land[i], g, WATER_BAND_M), WATER_BAND_M,
+                                                                     quad_segs=4)))
+                for c in shapely.get_parts(band):
+                    if c.is_empty or shapely.distance(c, land[i]) >= 1.0:
+                        continue
+                    across = {int(j) for j in tree.query(c, predicate="dwithin", distance=WATER_BAND_M + 1.0)
+                              if j != i and int(j) in near_set}
+                    if not across:
+                        continue
+                    meet = _polygonal(shapely.make_valid(shapely.intersection(
+                        c, shapely.union_all([reach(i, j, c, True) for j in across]))))
+                    for m in shapely.get_parts(meet):
+                        if m.area > 1.0 and shapely.distance(m, land[i]) < 1.0:
+                            out.setdefault(i, []).append(m)
+                            owned_area += m.area
+                            band_area += m.area
+                del band
+            release_memory()
+        flat = [] if big else [(i, c) for i, g in cells.items() for c in shapely.get_parts(no_sea(shapely.intersection(g, band_zone(i))))
+                               if not c.is_empty and shapely.distance(c, land[i]) < 1.0]
         if flat:
             bt = shapely.STRtree([c for _, c in flat])
             for x, (i, c) in enumerate(flat):
@@ -733,11 +986,13 @@ def owned_water(land, blocks, bl, max_area, lenient, log, spacing=100.0):
                     if not line.is_empty and line.length > 50.0:
                         pairs.append((keys[x], keys[y], line))
     out = {i: _polygonal(shapely.make_valid(shapely.union_all(gs))) for i, gs in out.items()}
-    owned_water.water = water  # (for add_bridges: roads over water)
+    # (for add_bridges: roads over open water -- owned water is inside the precinct shapes and cut away there anyway;
+    # the whole state's merged water is not kept: in Texas it held gigabytes until the end of the build)
+    owned_water.water = shapely.union_all(open_parts) if open_parts else None
     owned_water.owned = out  # (for the crossing step: open water = water minus owned)
     log("owned water timing: " + ", ".join(f"{k} {v / 60:.1f} min" for k, v in tm.items()))
     owned_water.open_parts = open_parts  # (which counties' roads are needed)
-    log(f"owned water: {len(parts)} bodies ({water.area / 1e6:,.0f} km²); {n_open} open (joined to the sea, or over "
+    log(f"owned water: {len(parts)} bodies ({water_km2:,.0f} km²); {n_open} open (joined to the sea, or over "
         f"{OPEN_AREA / 1e6:g} km² and {OPEN_WIDTH / 1000:g} km wide); {owned_area / 1e6:,.0f} km² owned in all, "
         f"{band_area / 1e6:,.0f} km² of it in {WATER_BAND_M:.0f} m bands where shores meet; split by nearest mainland shore"
         f"{f'; lenient: {len(pairs)} pairs facing each other across open enclosed water' if lenient else ''}")
@@ -813,6 +1068,7 @@ def fill_enclosed_gaps(geoms):
     u = shapely.union_all(geoms)
     tree = shapely.STRtree(geoms)
     n = area = 0
+    adds = {}  # precinct -> its gap pieces (joined once, below)
     for poly in shapely.get_parts(u):
         for ring in poly.interiors:
             hole = shapely.Polygon(ring)
@@ -828,10 +1084,14 @@ def fill_enclosed_gaps(geoms):
                 if not around:
                     continue
                 for i, w in voronoi_pieces(piece, geoms, around, 100.0).items():
-                    geoms[i] = _polygonal(shapely.make_valid(shapely.union(geoms[i], w)))
+                    adds.setdefault(i, []).append(w)
                 fill_enclosed_gaps.pieces.append(piece)
                 n += 1
                 area += piece.area
+    # each precinct's gap pieces joined to it once, at the end (2026-12-05: one union per piece rebuilt a coastal
+    # precinct's huge outline thousands of times -- over an hour in Texas); the split itself is unchanged
+    for i, ws in adds.items():
+        geoms[i] = _polygonal(shapely.make_valid(shapely.union_all([geoms[i], *ws])))
     return n, area
 
 
@@ -906,7 +1166,8 @@ def islands_to_nearest_kin(geoms, land_geoms, families, blocks, bl):
     return moved
 
 
-def shapes_from_blocks(prec, blocks, bl, log, fill_holes=False, water_max_km2=0.0, lenient=False, final=True):
+def shapes_from_blocks(prec, blocks, bl, log, fill_holes=False, water_max_km2=0.0, lenient=False, final=True,
+                       own_all=False):
     """Rebuild each precinct's shape as the union of the land blocks assigned to it (votes unchanged), plus its
     share of the water (owned_water). Returns (precincts, land-only shapes).
 
@@ -936,7 +1197,8 @@ def shapes_from_blocks(prec, blocks, bl, log, fill_holes=False, water_max_km2=0.
     geoms = np.array([_polygonal(shapely.make_valid(x)) for x in geoms], dtype=object)
     land_geoms = geoms.copy()
     if water_max_km2:
-        owned, shapes_from_blocks.lenient_pairs = owned_water(land_geoms, blocks, bl, water_max_km2 * 1e6, lenient, log)
+        owned, shapes_from_blocks.lenient_pairs = owned_water(land_geoms, blocks, bl, water_max_km2 * 1e6, lenient, log,
+                                                              own_all=own_all)
         for i, w in owned.items():
             geoms[i] = _polygonal(shapely.make_valid(shapely.union(geoms[i], w)))
     # (holes left inside precincts -- ponds, slivers -- are colored at the end: fill_enclosed_gaps)
@@ -1709,11 +1971,22 @@ def r1(x):
 
 # ---------------------------------------------------------------- main
 
+KEEP_CKPT = ("land_geoms", "lenient", "estimated", "prec", "bl", "n", "piece_parent", "n_before", "by_blocks",
+             "block_pts", "block_pop", "enacted_splits")
+
 def main(code, enacted_splits=None):
     import faulthandler
     import signal
     # `kill -USR1 <pid>` writes every thread's stack to the log (works even inside a long C call)
     faulthandler.register(signal.SIGUSR1, all_threads=True)
+    if os.environ.get("MANDER_CHAMBERS"):  # build only these chambers (e.g. "congress"), the rest skipped for now
+        keep = os.environ["MANDER_CHAMBERS"].split(",")
+        STATES[code]["chambers"] = {k: v for k, v in STATES[code]["chambers"].items() if k in keep}
+    # chambers with no enacted plan file: left out of the build (no block file to read), listed in enacted.json with
+    # "district": null at the end (random and optimized maps still run for them)
+    planless = {k: v for k, v in STATES[code]["chambers"].items() if v.get("baf") is None}
+    STATES[code]["chambers"] = {k: v for k, v in STATES[code]["chambers"].items() if v.get("baf") is not None}
+    main.planless = planless
     st = STATES[code]
     raw = ROOT / "data/raw" / code
     build = ROOT / "data/build" / code
@@ -1739,76 +2012,154 @@ def main(code, enacted_splits=None):
     n = len(prec)
 
     blocks = load_blocks(files["blocks"], st["crs"], log, st["name"])
+    if st.get("clip_ocean") and OCEAN_WATER:
+        # the state's own precinct shapes, water and all, minus the strip of open sea in front of the coast (NHD
+        # sea/ocean): North Carolina's sounds stay in the precincts that hold them
+        ocn = np.array(OCEAN_WATER, dtype=object)
+        g = prec.geometry.values.copy()
+        pi, oi = shapely.STRtree(ocn).query(g, predicate="intersects")
+        for k in np.unique(pi):
+            g[k] = _polygonal(shapely.make_valid(shapely.difference(g[k], shapely.union_all(ocn[oi[pi == k]]))))
+        prec = prec.set_geometry(g)
+        log(f"open sea (NHD sea/ocean) cut from {len(np.unique(pi))} precinct shapes")
     bl = assign_blocks(blocks, prec, log)
-    land_geoms = None
-    lenient = st.get("water_rule", "strict") == "lenient"  # state law accepts contiguity by water (DATA_SOURCES.md)
-    estimated = []
-    if st.get("split_by_plans"):
-        prec, bl, estimated = split_by_plans(prec, bl, files, st, log)
-    elif st.get("chambers"):
-        # the few precincts where rounding to whole precincts can't keep an enacted district whole are split along
-        # the enacted lines (votes estimated by population share): found early (land shapes only), or saved
-        merge_empty_slivers(blocks, bl, prec, files, st, log)
-        if enacted_splits is None:
-            cache = build / "enacted_splits.json"
-            enacted_splits = json.loads(cache.read_text()) if cache.exists() else \
-                early_enacted_splits(prec, blocks, bl, files, st, build, log)
-        if enacted_splits:
-            prec, bl, estimated = split_by_plans(prec, bl, files, st, log, only=set(enacted_splits))
-        n = len(prec)
-    if st.get("estimated_all"):  # every unit's votes include an allocated share (Alaska early/absentee ballots)
-        estimated = list(range(n))
     block_pts = block_pop = None
-    by_blocks = st.get("precinct_shapes") == "blocks"
-
-    def land_shapes():  # (cleanup passes work on land only: cheap; the water is added once, at the end)
-        return shapes_from_blocks(prec, blocks, bl, log, final=False)
-
-    if by_blocks:
-        prec, land_geoms = land_shapes()
-    # populated extra pieces of a precinct become units of their own (precinct_pieces.split_populated_pieces)
-    piece_parent = []  # parent unit of each split-off piece (units n_before.. in order)
-    n_before = n
-    if st.get("split_pieces", True):
-        from precinct_pieces import split_populated_pieces
-        if block_pts is None:
-            block_pts = shapely.point_on_surface(blocks.geometry.values)
-            block_pop = bl.POP20.values.astype(float)
-        pid_new = bl.pid.values.astype(np.int64).copy()
-        new = split_populated_pieces(land_geoms if land_geoms is not None else prec.geometry.values,
-                                     block_pts, block_pop, pid_new, log)
-        if new:
-            piece_parent = [int(p_) for p_, _ in new]
-            prec, estimated = append_pieces(prec, new, pid_new, block_pop, estimated)
-            bl["pid"] = pid_new
+    piece_parent, n_before, by_blocks = [], 0, False
+    # checkpoint (2026-12-04): the shapes section below (enacted splits, populated pieces, precinct shapes from blocks
+    # with their water) is saved once done, so a build that dies or hangs later resumes from here instead of redoing
+    # it; valid while the input files are unchanged (MANDER_NO_CHECKPOINT=1 ignores it)
+    import pickle
+    ckpt = build / "checkpoint_shapes.pkl"
+    ckey = repr(sorted((k, str(v), v.stat().st_size, int(v.stat().st_mtime)) for k, v in files.items()
+                       if isinstance(v, Path) and v.exists()))
+    resumed = False
+    if os.environ.get("MANDER_NO_CHECKPOINT") != "1":  # (the water step's own checkpoints, owned_water)
+        WATER_CKPT.update(dir=build, key=ckey)
+    if ckpt.exists() and os.environ.get("MANDER_NO_CHECKPOINT") != "1":
+        try:
+            with open(ckpt, "rb") as fh:
+                ck = pickle.load(fh)
+            if ck.get("key") == ckey:
+                (land_geoms, lenient, estimated, prec, bl, n, piece_parent, n_before, by_blocks, block_pts, block_pop,
+                 enacted_splits) = (ck["v"].get(x) for x in KEEP_CKPT)
+                owned_water.water, owned_water.open_parts, owned_water.owned = ck["ow"]
+                fill_enclosed_gaps.pieces = ck["gaps"]
+                shapes_from_blocks.lenient_pairs = ck["lenient_pairs"]
+                resumed = True
+                log("checkpoint: precinct shapes and water loaded from the last run (inputs unchanged)")
+        except Exception as e:
+            log(f"checkpoint: not usable ({e}); shapes rebuilt")
+    # second checkpoint (2026-12-04): just before the water step (the precinct units and land shapes done), so a
+    # build that dies or is stopped in the water step restarts there
+    ckpt_w = build / "checkpoint_prewater.pkl"
+    pre_water = False
+    if not resumed and ckpt_w.exists() and os.environ.get("MANDER_NO_CHECKPOINT") != "1":
+        try:
+            with open(ckpt_w, "rb") as fh:
+                ck = pickle.load(fh)
+            if ck.get("key") == ckey:
+                (land_geoms, lenient, estimated, prec, bl, n, piece_parent, n_before, by_blocks, block_pts, block_pop,
+                 enacted_splits) = (ck["v"].get(x) for x in KEEP_CKPT)
+                pre_water = True
+                log("checkpoint: precinct units loaded from the last run, up to the water step (inputs unchanged)")
+            del ck
+        except Exception as e:
+            log(f"checkpoint (before the water step): not usable ({e})")
+    if not resumed and not pre_water:
+        land_geoms = None
+        lenient = st.get("water_rule", "strict") == "lenient"  # state law accepts contiguity by water (DATA_SOURCES.md)
+        estimated = []
+        if st.get("split_by_plans"):
+            prec, bl, estimated = split_by_plans(prec, bl, files, st, log)
+        elif st.get("chambers"):
+            # the few precincts where rounding to whole precincts can't keep an enacted district whole are split along
+            # the enacted lines (votes estimated by population share): found early (land shapes only), or saved
+            merge_empty_slivers(blocks, bl, prec, files, st, log)
+            if enacted_splits is None:
+                cache = build / "enacted_splits.json"
+                enacted_splits = json.loads(cache.read_text()) if cache.exists() else \
+                    early_enacted_splits(prec, blocks, bl, files, st, build, log)
+            if enacted_splits:
+                prec, bl, estimated = split_by_plans(prec, bl, files, st, log, only=set(enacted_splits))
             n = len(prec)
-    if by_blocks:
-        # the final shapes, with their water (once); empty detached parts (an uninhabited island in someone's water,
-        # empty bits left around a split-off piece, cut-off water) join the precinct they touch
-        prec, land_geoms = shapes_from_blocks(prec, blocks, bl, log, fill_holes=st.get("fill_holes", False),
-                                                water_max_km2=st.get("inland_water_km2", 0.0), lenient=lenient)
-        if piece_parent:
-            fams = {}
-            for k, par in enumerate(piece_parent):
-                fams.setdefault(par, [par]).append(n_before + k)
+        if st.get("estimated_all"):  # every unit's votes include an allocated share (Alaska early/absentee ballots)
+            estimated = list(range(n))
+        block_pts = block_pop = None
+        by_blocks = st.get("precinct_shapes") == "blocks"
+
+        def land_shapes():  # (cleanup passes work on land only: cheap; the water is added once, at the end)
+            return shapes_from_blocks(prec, blocks, bl, log, final=False)
+
+        if by_blocks:
+            prec, land_geoms = land_shapes()
+        # populated extra pieces of a precinct become units of their own (precinct_pieces.split_populated_pieces)
+        piece_parent = []  # parent unit of each split-off piece (units n_before.. in order)
+        n_before = n
+        if st.get("split_pieces", True):
+            from precinct_pieces import split_populated_pieces
+            if block_pts is None:
+                block_pts = shapely.point_on_surface(blocks.geometry.values)
+                block_pop = bl.POP20.values.astype(float)
+            pid_new = bl.pid.values.astype(np.int64).copy()
+            new = split_populated_pieces(land_geoms if land_geoms is not None else prec.geometry.values,
+                                         block_pts, block_pop, pid_new, log)
+            if new:
+                piece_parent = [int(p_) for p_, _ in new]
+                prec, estimated = append_pieces(prec, new, pid_new, block_pop, estimated)
+                bl["pid"] = pid_new
+                n = len(prec)
+        _v = locals()
+        try:
+            with open(ckpt_w, "wb") as fh:  # (streamed to disk: no second copy in memory)
+                pickle.dump({"key": ckey, "v": {x: _v.get(x) for x in KEEP_CKPT}}, fh, protocol=5)
+            log(f"checkpoint: precinct units saved before the water step ({ckpt_w.stat().st_size / 1e6:,.0f} MB)")
+        except Exception as e:
+            log(f"checkpoint (before the water step): not saved ({e})")
+        del _v
+    if not resumed:
+        if by_blocks:
+            # the final shapes, with their water (once); empty detached parts (an uninhabited island in someone's water,
+            # empty bits left around a split-off piece, cut-off water) join the precinct they touch
+            prec, land_geoms = shapes_from_blocks(prec, blocks, bl, log, fill_holes=st.get("fill_holes", False),
+                                                    water_max_km2=st.get("inland_water_km2", 0.0), lenient=lenient,
+                                                    own_all=st.get("own_all_water", False))
+            if piece_parent:
+                fams = {}
+                for k, par in enumerate(piece_parent):
+                    fams.setdefault(par, [par]).append(n_before + k)
+                g = prec.geometry.values.copy()
+                stage("shapes: empty islands to the nearest unit of their own precinct")
+                n_isl = islands_to_nearest_kin(g, land_geoms, list(fams.values()), blocks, bl)
+                if n_isl:
+                    prec["geometry"] = g
+                    log(f"precinct pieces: {n_isl} empty islands given to the nearest unit of their own precinct")
             g = prec.geometry.values.copy()
-            stage("shapes: empty islands to the nearest unit of their own precinct")
-            n_isl = islands_to_nearest_kin(g, land_geoms, list(fams.values()), blocks, bl)
-            if n_isl:
-                prec["geometry"] = g
-                log(f"precinct pieces: {n_isl} empty islands given to the nearest unit of their own precinct")
-        g = prec.geometry.values.copy()
-        stage(f"shapes: closing hairline slits and holes in {len(g):,} units")
-        n_fix = close_hairlines(g)
-        prec["geometry"] = g
-        log(f"precinct shapes: hairline slits and holes closed, zero-area specks dropped in {n_fix} precincts")
-        g = prec.geometry.values.copy()
-        stage("shapes: filling gaps enclosed by precincts")
-        n_gap, a_gap = fill_enclosed_gaps(g)
-        prec["geometry"] = g
-        log(f"enclosed gaps: {n_gap} pieces of water or land left to nobody but surrounded by precincts "
-            f"({a_gap / 1e6:,.2f} km²) split among the precincts around them by equal distance; lakes over "
-            f"{OPEN_AREA / 1e6:g} km² and {OPEN_WIDTH / 1000:g} km wide stay open")
+            stage(f"shapes: closing hairline slits and holes in {len(g):,} units")
+            n_fix = close_hairlines(g)
+            prec["geometry"] = g
+            log(f"precinct shapes: hairline slits and holes closed, zero-area specks dropped in {n_fix} precincts")
+            g = prec.geometry.values.copy()
+            stage("shapes: filling gaps enclosed by precincts")
+            n_gap, a_gap = fill_enclosed_gaps(g)
+            prec["geometry"] = g
+            log(f"enclosed gaps: {n_gap} pieces of water or land left to nobody but surrounded by precincts "
+                f"({a_gap / 1e6:,.2f} km²) split among the precincts around them by equal distance; lakes over "
+                f"{OPEN_AREA / 1e6:g} km² and {OPEN_WIDTH / 1000:g} km wide stay open")
+    if not resumed:
+        _v = locals()
+        try:
+            with open(ckpt, "wb") as fh:  # (streamed to disk: no second copy in memory)
+                pickle.dump({
+                    "key": ckey, "v": {x: _v.get(x) for x in KEEP_CKPT},
+                    "ow": (getattr(owned_water, "water", None), getattr(owned_water, "open_parts", []),
+                           getattr(owned_water, "owned", {})),
+                    "gaps": getattr(fill_enclosed_gaps, "pieces", []),
+                    "lenient_pairs": getattr(shapes_from_blocks, "lenient_pairs", [])}, fh, protocol=5)
+            log(f"checkpoint: precinct shapes saved ({ckpt.stat().st_size / 1e6:,.0f} MB)")
+            for _old in (ckpt_w, build / "checkpoint_water_merged.pkl", build / "checkpoint_water_progress.pkl"):
+                _old.unlink(missing_ok=True)
+        except Exception as e:
+            log(f"checkpoint: not saved ({e})")
     pop = bl.groupby("pid").POP20.sum().reindex(range(n), fill_value=0).values.astype(int)
     prec["pop"] = pop
     prec["area"] = shapely.area(prec.geometry.values)
@@ -2121,7 +2472,9 @@ if __name__ == "__main__":
         # one build at a time on this machine (a big state peaks at 10+ GB; two at once ran it out of memory): a
         # second build waits here for the first to finish
         import fcntl
-        lock_path = ROOT / "data/build/.build.lock"
+        # one build per slot: MANDER_BUILD_SLOT=2 runs a small state beside the main queue's build
+        lock_path = ROOT / "data/build" / (".build.lock" + ("" if os.environ.get("MANDER_BUILD_SLOT", "1") == "1"
+                                                            else os.environ["MANDER_BUILD_SLOT"]))
         lock_path.parent.mkdir(parents=True, exist_ok=True)
         with open(lock_path, "w") as lock:
             try:
@@ -2130,8 +2483,22 @@ if __name__ == "__main__":
                 print("another build is running: waiting for it to finish", flush=True)
                 fcntl.flock(lock, fcntl.LOCK_EX)
             main(sys.argv[1])
+            # the build finished: what only the build needed goes -- its checkpoint, and the state's USGS water file
+            # (NHD, 0.2-4 GB; re-downloaded from USGS if the state is ever rebuilt)
+            for _ck in {d_ / sys.argv[1] / nm for d_ in (ROOT / "data/build",
+                                                          Path(os.environ.get("MANDER_BUILD_OUT", ROOT / "data/build")).resolve())
+                        for nm in ("checkpoint_shapes.pkl", "checkpoint_prewater.pkl", "checkpoint_water_merged.pkl",
+                                   "checkpoint_water_progress.pkl")}:
+                _ck.unlink(missing_ok=True)
+            for _z in (ROOT / "data/raw" / sys.argv[1] / "nhd").glob("*.zip"):
+                _z.unlink()
+            from add_planless import add_planless
+            add_planless(sys.argv[1], Path(os.environ.get("MANDER_BUILD_OUT", ROOT / "web/public/data")).resolve()
+                         / sys.argv[1], getattr(main, "planless", {}))
             if os.environ.get("MANDER_BUILD_OUT"):  # display-only lines for borders that aren't graph edges
                 from display_borders import patch
                 patch(Path(os.environ["MANDER_BUILD_OUT"]).resolve() / sys.argv[1], sys.argv[1])
                 from restore_borders import restore  # (and those borders as real edges, where no crossing can follow)
                 restore(Path(os.environ["MANDER_BUILD_OUT"]).resolve() / sys.argv[1], sys.argv[1])
+                from centroids import make as make_centroids  # (a point per unit: the district circle display)
+                make_centroids(Path(os.environ["MANDER_BUILD_OUT"]).resolve() / sys.argv[1])

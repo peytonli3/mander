@@ -16,3 +16,6 @@ WEB_ROOT = ROOT / ("data/trial" if TRIAL else "web/public/data")
 BUILD_ROOT = ROOT / ("data/trial" if TRIAL else "data/build")
 ARCHIVE_ROOT = ROOT / ("data/trial_archive" if TRIAL else "data/archive")
 SUBMISSIONS_ROOT = ROOT / ("data/trial_submissions" if TRIAL else "data/submissions")
+if os.environ.get("MANDER_SANDBOX"):  # tests: everything in one scratch folder (a copy of a state's served files)
+    WEB_ROOT = BUILD_ROOT = Path(os.environ["MANDER_SANDBOX"])
+    ARCHIVE_ROOT, SUBMISSIONS_ROOT = WEB_ROOT / "_archive", WEB_ROOT / "_submissions"

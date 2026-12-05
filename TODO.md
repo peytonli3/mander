@@ -2,8 +2,46 @@
 
 Open work, roughly in priority order within each section. Done items are removed rather than ticked.
 
-## In progress (queued)
+## User's feature list (start after 9 pm, 2026-12-03)
 
+- **North Carolina: cut off the Atlantic strip without a full rebuild** (ideal; a rebuild with `clip_ocean` is the
+  fallback). Post-process the served NC files: clip precinct shapes by NHD sea/ocean (tiles + pmtiles), recompute
+  each clipped precinct's area and outer perimeter (compactness), and check borders that run only through the ocean
+  (those neighbors would stop touching: keep the edge as a water link or drop it -- check enacted districts stay
+  contiguous first).
+
+- **South Carolina: Lake Marion bridges -- fixed 2026-12-05 without a rebuild** (pipeline/add_bridges.py; backup of
+  the old files in data/trial/SC/_before_bridges). Two causes: the build ran before 30 county road files were downloaded,
+  and at Lake Marion the Clarendon and Orangeburg road files stop the I-95 / US 15-301 bridges at two points 35 m apart
+  mid-lake, so the halves never form one line. add_bridges.py reads every road file and finds crossings as paths through
+  the over-water road network (not single merged lines); 5 added: Lake Marion (Summerton No. 1 -- Santee 1, 1.3 km),
+  Daniel Island -- North Charleston, Ladys Island -- Port Royal, Burton -- Chechessee, Bluffton 1C -- Bluffton 3.
+  Still to do: the build's add_bridges should use the same network search, so a rebuild finds them itself.
+- **North Carolina: in the next universal optimizer run** (user, 2026-12-05). Ported from the live build into
+  data/trial/NC (same units; centroids and zoomed-out shapes made); its maps are the live ones, made under the old rules.
+
+- **Re-optimize In reach for the 90 / 7.5 / 2.5 weights** (changed from 85 / 10 / 5 on 2026-12-03; maps were only
+  re-ranked, not re-searched). Optional: a pass of rounds focused on In reach settings per state.
+
+- **"Typical" map (6th map-type button)** -- user's choice, 2026-12-04 (replaces the five-metric version): district
+  margins shaped like this state's random maps. Score = minus the squared distance between the map's sorted
+  district shares and the random maps' mean sorted shares (equivalently, the least average squared distance to every
+  random map's sorted shares: sum_i |y - x_i|^2 = n|y - mean|^2 + const). Gives each state its own bell-shaped
+  histogram of margins. At least 60% compact on the site's scale (like the other fair settings), county version
+  too. "Divided according to votes" stays the evenly spaced, proportional one. Python, Rust and site (parity), then
+  with the universal optimizer run.
+- **Seat partisanship histogram:** for the shown map (state, and nationwide), each district's margin in 5-point
+  buckets up to 25-30, then 30+; moves with the uniform-swing slider so it matches the map on screen.
+
+- **"Divided according to votes": exact area, weighted, no hard edge** (user, 2026-12-04; for the universal quick
+  optimizer run later, don't re-optimize before). Score = the area between the Democratic seat share and the
+  Democratic two-party vote share as the 2024 result swings uniformly, each swing weighted by a bell curve centered
+  on no swing, 10 margin points wide (σ = 5 points of two-party share) -- no edge beyond which districts stop
+  counting (the old ±6-point window let the search park districts just outside it: Colorado 43.9, 43.9, 43.9%,
+  New York five at 43.9-44.0%). Exact: seats change only where a district crosses 50% (at swing 0.5 - share_d), so
+  between flips the integrand is |a + b·s| against a normal density -- closed form with the normal CDF and density,
+  no sampling. Replaces the earlier note (exact area over ±15 margin points, hard edge). Python, Rust and site
+  (parity), methods page.
 - **Worst-quarter compactness** (compactness = mean PP of the least compact quarter of districts, everywhere;
   In reach = 75% good-year + 25% today win chances, rounded to 0.05 seats): re-polishing compact maps, then every
   gerrymander, refine, merge and ensemble stats for ME, MA, NC (3 chambers), PA, NY (`queue_lowq`). Then check

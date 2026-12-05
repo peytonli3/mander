@@ -9,12 +9,19 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 /** Dev server only: POST /__submit-plan saves a plan drawn in the viewer to data/submissions/<STATE>/ and merges it
  *  into the served optimized maps right away (pipeline/optimize.py --merge --add-plans): it becomes the site's map
  *  in every setting where it ranks best. Merges run one at a time. Saved submissions also seed later optimizer runs. */
+/** Where a plan goes: the live site's data, or (a map drawn in "?trial" view) the trial build's folders, with the
+ *  pipeline in trial mode (pipeline/paths.py, MANDER_TRIAL=1). */
+const where = (trial: boolean) => ({
+  web: trial ? "data/trial" : "web/public/data",
+  subs: trial ? "data/trial_submissions" : "data/submissions",
+  env: { ...process.env, ...(trial ? { MANDER_TRIAL: "1" } : {}) },
+});
 let mergeQueue: Promise<unknown> = Promise.resolve();
-function mergePlan(state: string, chamber: string, file: string): Promise<{ ok: boolean; log: string }> {
+function mergePlan(state: string, chamber: string, file: string, trial: boolean): Promise<{ ok: boolean; log: string }> {
   const run = () => new Promise<{ ok: boolean; log: string }>((done) => {
-    const web = `web/public/data/${state}`;
+    const w = where(trial), web = `${w.web}/${state}`;
     execFile(resolve(ROOT, ".venv/bin/python"), ["-W", "ignore", "pipeline/optimize.py", state, chamber, "--merge", web,
-      "--add-plans", file, "--out", web], { cwd: ROOT, maxBuffer: 1e7 },
+      "--add-plans", file, "--out", web], { cwd: ROOT, maxBuffer: 1e7, env: w.env },
     (err, stdout, stderr) => done({ ok: !err, log: (stdout + stderr).slice(-4000) }));
   });
   const p = mergeQueue.then(run, run);
@@ -26,12 +33,12 @@ function mergePlan(state: string, chamber: string, file: string): Promise<{ ok: 
  *  win a setting are credited "based on" the submitter (optimize.py tracks lineage). Resolves to how many served
  *  maps came from it (0 if it did not run). Runs one at a time in the background; log in data/build/<STATE>/. */
 let followQueue: Promise<unknown> = Promise.resolve();
-function followUp(state: string, chamber: string, file: string): Promise<number> {
+function followUp(state: string, chamber: string, file: string, trial: boolean): Promise<number> {
   const run = () => new Promise<number>((done) => {
-    const log = resolve(ROOT, "data/build", state, "submission_followups.log");
+    const log = resolve(ROOT, trial ? "data/trial" : "data/build", state, "submission_followups.log");
     appendFileSync(log, `=== ${new Date().toISOString()} quick run from ${file}\n`);
     execFile(resolve(ROOT, ".venv/bin/python"), ["-W", "ignore", "pipeline/scheduler.py", state, chamber, "--submission", file],
-    { cwd: ROOT, maxBuffer: 5e7 }, (err, stdout, stderr) => {
+    { cwd: ROOT, maxBuffer: 5e7, env: where(trial).env }, (err, stdout, stderr) => {
       appendFileSync(log, (stdout + stderr).slice(-6000) + `\n=== ${err ? "FAILED" : "done"} ${new Date().toISOString()}\n`);
       const line = stdout.split("\n").find((l) => l.startsWith("SUBMISSION_FOLLOWUP "));
       done(err ? -1 : line ? Number(JSON.parse(line.slice("SUBMISSION_FOLLOWUP ".length)).credited) : 0);
@@ -43,10 +50,10 @@ function followUp(state: string, chamber: string, file: string): Promise<number>
 }
 
 /** Drop a submission that beat nothing: its saved file, its served copy and its entry in submissions.json. */
-function dropSubmission(state: string, id: string, file: string) {
+function dropSubmission(state: string, id: string, file: string, trial: boolean) {
   rmSync(file, { force: true });
-  rmSync(resolve(ROOT, "web/public/data", state, "submissions", `${id}.json`), { force: true });
-  const index = resolve(ROOT, "web/public/data/submissions.json");
+  rmSync(resolve(ROOT, where(trial).web, state, "submissions", `${id}.json`), { force: true });
+  const index = resolve(ROOT, where(trial).web, "submissions.json");
   if (existsSync(index)) {
     const records = JSON.parse(readFileSync(index, "utf8")) as { id: string; state: string }[];
     writeFileSync(index, JSON.stringify(records.filter((r) => !(r.id === id && r.state === state)), null, 1));
@@ -77,24 +84,27 @@ function submitPlan(): Plugin {
             const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\..*/, "").replace("T", "-");
             const author = String(j.author ?? "").trim().slice(0, 40) || "anonymous";
             j.author = author;
-            const dir = resolve(ROOT, "data/submissions", j.state);
+            const trial = j.trial === true;
+            delete j.trial;
+            const w = where(trial);
+            const dir = resolve(ROOT, w.subs, j.state);
             mkdirSync(dir, { recursive: true });
             const id = `${j.chamber}-${stamp}`;
             const file = resolve(dir, `${id}.json`);
             writeFileSync(file, JSON.stringify(j));
             // served copy + record (web/public/data/<STATE>/submissions/), so the merge can credit the author and
             // the site can list it
-            const web = resolve(ROOT, "web/public/data", j.state);
+            const web = resolve(ROOT, w.web, j.state);
             mkdirSync(resolve(web, "submissions"), { recursive: true });
             writeFileSync(resolve(web, "submissions", `${id}.json`), JSON.stringify(j));
             // one index for all states: web/public/data/submissions.json
-            const index = resolve(ROOT, "web/public/data/submissions.json");
+            const index = resolve(ROOT, w.web, "submissions.json");
             const records = existsSync(index) ? JSON.parse(readFileSync(index, "utf8")) : [];
             const record = { id, state: j.state, author, chamber: j.chamber, submitted: new Date().toISOString(),
               plan: `${j.state}/submissions/${id}.json`, best: [] as unknown[], alternatives: 0 };
             records.push(record);
             writeFileSync(index, JSON.stringify(records, null, 1));
-            mergePlan(j.state, j.chamber, file).then(({ ok, log }) => {
+            mergePlan(j.state, j.chamber, file, trial).then(({ ok, log }) => {
               // the merge prints SUBMISSION_RESULT {"settings": [...]}: the settings now using this plan
               const line = log.split("\n").find((l) => l.startsWith("SUBMISSION_RESULT "));
               const settings = line ? JSON.parse(line.slice("SUBMISSION_RESULT ".length)).settings : [];
@@ -107,10 +117,10 @@ function submitPlan(): Plugin {
               }
               // kept only if it beats one of the site's maps, or the quick run from it does; not close to any: no run
               if (ok) {
-                void followUp(j.state, j.chamber, file).then((credited) => {
-                  if (!settings.length && credited === 0) dropSubmission(j.state, id, file);
+                void followUp(j.state, j.chamber, file, trial).then((credited) => {
+                  if (!settings.length && credited === 0) dropSubmission(j.state, id, file, trial);
                 });
-              } else if (!settings.length) dropSubmission(j.state, id, file);
+              } else if (!settings.length) dropSubmission(j.state, id, file, trial);
               reply(ok ? 200 : 500, { saved: file.slice(ROOT.length + 1), merged: ok, settings, followup: ok, log: ok ? "" : log });
             });
           } catch (err) {

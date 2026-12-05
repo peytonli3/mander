@@ -395,9 +395,319 @@ def _splits(a, county, seats):
     return int(np.maximum(cc[1:].sum(axis=0) - 1, 0).sum())
 
 
+# ---------------------------------------------------------------- relay crack (2026-12-04, the user's design)
+
+def _relay_cut(R, nodes, ideal, tol, thr, rng, draws, touch):
+    """Best balanced 2-way cut of `nodes` (one connected area: a parent district and one of its donors) along random
+    spanning trees. Returns (upper mask, ...) where the upper part (to the parent) has the highest target share among
+    cuts where the lower part (the donor) stays above the line and the upper part touches the parent's own parent
+    (`touch`: mask over `nodes` of precincts touching it; None for the root). None if no such cut."""
+    loc = -np.ones(R.n, dtype=np.int64)
+    loc[nodes] = np.arange(len(nodes))
+    m = (loc[R.ea] >= 0) & (loc[R.eb] >= 0)
+    ia, ib = loc[R.ea[m]], loc[R.eb[m]]
+    pop, good, tp = R.pop[nodes], R.good[nodes], R.tp[nodes]
+    tch = touch.astype(float) if touch is not None else np.zeros(len(nodes))
+    lo, hi = ideal * (1 - tol), ideal * (1 + tol)
+    best = None
+    for _ in range(draws):
+        w = rng.random(len(ia)) + 1e-9
+        tr = minimum_spanning_tree(coo_matrix((w, (ia, ib)), shape=(len(nodes), len(nodes))).tocsr())
+        order, pred = breadth_first_order(tr, 0, directed=False, return_predecessors=True)
+        if len(order) < len(nodes):
+            return None  # (not connected)
+        sp, sg, st, sc = pop.copy(), good.copy(), tp.copy(), tch.copy()
+        for v in order[:0:-1]:
+            u = pred[v]
+            sp[u] += sp[v]; sg[u] += sg[v]; st[u] += st[v]; sc[u] += sc[v]
+        cand = np.flatnonzero((sp >= lo) & (sp <= hi) & (sp[0] - sp >= lo) & (sp[0] - sp <= hi))
+        cand = cand[cand != 0]
+        for v in cand:
+            s_in = sg[v] / max(st[v], 1e-9)
+            s_out = (sg[0] - sg[v]) / max(st[0] - st[v], 1e-9)
+            t_in, t_out = sc[v] > 0, sc[0] - sc[v] > 0
+            for up_is_in, s_up, s_down, t_up in ((True, s_in, s_out, t_in), (False, s_out, s_in, t_out)):
+                if s_down <= thr or (touch is not None and not t_up):
+                    continue
+                if best is None or s_up > best[0]:
+                    inside = _subtree(order, pred, v, len(nodes))
+                    best = (s_up, inside if up_is_in else ~inside)
+    return None if best is None else best[1]
+
+
+def relay_crack(R, nb, plan, seats, tol, margin, rng, draws=150, max_splits=-1, county=None):
+    """One more seat by relaying votes (when the crack and the sorting crack fail). For each of the 2 lost districts
+    closest to the line (the root):
+
+    1. Tree: won districts around the root, breadth-first. At the smallest depth where it is possible, add won
+       districts (most surplus votes first, each with its path to the root) until the tree's combined target share is
+       above the line.
+    2. Collapse it from the deepest layer: each district and its parent are merged and re-split along random spanning
+       trees (150 draws); the part that goes to the parent has the highest target share among cuts where the donor
+       stays above the line and the parent's part still touches its own parent. After each step the rest of the tree
+       must still clear the line together.
+    3. Success: the root wins, every donor still wins, the county-split cap holds.
+    Returns the new plan or None."""
+    a = np.asarray(plan, dtype=np.int64).copy()
+    thr = 0.5 + max(margin, 0.0)
+    ideal = R.pop.sum() / seats
+    k1 = seats + 1
+    G, T = np.bincount(a, R.good, k1), np.bincount(a, R.tp, k1)
+    sh = G / np.maximum(T, 1e-9)
+    dadj = {d: set() for d in range(1, k1)}
+    cutm = a[R.ea] != a[R.eb]
+    for x, y in zip(a[R.ea[cutm]].tolist(), a[R.eb[cutm]].tolist()):
+        dadj[x].add(y); dadj[y].add(x)
+    lost = [d for d in sorted(range(1, k1), key=lambda d: -sh[d]) if sh[d] <= thr][:2]
+    for c in lost:
+        parent, depth, q = {c: None}, {c: 0}, deque([c])
+        while q:
+            x = q.popleft()
+            for y in dadj[x]:
+                if y not in parent and sh[y] > thr:
+                    parent[y], depth[y] = x, depth[x] + 1
+                    q.append(y)
+        tree = None
+        for maxd in range(1, max(depth.values()) + 1):
+            cands = sorted((d for d in parent if 0 < depth[d] <= maxd), key=lambda d: -(G[d] - thr * T[d]))
+            tr, g, tt = {c}, G[c], T[c]
+            for d in cands:
+                path = []
+                x = d
+                while x not in tr:
+                    path.append(x)
+                    x = parent[x]
+                for x in path:
+                    tr.add(x); g += G[x]; tt += T[x]
+                if g / tt > thr:
+                    break
+            if g / tt > thr:
+                tree = tr
+                break
+        if tree is None:
+            continue
+        b = a.copy()
+        ok = True
+        rest = set(tree)
+        for d in sorted(tree - {c}, key=lambda d: -depth[d]):
+            P = parent[d]
+            gp = parent[P]
+            nodes = np.flatnonzero((b == d) | (b == P))
+            touch = None
+            if gp is not None:
+                gmask = np.zeros(R.n, dtype=bool)
+                gmask[np.flatnonzero(b == gp)] = True
+                touch = np.array([any(gmask[w] for w in nb[u]) for u in nodes], dtype=bool)
+            up = _relay_cut(R, nodes, ideal, tol, thr, rng, draws, touch)
+            if up is None:
+                ok = False
+                break
+            b[nodes[up]] = P
+            b[nodes[~up]] = d
+            rest.discard(d)
+            idx = np.isin(b, list(rest))
+            if R.good[idx].sum() / max(R.tp[idx].sum(), 1e-9) <= thr:
+                ok = False  # (the shorter tree no longer clears the line)
+                break
+        if not ok:
+            continue
+        s2 = np.bincount(b, R.good, k1) / np.maximum(np.bincount(b, R.tp, k1), 1e-9)
+        if s2[c] <= thr or any(s2[d] <= thr for d in tree - {c}):
+            continue
+        if max_splits >= 0 and county is not None and _splits(b, county, seats) > max_splits:
+            continue
+        return b
+    return None
+
+
+# ---------------------------------------------------------------- extension kick (redesigned 2026-12-04, the user's design)
+
+EXTEND_DONOR_MARGIN = 0.10  # donors: opponent-held districts won by more than 10 margin points (user, 2026-12-04)
+EXTEND_SEEDS = 4  # each donor's most favorable precincts as cluster seeds (user)
+EXTEND_CAP = 0.33  # path + cluster at most 33% of a district's population (user)
+
+
+def _pieces(b, d, land_nb, pop):
+    """Connected pieces of district d (largest population first)."""
+    left = set(np.flatnonzero(b == d).tolist())
+    comps = []
+    while left:
+        s = left.pop()
+        comp, q = [s], deque([s])
+        while q:
+            x = q.popleft()
+            for y in land_nb[x]:
+                if y in left:
+                    left.discard(y)
+                    comp.append(y)
+                    q.append(y)
+        comps.append(comp)
+    comps.sort(key=lambda c: -pop[c].sum())
+    return comps
+
+
+def extend_start(R, nb, plan, seats, tol, margin, rng, seed):
+    """A kick for a stuck setting (when the crack, sorting crack and relay crack all failed). Targets: the 2 lost
+    districts closest to the line, the first one first (the second only if the first gains nothing).
+
+    1. Donors: opponent-held districts at most 2 steps from the target in the district graph, won by the opponent by
+       more than 10 margin points.
+    2. Clusters: from each donor's 4 most favorable precincts, grow the connected set of the donor's precincts the
+       party wins by more than the setting's line; precincts the cluster would cut off from the donor join it. Up to
+       33% of a district. Clusters that meet are one. Each is ranked by its net vote margin.
+    3. Order: the best cluster in a donor bordering the target first, then the rest by margin.
+    4. For each cluster in turn: join it to the target along the path with the fewest total votes (path + cluster at
+       most 33% of a district); a district the path cuts in two is reconnected by a 1-precinct-wide corridor around
+       the new arm (or the cluster is skipped); population repair (optimize.repair_plan). Kept if the target's share
+       rose; otherwise this target gives up. Stops once the target wins.
+    Returns the new plan or None."""
+    import heapq
+    import networkx as nx
+    from optimize import repair_plan
+    a = np.asarray(plan, dtype=np.int64).copy()
+    n = len(a)
+    k1 = seats + 1
+    thr = 0.5 + margin
+    ideal = R.pop.sum() / seats
+    cap_pop = EXTEND_CAP * ideal
+    lean = np.where(R.tp > 0, R.good / np.maximum(R.tp, 1), 0.5)
+    g_nx = nx.Graph()
+    g_nx.add_nodes_from((i, {"pop": float(R.pop[i])}) for i in range(n))
+    g_nx.add_edges_from(zip(R.ea.tolist(), R.eb.tolist()))
+
+    def shares(b):
+        return np.bincount(b, R.good, k1) / np.maximum(np.bincount(b, R.tp, k1), 1e-9)
+
+    sh = shares(a)
+    targets = [d for d in sorted(range(1, k1), key=lambda d: -sh[d]) if sh[d] <= thr][:2]
+    for T_ in targets:
+        b0 = a.copy()
+        dadj = {d: set() for d in range(1, k1)}
+        cutm = b0[R.ea] != b0[R.eb]
+        for x, y in zip(b0[R.ea[cutm]].tolist(), b0[R.eb[cutm]].tolist()):
+            dadj[x].add(y); dadj[y].add(x)
+        hop1 = set(dadj[T_])
+        hop2 = {y for x in hop1 for y in dadj[x]} - hop1 - {T_}
+        sh0 = shares(b0)
+        donors = [x for x in hop1 | hop2 if sh0[x] < 0.5 - EXTEND_DONOR_MARGIN / 2]
+        clusters = []  # (net margin, donor, precincts)
+        seen = set()
+        for x in donors:
+            mem = np.flatnonzero((b0 == x) & (R.tp > 0))
+            for s in mem[np.argsort(-lean[mem])][:EXTEND_SEEDS]:
+                s = int(s)
+                if s in seen or lean[s] <= thr:
+                    continue
+                cl, q, budget = [s], deque([s]), cap_pop - R.pop[s]
+                inset = {s}
+                while q and budget > 0:
+                    u = q.popleft()
+                    for v in nb[u]:
+                        if v not in inset and b0[v] == x and lean[v] > thr and R.pop[v] <= budget:
+                            inset.add(v); cl.append(v); q.append(v); budget -= R.pop[v]
+                # precincts the cluster cuts off from the donor join it
+                tmp = b0.copy()
+                tmp[cl] = -1
+                for piece in _pieces(tmp, x, nb, R.pop)[1:]:
+                    cl.extend(piece)
+                seen |= set(cl)
+                if R.pop[cl].sum() > cap_pop:
+                    continue
+                clusters.append((float((2 * R.good[cl] - R.tp[cl]).sum()), x, cl))
+        if not clusters:
+            continue
+        clusters.sort(key=lambda c: -c[0])
+        first = next((c for c in clusters if c[1] in hop1), None)
+        order = ([first] if first else []) + [c for c in clusters if c is not first]
+        cur = b0
+        gained = False
+        for _m, _x, cl in order:
+            # the path with the fewest total votes from the target to the cluster (outside the target)
+            clset = set(cl)
+            dist, prev, heap = {}, {}, []
+            for u in np.flatnonzero(cur == T_):
+                for v in nb[u]:
+                    if cur[v] != T_:
+                        c0 = R.tp[v] + 1.0
+                        if c0 < dist.get(v, np.inf):
+                            dist[v], prev[v] = c0, None
+                            heapq.heappush(heap, (c0, v))
+            hit = None
+            while heap:
+                dv, v = heapq.heappop(heap)
+                if dv > dist.get(v, np.inf):
+                    continue
+                if v in clset:
+                    hit = v
+                    break
+                for w in nb[v]:
+                    if cur[w] != T_:
+                        nd = dv + R.tp[w] + 1.0
+                        if nd < dist.get(w, np.inf):
+                            dist[w], prev[w] = nd, v
+                            heapq.heappush(heap, (nd, w))
+            if hit is None:
+                continue
+            path, x = [], prev[hit]
+            while x is not None:
+                path.append(x)
+                x = prev[x]
+            arm = [u for u in path if u not in clset] + cl
+            if R.pop[arm].sum() > cap_pop:
+                continue
+            b = cur.copy()
+            b[arm] = T_
+            # a district the path cut in two: a 1-precinct-wide corridor around the arm reconnects it
+            okc = True
+            for M in {int(cur[u]) for u in path} - {T_}:
+                pcs = _pieces(b, M, nb, R.pop)
+                while okc and len(pcs) > 1:
+                    main = set(pcs[0])
+                    tgt = set(pcs[1])
+                    # shortest corridor (fewest precincts) from the main piece to the cut-off piece, outside the target
+                    pv, q2, found = {u: None for u in main}, deque(main), None
+                    while q2 and found is None:
+                        u = q2.popleft()
+                        for w in nb[u]:
+                            if w in pv or b[w] == T_:
+                                continue
+                            pv[w] = u
+                            if w in tgt:
+                                found = w
+                                break
+                            q2.append(w)
+                    if found is None:
+                        okc = False
+                        break
+                    y = pv[found]
+                    while y is not None and y not in main:
+                        b[y] = M
+                        y = pv[y]
+                    pcs = _pieces(b, M, nb, R.pop)
+                if not okc:
+                    break
+            if not okc:
+                continue
+            try:
+                b = np.asarray(repair_plan(b, g_nx, seats, tol, seed=seed, label="extend"), dtype=np.int64)
+            except SystemExit:
+                continue
+            won = lambda x: int((shares(x)[1:] > thr).sum())  # noqa: E731
+            if shares(b)[T_] > shares(cur)[T_] and won(b) >= won(cur):  # (improved: closer, no seat lost)
+                cur, gained = b, True
+                if shares(cur)[T_] > thr:
+                    break
+            else:
+                break  # (not improved: this target gives up)
+        if gained:
+            return cur
+    return None
+
+
 def try_job(job):
     """A scheduler try: optional crack, then optimize.run_job (push phase + short regular search)."""
     cr = job.pop("crack", None)
+    ext = job.pop("extend", None)
     note = ""
     if cr:
         # the crack's own moves (re-splits, sorting, equalizing) never use connections no district may rely on
@@ -417,9 +727,23 @@ def try_job(job):
                     and _splits(new, np.asarray(cr["county"]), job["seats"]) > cr["max_splits"]:
                 new = None
             note = "sorted" if new is not None else ""
+        if new is None:
+            # relay crack: votes passed toward the lost district through a tree of won districts
+            nb = [[] for _ in range(R.n)]
+            for x, y in zip(R.ea.tolist(), R.eb.tolist()):
+                nb[x].append(y); nb[y].append(x)
+            new = relay_crack(R, nb, job["start"], job["seats"], job["tol"], cr["margin"], rng, draws=cr["draws"],
+                              max_splits=cr["max_splits"], county=np.asarray(cr["county"]) if cr["county"] is not None else None)
+            note = "relayed" if new is not None else ""
+            if new is None and ext:
+                # everything else stuck: the extension kick
+                new = extend_start(R, nb, job["start"], job["seats"], job["tol"], ext["margin"], rng, job["seed"])
+                note = "extended" if new is not None else ""
         if new is not None:
             job["start"] = new.astype(np.uint8)
             note = note or "cracked"
+            if note == "extended":  # (the push phase cleans the arm up)
+                job["pre_phase"] = (PUSH, max(1_000, job["max_steps"] // 3))
     try:
         jid, results, used = run_job(job)
     except Exception as e:  # one failed try must not end the round
@@ -458,8 +782,21 @@ def _h(pl):
     return hashlib.sha1(np.asarray(pl, dtype=np.uint8).tobytes()).hexdigest()
 
 
-def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, credit=None, no_polish=False,
-               reach_boost=1.0, expected_boost=1.0):
+BATCH = 8  # rolling rounds: selection after every 8 finished tries (a quarter of the old 32-try round; 2026-12-04)
+
+
+def _kill_engines(tmps):
+    import signal
+    for line in subprocess.run(["ps", "-eo", "pid,args"], capture_output=True, text=True).stdout.splitlines():
+        if "rustrecom" in line and any(str(tp) in line for tp in tmps):
+            try:
+                os.kill(int(line.split()[0]), signal.SIGKILL)
+            except (ProcessLookupError, ValueError):
+                pass
+
+
+def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, credit=None, no_polish=False, deadline=None,
+               reach_boost=1.0, expected_boost=1.0, rolling=None):
     """One round (see the module doc). focus: only these setting keys; start_plan: every try starts from this plan
     (a submitted map; credit: its author, given to every map found from it). Returns (settings with a new best map,
     hashes of the tries' maps)."""
@@ -483,7 +820,7 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
     # scheduler state: per setting, tries and rounds without a gain
     sf = BUILD_ROOT / code / f"sched_{chamber}.json"
     S = json.loads(sf.read_text()) if sf.exists() else {"round": 0, "settings": {}}
-    S["round"] += 1
+    S["round"] += (BATCH / 32) if rolling is not None else 1  # (rolling: a batch counts as a quarter round)
     bounds = meta.get("vote_bound", {})
     weights, keys = [], [k for k in best if focus is None or k in focus]
     if not keys:
@@ -530,12 +867,22 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
 
     sc = cfg.get("scale", {"reference_seats": seats, "min_factor": 1.0})
     steps = max(2_000, int(meta.get("max_steps", 20_000)) // 4)
-    search = dict(max_steps=steps, chunk_steps=max(1_000, steps // 2), level_max_steps=steps,
-                  min_improvement=cfg["min_improvement"], patience=1)
+    # chunks and stopping as for the base maps (2026-12-04): chunks of 2,000 x factor steps (factor < 1) or 2,000;
+    # stop after 4 (factor < 1) or floor(4.5 x factor) chunks in a row gaining under 0.0001 (the tie-breakers below a seat
+    # gain about 0.001 per chunk at Any: a share of the score, or 0.001, counted most improving chunks as flat)
+    factor = int(meta.get("max_steps", 20_000)) / cfg["steps"][chamber]
+    search = dict(max_steps=steps, chunk_steps=max(1, int(2_000 * factor)) if factor < 1 else 2_000, level_max_steps=steps,
+                  min_improvement=1e-4,  # (gerrymanders: a flat 0.0001 -- a share of the score stopped tries early, 2026-12-05)
+                  patience=4 if factor < 1 else int(math.floor(4.5 * factor)))
     sw = cfg["seat_weights"]
-    seat_weights = {"progress_weight": sw["progress"], "safety_weight": sw["safety"], "packing_weight": sw["packing"]}
+    seat_weights = {"progress_weight": sw["progress"], "safety_weight": sw["safety"], "packing_weight": sw["packing"],
+                    # targeted first move of every burst (2026-12-04): the farthest-apart pair of neighboring districts
+                    # held by different parties whose combined votes clear the line (one of the 3 farthest, at random)
+                    "target_first": "seats"}
     tmp = tempfile.mkdtemp(prefix="mander-sched-")
-    base = dict(p=p, edges=edges, tol=tol, seats=seats, coarse=None, burst_length=cfg["burst_length"],
+    from metrics import tidy_from_meta
+    border = {"code": code, "tidy": tidy_from_meta(cfg, meta, served, ctx)}  # border refinement on stalled chunks
+    base = dict(p=p, edges=edges, tol=tol, seats=seats, coarse=None, burst_length=cfg["burst_length"], border=border,
                 binary=rustrecom_binary(), tmp=tmp, water_weight=sw.get("water", 0.0), water_cap=sw.get("water_cap", 1.0),
                 water_cap_min=sw.get("water_cap_min", 0.0), seed_offset=0, **search)
     county_arr = np.asarray(ctx.county)
@@ -570,6 +917,7 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
     # (b) archived maps just below a level with more seats than the level's map
     from optimize import load_archive
     from metrics import first_level, expected_count
+    near_fail = S.setdefault("near_fail", {})  # "setting|map hash" -> rescue tries that ended below the level
     arch = load_archive(code, chamber, n) if len(jobs) < n_tries // 2 and start_plan is None else []
     if arch:
         A = np.asarray(arch, dtype=np.int64)
@@ -585,7 +933,9 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
             t = D / T if e["target"] == "dem" else 1 - D / T
             w = np.array([expected_count(row, e["margin"]) if e["margin"] else first_level(row, 0) for row in t])
             near = np.flatnonzero((am["pp_mean"] < e["pp_floor"]) & (am["pp_mean"] >= 0.95 * e["pp_floor"]) & (w > e["wins"]))
-            for j in near[np.argsort(-am["pp_mean"][near])][:2]:
+            # (a map that failed to reach the level twice at this setting is given up, 2026-12-04)
+            near = [j for j in near if near_fail.get(f"{k}|{_h(A[j])}", 0) < 2]
+            for j in sorted(near, key=lambda j: -am["pp_mean"][j])[:2]:
                 rescue.append((float(w[j] - e["wins"]), k, int(j)))
         rescue.sort(reverse=True)
         for gain, k, j in rescue[: max(0, n_tries // 2 - len(jobs))]:
@@ -593,14 +943,27 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
             obj = {"objective": "mander", "goal": "seats", "target": e["target"], "margin": e["margin"], **seat_weights}
             jobs.append({**base, "id": f"{k}|rescue|{len(jobs)}", "objective": obj, "levels": [e["pp_floor"]],
                          "region_weight": 0, "start": A[j].astype(np.uint8), "seed": int(rng.integers(1 << 30)),
-                         "polish_steps": max(1_000, steps // 4)})
+                         "polish_steps": max(1_000, steps // 4), "near": (f"{k}|{_h(A[j])}", e["pp_floor"])})
             origin[jobs[-1]["id"]] = None
+    # the live site's saved maps carried over unrepaired after a rebuild (trial_translate.py PORT_RAW=1): each one is
+    # a start once, for a try at its own party, margin and county mode, before any random start (the search repairs it)
+    pf_ = WEB_ROOT / code / f"ported_{chamber}.npz"
+    ported, ported_tags = [], []
+    if pf_.exists() and start_plan is None:
+        z = np.load(pf_)
+        ported, ported_tags = list(z["plans"]), [str(t) for t in z["tags"]]
+    p_used = set(S.setdefault("ported_used", []))
     for t_i in range(len(jobs), n_tries):
         k = keys[int(rng.choice(len(keys), p=weights))]
         e = meta["plans"][best[k]]
         target, margin, county, floor = e["target"], e["margin"], bool(e["county"]), e["pp_floor"]
         mix = YOUNG_MIX if S["round"] <= YOUNG_ROUNDS else START_MIX
         kind = "submission" if start_plan is not None else rng.choice([x for x, _ in mix], p=[w for _, w in mix])
+        left = [i for i, tg in enumerate(ported_tags) if i not in p_used and tg == f"{target}|{margin}|{int(county)}"]
+        if left:
+            kind = "ported"
+            pi_ = left[0]
+            p_used.add(pi_)
         tag = f"{target}|{int(county)}"
         vp = [pl for pl, tg in zip(pool_plans, pool_tags) if tg == tag]
         if kind == "variety" and not vp:
@@ -608,7 +971,11 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
         if kind == "cold" and county:
             kind = "variety" if vp else "warm"  # random plans split far too many counties
         start, src = None, None
-        if kind == "submission":
+        fallback = None
+        if kind == "ported":
+            start = ported[pi_]
+            fallback = served[best[k]]  # (if the old map can't be repaired)
+        elif kind == "submission":
             start = start_plan
         elif kind == "warm":
             src = int(rng.choice(alts[k]))
@@ -646,10 +1013,12 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
         obj = {"objective": "mander", "goal": "seats", "target": target, "margin": margin, **seat_weights}
         if county:
             obj.update({"county_col": "county", "max_splits": meta["county_split_cap"]})
-        push = kind in ("variety", "cold") or rng.random() < (0.5 if kind == "submission" else 0.3)
+        push = kind in ("variety", "cold", "ported") or rng.random() < (0.5 if kind == "submission" else 0.3)
         job = {**base, "id": f"{k}|{kind}|{t_i}", "objective": obj, "levels": [floor] if floor else None,
                "region_weight": cfg["county_region_weight"] if county else 0, "start": np.asarray(start, np.uint8),
                "seed": int(rng.integers(1 << 30)), "polish_steps": max(1_000, steps // 4)}
+        if fallback is not None:
+            job["fallback_start"] = np.asarray(fallback, np.uint8)
         if push:
             job["pre_phase"] = (PUSH, max(1_000, steps // 3))
         # every try first tries to crack (re-split, then sort): a warm start from the setting's own best map is where
@@ -657,6 +1026,9 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
         job["crack"] = {"target": target, "margin": margin, "draws": 150,
                         "max_splits": meta["county_split_cap"] if county else -1,
                         "county": county_arr.tolist() if county else None}
+        # a setting stuck for 2 rounds' worth of tries: its tries may end in the extension kick, if every crack fails
+        if S["settings"].get(k, {}).get("stale", 0) >= 2 and not county:
+            job["extend"] = {"target": target, "margin": margin}
         jobs.append(job)
         origin[job["id"]] = src
     # parking jobs for the +N settings in this round: from the setting's own best map and the best maps of the
@@ -675,19 +1047,101 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
                              "target": t_, "thr": 0.5 + float(m_), "start": served[i2]})
                 origin[jid] = i2
     t0 = time.time()
-    out, cracked, failed, sorted_ = [], 0, 0, 0
-    with mp.get_context("fork").Pool(os.cpu_count() or 1) as pl:
-        for jid, results, used, note in pl.imap_unordered(try_job, jobs):
-            cracked += note == "cracked"
-            sorted_ += note == "sorted"
-            failed += note == "failed"
-            for _, plan, _ in results:
-                out.append((jid, plan))
-        for jid, plan in pl.imap_unordered(park_job, park):
+    out, cracked, failed, sorted_, extended, relayed = [], 0, 0, 0, 0, 0
+    cut = 0
+    done_ids = []
+    near_of = {j["id"]: j["near"] for j in jobs if j.get("near")}
+
+    def count(jid, results, note):
+        nonlocal cracked, sorted_, extended, failed, relayed
+        done_ids.append(jid)
+        cracked += note == "cracked"
+        sorted_ += note == "sorted"
+        extended += note == "extended"
+        relayed += note == "relayed"
+        failed += note == "failed"
+        for _, plan, _ in results:
+            out.append((jid, plan))
+    if rolling is not None:
+        # rolling rounds: this batch's tries join the ones still running in the shared pool; the batch ends once BATCH
+        # tries have finished (any of them), so every thread stays busy. Ids get the batch number (unique across batches)
+        R_ = rolling
+        R_["batch"] = R_.get("batch", 0) + 1
+        for j in jobs + park:
+            new_id = f"{j['id']}.{R_['batch']}"
+            origin[new_id] = origin.pop(j["id"], None)
+            if j["id"] in near_of:
+                near_of[new_id] = near_of.pop(j["id"])
+            j["id"] = new_id
+        R_["tmps"].add(str(tmp))
+        R_["near"].update(near_of)
+        for j in jobs:
+            R_["inflight"][j["id"]] = R_["pool"].apply_async(try_job, (j,))
+            R_["origin"][j["id"]] = origin.get(j["id"])
+        for pj in park:
+            R_["park"].append(R_["pool"].apply_async(park_job, (pj,)))
+            R_["origin"][pj["id"]] = origin.get(pj["id"])
+        while True:
+            for jid in [x for x, ar in R_["inflight"].items() if ar.ready()]:
+                try:
+                    _, results, used, note = R_["inflight"].pop(jid).get()
+                except Exception as ex:  # (one failed try must not end the run)
+                    print(f"try {jid} failed: {str(ex)[-300:]}", file=sys.stderr, flush=True)
+                    results, note = [], "failed"
+                count(jid, results, note)
+            past = deadline is not None and time.time() > deadline
+            n_pool = R_["size"]
+            if past and len(R_["inflight"]) < 0.1 * n_pool:
+                cut = len(R_["inflight"])
+                R_["pool"].terminate()
+                _kill_engines(R_["tmps"])
+                R_["inflight"].clear()
+                R_["dead"] = True
+                break
+            if not past and (len(done_ids) >= BATCH or not R_["inflight"]):
+                break
+            time.sleep(1.0)
+        for ar in [x for x in R_["park"] if x.ready()]:
+            R_["park"].remove(ar)
+            try:
+                jid, plan = ar.get()
+            except Exception:
+                continue
             if plan is not None:
                 out.append((jid, plan))
-    log(f"[{code} {chamber}] round {S['round']}: {len(jobs)} tries ({', '.join(f'{x}:{sum(1 for j in jobs if j['id'].split('|')[4] == x)}' for x in KINDS)}), "
-        f"{cracked} cracked, {sorted_} sorted, {len(park)} parked, {f'{failed} FAILED, ' if failed else ''}{(time.time() - t0) / 60:.1f} min")
+        origin = R_["origin"]
+        near_of = R_["near"]
+    else:
+        with mp.get_context("fork").Pool(os.cpu_count() or 1) as pl:
+            for jid, results, used, note in pl.imap_unordered(try_job, jobs):
+                count(jid, results, note)
+                # past the time limit (deadline: given from a run's second round on) with under 10% of the tries
+                # left: the round ends here, keeping what the finished tries found
+                if deadline is not None and time.time() > deadline and len(jobs) - len(done_ids) < 0.1 * len(jobs):
+                    cut = len(jobs) - len(done_ids)
+                    break
+            if cut:
+                pl.terminate()
+                _kill_engines({str(tmp)})
+            else:
+                for jid, plan in pl.imap_unordered(park_job, park):
+                    if plan is not None:
+                        out.append((jid, plan))
+    # archived near-misses: a rescue that ended below the level counts as a failure for that map at that setting
+    if near_of:
+        from metrics import plan_metrics as _pm2
+        for jid, plan in out:
+            if jid in near_of:
+                key_, fl_ = near_of[jid]
+                if _pm2([np.asarray(plan, dtype=np.int64)], seats, ctx)["pp_mean"][0] + 1e-9 < fl_:
+                    near_fail[key_] = near_fail.get(key_, 0) + 1
+    if cut:
+        log(f"[{code} {chamber}] time limit reached: round ended with {cut} tries unfinished")
+    kinds_done = [x.split("|")[4] for x in done_ids]
+    log(f"[{code} {chamber}] round {S['round']:g}: {len(done_ids)} tries done, {len(jobs)} started "
+        f"({', '.join(f'{x}:{kinds_done.count(x)}' for x in KINDS)}), "
+        f"{cracked} cracked, {sorted_} sorted, {relayed} relayed, {extended} extended, {len(park)} parked, "
+        f"{f'{failed} FAILED, ' if failed else ''}{(time.time() - t0) / 60:.1f} min")
 
     # select: the tries' maps compete with the served maps and the archive
     from optimize import FAIR_KINDS
@@ -718,13 +1172,13 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
     gains = []
     for k, i in best2.items():
         s = S["settings"].setdefault(k, {"tries": 0, "stale": 0, "gains": 0})
-        s["tries"] += sum(1 for j in jobs if j["id"].startswith(k + "|"))
+        s["tries"] += sum(1 for x in done_ids if x.startswith(k + "|"))
         if before.get(k) != _h(served2[i]):
             s["stale"], s["gains"], s["last_gain"] = 0, s["gains"] + 1, S["round"]
             old_w = meta["plans"][best[k]]["wins"] if k in best else None
             gains.append(f"{k} ({old_w}->{meta2['plans'][i]['wins']})")
-        elif any(j["id"].startswith(k + "|") for j in jobs):
-            s["stale"] += 1
+        elif any(x.startswith(k + "|") for x in done_ids):
+            s["stale"] += (BATCH / 32) if rolling is not None else 1  # (stale counts in rounds of 32 tries)
     log(f"[{code} {chamber}] new best map in {len(gains)} settings" + (": " + "; ".join(gains[:12]) if gains else ""))
 
     # variety pool: near-miss maps very different from every pool map and every best map
@@ -764,6 +1218,8 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
     np.savez_compressed(pf, plans=np.asarray(pool_plans, dtype=np.uint8).reshape(-1, n), tags=np.asarray(pool_tags))
     log(f"[{code} {chamber}] variety pool: {len(pool_plans)} maps " +
         ", ".join(f"{tg} {pool_tags.count(tg)}" for tg in sorted(set(pool_tags))))
+    if ported:
+        S["ported_used"] = sorted(int(x) for x in p_used)
     sf.write_text(json.dumps(S, indent=0))
 
     # polish the maps new on the site, then select again
@@ -777,6 +1233,8 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
             log(f"[{code} {chamber}] polished: {r.stdout.strip().splitlines()[-1] if r.stdout.strip() else ''}")
         else:
             log(f"[{code} {chamber}] polish failed: {r.stderr[-400:]}")
+    if rolling is not None:
+        rolling["last_done"] = len(done_ids)
     return len(gains), {_h(pl) for _, pl in out}
 
 
@@ -808,9 +1266,11 @@ def bootstrap(code, chamber, minutes, tries, rng, log):
     if not (web / f"optimized_{chamber}.json").exists():
         if not _run(log, ["pipeline/optimize.py", code, chamber, "--only-base", "--fresh"], f"[{code} {chamber}] base maps"):
             return
-    _run(log, ["pipeline/bdistricting.py", code, chamber], f"[{code} {chamber}] BDistricting")
+    warm = os.environ.get("MANDER_NO_WARMUP") != "1"  # (MANDER_NO_WARMUP=1: straight to the rounds, no extra starts)
+    if warm:
+        _run(log, ["pipeline/bdistricting.py", code, chamber], f"[{code} {chamber}] BDistricting")
     vdir = BUILD_ROOT / code / f"voronoi_{chamber}"
-    if _run(log, ["pipeline/voronoi.py", code, chamber, "16", str(vdir), "120"], f"[{code} {chamber}] Voronoi starts"):
+    if warm and _run(log, ["pipeline/voronoi.py", code, chamber, "16", str(vdir), "120"], f"[{code} {chamber}] Voronoi starts"):
         files = sorted(str(f) for f in vdir.glob("*.json"))
         if files:
             _run(log, ["pipeline/optimize.py", code, chamber, "--merge", str(web), "--add-plans", *files, "--out", str(web)],
@@ -819,14 +1279,33 @@ def bootstrap(code, chamber, minutes, tries, rng, log):
         f"for {minutes:.0f} min")
     end = time.time() + 60 * minutes  # (a cap: the rounds stop earlier once the search has stopped improving)
     sf = BUILD_ROOT / code / f"sched_{chamber}.json"
-    while time.time() < end:
-        round_once(code, chamber, tries, rng, log)
+    # no progress: ceil(2.5 x sqrt(seats)) rounds in a row without a new best map (1 seat 3 rounds, 4 seats 5, 9 seats 8,
+    # 28 seats 14)
+    quiet_max = max(1, math.ceil(2.5 * math.sqrt(STATES[code]["chambers"][chamber]["seats"])))
+    # rolling rounds (2026-12-04): every thread busy; selection after every BATCH finished tries; the quiet rule counts
+    # tries (quiet_max rounds of `tries` tries each, the same work as before)
+    n_pool = os.cpu_count() or 1
+    rolling = {"pool": mp.get_context("fork").Pool(n_pool), "size": n_pool, "inflight": {}, "park": [], "origin": {},
+               "near": {}, "tmps": set(), "dead": False}
+    quiet = n_rounds = 0
+    while time.time() < end and not rolling["dead"]:
+        gained, _ = round_once(code, chamber, max(0, n_pool - len(rolling["inflight"])), rng, log,
+                               deadline=end if n_rounds else None, rolling=rolling)
+        n_rounds += 1
+        quiet = 0 if gained else quiet + rolling.get("last_done", 0)
+        if quiet >= quiet_max * tries:
+            log(f"[{code} {chamber}] {quiet} tries in a row without a new best map: rounds stop after "
+                f"{(time.time() - t0) / 60:.0f} min")
+            break
         # no more progress: every setting has been tried since its last new best map without finding a better one
         st_ = json.loads(sf.read_text())["settings"] if sf.exists() else {}
         if st_ and all(v["stale"] >= 1 for v in st_.values()):
             log(f"[{code} {chamber}] every setting tried again without a better map: rounds stop after "
                 f"{(time.time() - t0) / 60:.0f} min")
             break
+    if not rolling["dead"]:  # (tries still running when the rounds stop are dropped)
+        rolling["pool"].terminate()
+        _kill_engines(rolling["tmps"])
     tmp = Path(tempfile.mkdtemp(prefix="mander-boot-"))
     if _run(log, ["pipeline/refine.py", code, chamber, "--seconds", "90", "--all-ranks", "--tidy-only", "--out", str(tmp / "p")],
             f"[{code} {chamber}] full polish"):
@@ -929,7 +1408,9 @@ def main():
         return followup(a.state, a.chamber, a.submission, tries, rng, log)
     if a.bootstrap:
         seats = STATES[a.state]["chambers"][a.chamber]["seats"]
-        return bootstrap(a.state, a.chamber, a.minutes or max(30.0, 4.0 * seats), tries, rng, log)
+        # cap on the rounds: 12 minutes x sqrt(seats) (1 seat 12 min, 4 seats 24, 9 seats 36, 16 seats 48, 52 seats ~87);
+        # they stop earlier once every setting has been tried again without a better map
+        return bootstrap(a.state, a.chamber, a.minutes or 12.0 * math.sqrt(seats), tries, rng, log)
     r = 0
     while True:
         for code, ch in todo:

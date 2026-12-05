@@ -77,6 +77,14 @@ def crossing_pairs_from(edges, lines, parts):
     import shapely
     pairs = []
     lines = {k: ln for k, ln in lines.items() if ln is not None and ln.length > 0}
+    for k, ln in list(lines.items()):  # (a link drawn in several pieces: merged, else its longest piece)
+        if ln.geom_type != "LineString":
+            m = shapely.line_merge(shapely.union_all([q for q in shapely.get_parts(ln) if q.geom_type in ("LineString", "LinearRing")]))
+            parts_ = [q for q in shapely.get_parts(m) if q.geom_type in ("LineString", "LinearRing")]
+            if parts_:
+                lines[k] = max(parts_, key=lambda q: q.length)
+            else:
+                del lines[k]
     if not lines or not parts:
         return pairs
     tree = shapely.STRtree(parts)

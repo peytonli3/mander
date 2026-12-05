@@ -61,11 +61,8 @@ def main(code):
                   f"{P['geoid'][k[0]]} -- {P['geoid'][k[1]]} ({piece.length / 1000:.1f} km)")
     (out / "graph.json").write_text(json.dumps(edges))
     (out / "links.json").write_text(json.dumps(links, separators=(",", ":")))
-    lb = out / "lake_borders.json"
-    if lb.exists():  # (display-only borders are numbered after the graph's edges)
-        j = json.loads(lb.read_text())
-        j["offset"] = len(edges)
-        lb.write_text(json.dumps(j))
+    # (lake_borders.json is left alone: its offset is where the display-only borders start in the tiles' numbering,
+    # which links appended to the graph don't change)
     found = set(r.segment_id.astype(int))
     missing = [i for i in ids if i not in found]
     print(f"[{code}] {added} ferry connections added" + (f"; route ids not found among the area's commuter, "

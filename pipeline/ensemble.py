@@ -233,8 +233,9 @@ def run(code, chamber, engine, chains, out_dir, n_plans=None):
     }
     out_dir.mkdir(parents=True, exist_ok=True)
     # number districts like the most similar enacted district (labels only)
-    enacted = json.loads((web / "enacted.json").read_text())[chamber]["district"]
-    plans = relabel_like(plans, enacted, p["pop"], seats).astype(plans.dtype)
+    enacted = json.loads((web / "enacted.json").read_text()).get(chamber, {}).get("district")
+    if enacted is not None:  # (no enacted plan: numbering as drawn)
+        plans = relabel_like(plans, enacted, p["pop"], seats).astype(plans.dtype)
     with gzip.open(out_dir / f"ensemble_{chamber}.bin.gz", "wb", compresslevel=9) as f:
         f.write(plans.tobytes())
     (out_dir / f"ensemble_{chamber}_stats.json").write_text(json.dumps(stats, separators=(",", ":")))
@@ -254,8 +255,9 @@ def restats(code, chamber, out_dir, relabel=False):
         plans = np.frombuffer(f.read(), dtype=dtype).reshape(stats["n_plans"], stats["n_precincts"])
     m = plan_metrics(plans, stats["seats"], PlanContext(p, edges))
     if relabel:
-        enacted = json.loads((web / "enacted.json").read_text())[chamber]["district"]
-        plans = relabel_like(plans, enacted, p["pop"], stats["seats"]).astype(dtype)
+        enacted = json.loads((web / "enacted.json").read_text()).get(chamber, {}).get("district")
+        if enacted is not None:
+            plans = relabel_like(plans, enacted, p["pop"], stats["seats"]).astype(dtype)
         with gzip.open(out_dir / f"ensemble_{chamber}.bin.gz", "wb", compresslevel=9) as f:
             f.write(plans.tobytes())
     stats.pop("pp_min", None)  # retired metric

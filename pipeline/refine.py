@@ -51,7 +51,7 @@ from paths import ARCHIVE_ROOT, BUILD_ROOT, SUBMISSIONS_ROOT, WEB_ROOT  # noqa: 
 CHECKPOINTS = (15, 30, 60, 120, 240, 480)
 
 
-def peninsulas(a, seats, target, margin, floor, cap, tol, tidy, data, seconds, rng):
+def peninsulas(a, seats, target, margin, floor, cap, tol, tidy, data, seconds, rng, kind="peninsulas"):
     """Peninsula swaps. Protrusions of each district: peel r = 1..4 layers of precincts; pieces of what is left other
     than the largest are peninsulas (with the peeled precincts nearest them), and precincts not within r of what is
     left are thin tendrils. Most border removed per precinct moved first, each piece is moved wholesale to a neighbor
@@ -258,6 +258,8 @@ def peninsulas(a, seats, target, margin, floor, cap, tol, tidy, data, seconds, r
     if cur is None:
         return a, 0, 0
     tried = accepted = 0
+    if kind == "votes":
+        return vote_moves(a, cur, seats, target, margin, tol, data, t_end, key, connected, attempt, rebalance_many)
     failed = set()  # move tries that failed; skipped until a pass accepts nothing
     improved, retry = True, True
     while (improved or retry) and time.time() < t_end:
@@ -326,6 +328,124 @@ def peninsulas(a, seats, target, margin, floor, cap, tol, tidy, data, seconds, r
                         accepted += 1
                         improved, retry = True, True
                         failed.discard(fk)
+                        break
+                if improved:
+                    break
+            if improved:
+                break
+    return a, tried, accepted
+
+
+def vote_moves(a, cur, seats, target, margin, tol, data, t_end, key, connected, attempt, rebalance_many):
+    """Moves that trade votes, not shape (2026-12-04), for a gerrymander's party (target "dem" / "rep"):
+
+    1. swaps: between two neighboring districts, a border precinct of one that leans toward the opponent goes to the
+       other, and a border precinct of the other that leans the party's way comes back (similar population); both
+       districts are then rebalanced and kept contiguous;
+    2. chains: a close district (share nearest the setting's line) takes a strongly favorable border precinct from a
+       neighbor; the population and votes that neighbor loses are passed along a path of districts to the safest one
+       (furthest from the line either way), where giving up a little margin costs least -- every district on the path
+       is rebalanced (border precincts, most border-shortening first), so votes can move between seats far apart.
+
+    A move is kept only if the ranking key improves and every rule holds. Returns (plan, tried, accepted)."""
+    nbrs, elen_of, area, outer, pop, dem, tp, county, n_counties, land = data
+    n = len(a)
+    lean = np.where(tp > 0, dem / np.maximum(tp, 1), 0.5)
+    if target == "rep":
+        lean = 1 - lean
+    thr = 0.5 + margin
+    tried = accepted = 0
+    failed = set()
+    improved = True
+    while improved and time.time() < t_end:
+        improved = False
+        V = np.bincount(a, tp, seats + 1)
+        share = np.bincount(a, dem, seats + 1) / np.maximum(V, 1)
+        if target == "rep":
+            share = 1 - share
+        # district adjacency and the border precincts of each pair (land links only)
+        border = {}
+        adj = {d: set() for d in range(1, seats + 1)}
+        for u in range(n):
+            du = int(a[u])
+            for v in land[u]:
+                dv = int(a[v])
+                if dv != du:
+                    border.setdefault((du, dv), set()).add(u)
+                    adj[du].add(dv)
+        close = sorted(range(1, seats + 1), key=lambda d: abs(share[d] - thr))
+        safest = max(range(1, seats + 1), key=lambda d: abs(share[d] - thr))
+
+        def try_moves(moves, extra=()):
+            nonlocal a, cur, tried, accepted, improved
+            fk = tuple(sorted((u, to) for S, to in moves for u in S))
+            if fk in failed or time.time() >= t_end:
+                return False
+            failed.add(fk)
+            tried += 1
+            if extra:  # a chain: apply, keep the giving districts contiguous, rebalance the whole path
+                b = a.copy()
+                for S, to in moves:
+                    b[list(S)] = to
+                ds = sorted(set(extra))
+                if not all(connected(b, x, np.flatnonzero(b == x).tolist()) for x in ds):
+                    return False
+                if not rebalance_many(b, ds):
+                    return False
+                kb = key(b)
+            else:
+                kb, b = attempt(moves)
+            if kb is not None and kb > cur:
+                a, cur = b, kb
+                accepted += 1
+                improved = True
+                return True
+            return False
+
+        # 1. swaps between neighbors, closest districts first
+        for d1 in close[: max(3, seats // 2)]:
+            for d2 in adj[d1]:
+                give = sorted(border.get((d1, d2), ()), key=lambda u: lean[u])[:4]   # d1's least favorable edge
+                take = sorted(border.get((d2, d1), ()), key=lambda v: -lean[v])[:4]  # d2's most favorable edge
+                for u in give:
+                    for v in take:
+                        if lean[v] <= lean[u] or abs(pop[u] - pop[v]) > 0.5 * max(pop[u], pop[v], 1):
+                            continue
+                        if try_moves((([u], d2), ([v], d1))):
+                            break
+                    if improved:
+                        break
+                if improved:
+                    break
+            if improved:
+                break
+        if improved:
+            continue
+        # 2. chains: a close district takes a favorable precinct; the loss travels to the safest district
+        for d0 in close[: max(3, seats // 2)]:
+            if d0 == safest:
+                continue
+            for d1 in adj[d0]:
+                # the path d1 -> ... -> safest in the district graph (not through d0)
+                prev, q = {d1: None}, deque([d1])
+                while q:
+                    x = q.popleft()
+                    if x == safest:
+                        break
+                    for y in adj[x]:
+                        if y not in prev and y != d0:
+                            prev[y] = x
+                            q.append(y)
+                if safest not in prev:
+                    continue
+                path, x = [], safest
+                while x is not None:
+                    path.append(x)
+                    x = prev[x]
+                for v in sorted(border.get((d1, d0), ()), key=lambda v: -lean[v])[:3]:
+                    if lean[v] <= share[d0]:
+                        continue  # (only precincts that raise d0's share)
+                    if try_moves((([v], d0),), extra=[d0] + path):
                         break
                 if improved:
                     break
@@ -439,6 +559,10 @@ def refine_one(job):
         a, tried, accepted = peninsulas(a, seats, None, 0.0, 0.0, cap, tol, tidy, data, seconds, rng)
         a, _, _ = equalize(a, seats, None, 0.0, 0.0, cap, tol, tidy, data)
         return idx, a.astype(np.uint8), [], tried, accepted
+    # vote swaps and chains first (trading votes between districts, near and far), then the usual polish
+    if os.environ.get("REFINE_VOTES") == "1":  # (disabled 2026-12-04 pending a redesign; on only when asked)
+        a, _, _ = peninsulas(a, seats, target, margin, floor, cap, tol, tidy, data, 0.25 * seconds, rng, kind="votes")
+        seconds = 0.75 * seconds
     if tidy_only:  # peninsula swaps first (most of the gain), then single-precinct annealing for the rest
         a, _, _ = peninsulas(a, seats, target, margin, floor, cap, tol, tidy, data, 0.6 * seconds, rng)
         seconds = 0.4 * seconds
@@ -797,7 +921,7 @@ def main():
             statewide = float(ctx.dem.sum() / ctx.tp.sum())
             pc = st["optimize"]["proportional"]
             tgt = ("competitive",) if e["kind"].startswith("competitive") else \
-                ("proportional", statewide, e.get("swing_range", pc["swing_range"]), pc["swing_step"], pc["pp_weight"])
+                ("proportional", statewide, pc["swing_range"], pc["swing_step"], pc["pp_weight"])
             cap = meta.get("county_split_cap", -1) if e["kind"].endswith("_county") else -1
             jobs.append((i, plans[i], tgt, 0.0, e.get("pp_floor", 0.0), cap,
                          seats, tol, seconds, weights, tw, 1000 + i, data, a.tidy_only))

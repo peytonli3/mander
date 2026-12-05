@@ -45,9 +45,25 @@ def unit_map(old, new):
     return m
 
 
+_W = {}
+
+
+def _init(g, seats, tol):
+    _W.update(g=g, seats=seats, tol=tol)
+
+
+def _repair(job):
+    from optimize import repair_plan
+    k, pl, label = job
+    try:
+        return repair_plan(pl, _W["g"], _W["seats"], _W["tol"], seed=k, label=label)
+    except SystemExit as e:
+        return str(e)
+
+
 def translate(code, trial, ensembles_only=False):
     from metrics import PlanContext, plan_metrics
-    from optimize import repair_plan, valid_plans
+    from optimize import valid_plans
     web = ROOT / "web/public/data" / code
     out_dir = trial / code
     old = json.loads((web / "precincts.json").read_text())
@@ -68,20 +84,19 @@ def translate(code, trial, ensembles_only=False):
         meta = json.loads(mf.read_text())
         plans = np.frombuffer(gzip.open(web / f"optimized_{ch}.bin.gz").read(), dtype=np.uint8)
         plans = plans.reshape(-1, old["n"])[:, m].astype(np.int64)
-        out, repaired, failed = [], [], []
-        for k, pl in enumerate(plans):
-            if valid_plans([pl], edges, pop, seats, tol):
-                out.append(pl)
-                continue
-            try:
-                fixed = repair_plan(pl, g, seats, tol, seed=k, label=f"{code} {ch} map {k}")
-                moved = int((fixed != pl).sum())
-                out.append(fixed)
-                repaired.append((k, moved))
-            except SystemExit as e:
-                out.append(pl)
-                failed.append(k)
-                print(f"[{code} {ch}] map {k}: could not repair ({e})")
+        out, repaired, failed = list(plans), [], []
+        bad = [k for k, pl in enumerate(plans) if not valid_plans([pl], edges, pop, seats, tol)]
+        # repairs in parallel (one map per process; the graph is sent to each worker once)
+        from concurrent.futures import ProcessPoolExecutor
+        workers = max(1, min(len(bad), (os.cpu_count() or 2) - 2))
+        with ProcessPoolExecutor(workers, initializer=_init, initargs=(g, seats, tol)) as ex:
+            for k, res in zip(bad, ex.map(_repair, [(k, plans[k], f"{code} {ch} map {k}") for k in bad])):
+                if isinstance(res, str):
+                    failed.append(k)
+                    print(f"[{code} {ch}] map {k}: could not repair ({res})", flush=True)
+                else:
+                    out[k] = res
+                    repaired.append((k, int((res != plans[k]).sum())))
         arr = np.stack(out)
         still_bad = [k for k, pl in enumerate(arr) if not valid_plans([pl], edges, pop, seats, tol)]
         mets = plan_metrics(arr, seats, ctx)
@@ -128,7 +143,33 @@ def translate(code, trial, ensembles_only=False):
     return report
 
 
+def port_raw(code, trial):
+    """The live site's saved maps on the trial units, unrepaired (a district may be in pieces or off balance): starting
+    points for the optimizer, which repairs a start before it searches (optimize.run_job). Writes
+    <trial>/<STATE>/ported_<chamber>.npz: plans (uint8, maps x units) and tags ("target|margin|county")."""
+    web = ROOT / "web/public/data" / code
+    old = json.loads((web / "precincts.json").read_text())
+    new = json.loads((trial / code / "precincts.json").read_text())
+    m = unit_map(old, new)
+    for ch in STATES[code]["chambers"]:
+        mf = web / f"optimized_{ch}.json"
+        if not mf.exists():
+            continue
+        meta = json.loads(mf.read_text())
+        plans = np.frombuffer(gzip.open(web / f"optimized_{ch}.bin.gz").read(), dtype=np.uint8).reshape(-1, old["n"])[:, m]
+        # every map: gerrymanders tagged "target|margin|county", the rest by kind ("compact", "proportional_county", ...)
+        keep = list(range(len(meta["plans"])))
+        tags = [(f"{e['target']}|{e.get('margin', 0)}|{int(bool(e.get('county')))}" if e.get("kind") == "gerrymander"
+                 else e.get("kind", "")) for e in meta["plans"]]
+        np.savez_compressed(trial / code / f"ported_{ch}.npz", plans=plans[keep], tags=np.array(tags))
+        print(f"[{code} {ch}] {len(keep)} saved maps carried over unrepaired (optimizer starts)", flush=True)
+
+
 if __name__ == "__main__":
+    if os.environ.get("PORT_RAW") == "1":
+        for code in sys.argv[1:]:
+            port_raw(code, Path(os.environ.get("MANDER_BUILD_OUT", ROOT / "data/trial")).resolve())
+        raise SystemExit(0)
     trial = Path(os.environ.get("MANDER_BUILD_OUT", ROOT / "data/trial")).resolve()
     if trial == (ROOT / "web/public/data").resolve():
         raise SystemExit("refusing to write into the live data folder")

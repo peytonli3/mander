@@ -3,7 +3,7 @@ import { dataUrl } from "./data";
 
 export type OptKind = "gerrymander" | "proportional" | "competitive" | "compact" | "compact_county";
 /** Settings that come in a county-following version too (served as "<kind>_county"). */
-export const COUNTY_KINDS = new Set<string>(["proportional", "competitive"]);
+export const COUNTY_KINDS = new Set<string>(["proportional", "competitive", "compact"]); // (county version: <kind>_county)
 
 export interface OptEntry {
   kind: OptKind;
@@ -65,10 +65,9 @@ export interface OptChoice {
 export const OPT_KINDS: [OptKind | "gerry_rep" | "gerry_dem", string][] = [
   ["gerry_rep", "Gerrymander for Republicans"],
   ["gerry_dem", "Gerrymander for Democrats"],
-  ["proportional", "Match seats to the vote"],
+  ["proportional", "Divided according to votes"], // (full width: the big one)
   ["competitive", "Highly competitive"],
-  ["compact", "Compact (algorithm)"],
-  ["compact_county", "Compact, following county borders"],
+  ["compact", "Most compact"], // (the county toggle picks the county-following version)
 ];
 
 const cache = new Map<string, Promise<Optimized | null>>();
@@ -141,7 +140,7 @@ export function choiceLabel(c: OptChoice): string {
     case "competitive":
     case "compact":
     case "compact_county": {
-      const name = { proportional: "proportional", competitive: "competitive", compact: "compact", compact_county: "compact, counties" }[c.kind];
+      const name = { proportional: "divided according to votes", competitive: "competitive", compact: "most compact", compact_county: "most compact, counties" }[c.kind];
       const counties = COUNTY_KINDS.has(c.kind) && c.county ? ", counties" : "";
       return `${name}${counties}${c.alt ? ` (alternative ${c.alt + 1})` : ""}`;
     }

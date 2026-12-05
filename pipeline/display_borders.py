@@ -54,7 +54,10 @@ def patch(d, code):
         # (only the boundaries inside the pair's common box: whole outlines of big shapes take minutes per pair)
         x0, y0, x1, y1 = shapely.bounds(shapely.intersection(shapely.envelope(g[a]), shapely.envelope(g[b])))
         cl = lambda q: shapely.clip_by_rect(q, x0 - 1, y0 - 1, x1 + 1, y1 + 1)  # noqa: E731
-        s = shapely.line_merge(shapely.intersection(cl(bnd[a]), cl(bnd[b])))
+        try:
+            s = shapely.line_merge(shapely.intersection(cl(bnd[a]), cl(bnd[b])))
+        except shapely.errors.GEOSException:  # (nearly coincident segments: intersect on a 1 cm grid)
+            s = shapely.line_merge(shapely.intersection(cl(bnd[a]), cl(bnd[b]), grid_size=0.01))
         if s.is_empty or s.length < MIN_SHARED_M:
             continue
         pairs.append(list(key))

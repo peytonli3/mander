@@ -48,7 +48,9 @@ def restore(d, code):
     G = {}
     for p, g in zip(pids, proj):
         G.setdefault(p, []).append(g)
-    G = {p: shapely.union_all(v) for p, v in G.items()}
+    def _union(v):  # a unit's parts as one multipolygon (no union: GEOS rejects some near-coincident rings)
+        return shapely.multipolygons([q for g in v for q in shapely.get_parts(g)])
+    G = {p: _union(v) for p, v in G.items()}
     allg = np.asarray([G[p] for p in sorted(G)], dtype=object)
     allp = np.asarray(sorted(G))
     tree = shapely.STRtree(shapely.buffer(allg, -1.0))
@@ -64,8 +66,11 @@ def restore(d, code):
         if (min(a, b), max(a, b)) in have:
             continue
         x0, y0, x1, y1 = shapely.bounds(shapely.intersection(shapely.envelope(G[a]), shapely.envelope(G[b])))
-        s = shapely.intersection(*(shapely.clip_by_rect(shapely.boundary(G[x]), x0 - 1, y0 - 1, x1 + 1, y1 + 1)
-                                   for x in (a, b)))
+        ca, cb = (shapely.clip_by_rect(shapely.boundary(G[x]), x0 - 1, y0 - 1, x1 + 1, y1 + 1) for x in (a, b))
+        try:
+            s = shapely.intersection(ca, cb)
+        except shapely.errors.GEOSException:  # (nearly coincident segments: intersect on a 1 cm grid)
+            s = shapely.intersection(ca, cb, grid_size=0.01)
         jumps, ok = [], True
         for x in (a, b):
             parts = list(shapely.get_parts(G[x]))

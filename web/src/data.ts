@@ -26,10 +26,10 @@ export interface Precincts {
 export interface Chamber {
   label: string;
   seats: number;
-  plan: string;
-  enacted: string;
-  source: string;
-  district: number[]; // pid -> district number (1-based)
+  plan: string | null; // (null: no enacted plan on file)
+  enacted: string | null;
+  source: string | null;
+  district: number[] | null; // pid -> district number (1-based); null: no enacted plan on file (random/optimized only)
 }
 
 /** An extra election offered as a data view (elections.json); the optimizer and ensembles use 2024 only. */
@@ -97,13 +97,19 @@ export async function loadState(code: string): Promise<StateData> {
 }
 
 /** Two-party Dem share per precinct after a uniform swing (fraction, e.g. 0.02). NaN if no votes. */
-export function precinctShares(p: Precincts, swing: number): Float64Array {
-  const out = new Float64Array(p.n);
-  for (let i = 0; i < p.n; i++) {
-    const tp = p.dem[i] + p.rep[i];
-    out[i] = tp > 0 ? Math.min(1, Math.max(0, p.dem[i] / tp + swing)) : NaN;
+/** Each precinct's two-party Democratic share after a uniform swing (points of two-party share, clamped to 0–100%).
+ *  (A log-odds swing was tried on 2026-12-04 and dropped: uniform swing is the standard and easier to read.) */
+export function swingShares(dem: ArrayLike<number>, rep: ArrayLike<number>, n: number, swing: number): Float64Array {
+  const out = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const tp = dem[i] + rep[i];
+    out[i] = tp > 0 ? Math.min(1, Math.max(0, dem[i] / tp + swing)) : NaN;
   }
   return out;
+}
+
+export function precinctShares(p: Precincts, swing: number): Float64Array {
+  return swingShares(p.dem, p.rep, p.n, swing);
 }
 
 export function statewideShare(p: Precincts, shares: Float64Array): number {

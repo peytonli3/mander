@@ -238,6 +238,35 @@ Configured in `pipeline/states.py`; each gets a full section here once built and
   Nantucket get no road-bridge links (they have no road bridge to the mainland; their links come from ferries).
   A build that needs road files lists their links in `data/raw/<ST>/roads/NEEDED.txt` (for fetching by hand).
 
+## U.S. House plans from the Redistricting Data Hub (2026-12-03)
+
+Used with the Redistricting Data Hub's permission (requested by the project owner, granted 2026-12-03). Downloaded
+through RDH's download API (pipeline/rdh.py; login in `.env`) into `data/raw/<STATE>/rdh/`, then turned into one
+standard block assignment file per state, `data/raw/<STATE>/baf_congress_rdh.csv` (pipeline/make_baf.py):
+
+| state | RDH dataset | block file from |
+|---|---|---|
+| TX | 2025 Texas Congressional Districts Approved Plan (PLANC2333) | the plan's own block file (PLANC2333.csv) |
+| OH | 2025 Ohio Congressional Districts Approved Plan | district shapes (RDH's block file is a spreadsheet) |
+| UT | 2025 Utah Congressional Districts Approved Plan | the plan's own block file |
+| AL | 2026 Alabama Congressional Districts Approved Plan | district shapes |
+| TN | 2026 Tennessee Congressional Districts Approved Plan | the plan's own block file |
+| LA | 2026 Louisiana Congressional Districts Approved Plan (SB 121) | district shapes |
+| CA | 2025 California Congressional Districts Approved Plan (AB 604, Proposition 50) | the plan's own block file (ab604.csv) |
+
+From district shapes: each 2020 Census block goes to the district holding its interior point. States already built
+(UT, AL, TN) got their plan without a rebuild (pipeline/add_plan.py): each unit goes to the district holding most of
+its residents, and units the plan's lines cut, with residents on more than one side, are split along the lines (votes
+by population, marked estimated); a piece that touches nothing of its own district keeps its parent's district.
+
+### 2024 precinct results from the Redistricting Data Hub (NJ, OK, VT; 2026-12-04)
+
+The NYT precinct files for these states fall short of the official totals (New Jersey −1.6% / −1.3%, Oklahoma −49% /
+−28%, Vermont −11% / −13% for Harris / Trump), so their precincts and 2024 votes come from RDH's "<State> 2024 General
+Election Precinct-Level Results and Boundaries" instead (pipeline/prep/prep_rdh_precincts.py; the NYT file is kept as
+`precincts_nyt.geojson.gz`). RDH's totals match the official (FEC) counts exactly: NJ 2,220,713 / 1,968,215,
+OK 499,599 / 1,036,213, VT 235,791 / 119,395. votes_total counts every presidential candidate.
+
 ## States not yet built: plans in force for 2026 (research 2026-11-29)
 
 Planning notes for the states after Washington, alphabetically. Each state still gets its contiguity law and

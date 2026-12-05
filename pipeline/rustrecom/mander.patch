@@ -69,10 +69,10 @@ index a634c0f..a0ddacd 100644
  }
 diff --git a/src/objectives/mander.rs b/src/objectives/mander.rs
 new file mode 100644
-index 0000000..4290d49
+index 0000000..76d1c4b
 --- /dev/null
 +++ b/src/objectives/mander.rs
-@@ -0,0 +1,926 @@
+@@ -0,0 +1,1110 @@
 +//! `mander` objective: goal-seeking redistricting scores for the `mander` simulator
 +//! (seats with a durability margin, competitiveness, proportionality, compactness),
 +//! with an optional Polsby-Popper floor and county-split penalty / cap.
@@ -199,6 +199,10 @@ index 0000000..4290d49
 +    pub landmass_col: Option<&'static str>,
 +    pub split_penalty: f64,
 +    pub max_splits: i64,
++    /// targeted first move of every burst (2026-12-04): 0 off, 1 compact, 2 competitive, 3 proportional, 4 seats
++    pub target_first: u8,
++    /// non-seat goals below pp_floor / over max_splits: score minus the violation, no -1000 cliff
++    pub soft_floor: bool,
 +}
 +
 +#[derive(Clone, Debug)]
@@ -225,7 +229,7 @@ index 0000000..4290d49
 +}
 +
 +fn needs_adj(p: &ManderParams) -> bool {
-+    p.spread_weight != 0.0 || p.smooth_weight != 0.0
++    p.spread_weight != 0.0 || p.smooth_weight != 0.0 || p.target_first != 0
 +}
 +
 +fn leak(s: &str) -> &'static str {
@@ -290,6 +294,9 @@ index 0000000..4290d49
 +        landmass_col: data.get("landmass_col").and_then(|v| v.as_str()).map(leak),
 +        split_penalty: f("split_penalty", 0.0),
 +        max_splits: data.get("max_splits").and_then(|v| v.as_i64()).unwrap_or(-1),
++        target_first: match data.get("target_first").and_then(|v| v.as_str()) {
++            Some("compact") => 1, Some("competitive") => 2, Some("proportional") => 3, Some("seats") => 4, _ => 0 },
++        soft_floor: data.get("soft_floor").and_then(|v| v.as_bool()).unwrap_or(false),
 +    })
 +}
 +
@@ -733,7 +740,8 @@ index 0000000..4290d49
 +    let split_violation = if p.max_splits >= 0 && splits > p.max_splits { (splits - p.max_splits) as f64 } else { 0.0 };
 +    // below the compactness floor, a seats map climbs toward it without losing seats (seat levels are scored
 +    // first, see the end); other goals and too many county splits: plain infeasible
-+    if split_violation > 0.0 || (pp_violation > 0.0 && !matches!(p.goal, ManderGoal::Seats)) {
++    let soft = p.soft_floor && !matches!(p.goal, ManderGoal::Seats);
++    if !soft && (split_violation > 0.0 || (pp_violation > 0.0 && !matches!(p.goal, ManderGoal::Seats))) {
 +        return -1000.0 - pp_violation - split_violation;
 +    }
 +
@@ -783,14 +791,14 @@ index 0000000..4290d49
 +            let packing = if lost > 0.0 { packing_sum / lost } else { 1.0 };
 +            let unpack = if wins > 0.0 { 1.0 - surplus_sum / wins } else { 1.0 };
 +            // second level: seats won; for margin < 0 (-5: "won or lost by under 5 points") expected seats, the sum
-+            // of each district's normal win chance with a 2-point spread (a seat won by 0.1 points counts ~half)
++            // of each district's count on the seat curve (SEAT_SPREAD)
 +            let any = if p.margin < 0.0 {
-+                shares.iter().map(|&s| norm_cdf(((if p.target_rep { 1.0 - s } else { s }) - 0.5) / 0.02)).sum::<f64>()
++                shares.iter().map(|&s| norm_cdf(((if p.target_rep { 1.0 - s } else { s }) - 0.5) / REACH_SPREAD)).sum::<f64>()
 +            } else {
 +                shares.iter().filter(|&&s| (if p.target_rep { 1.0 - s } else { s }) > 0.5).count() as f64
 +            };
 +            // -5 (margin < 0): the first level is soft too -- each district's win chance in a good year (normal curve
-+            // centered on the threshold, 2-point spread), so districts parked exactly at the threshold count half;
++            // centered on the threshold, SEAT_SPREAD wide), so districts parked exactly at the threshold count half;
 +            // weighted 85% good year + 10% win chance today + 5% won today (winning today matters a little, near 50%;
 +            // the flat 5% makes a district barely lost worth carrying over the line)
 +            // +5..+20 (margin > 0): expected seats at the setting's line, each district's win chance on the same curve
@@ -799,9 +807,12 @@ index 0000000..4290d49
 +            // line: +5..+20 in a worse year, In reach in a 10-point better year) + 0.05 x districts won today
 +            // (In reach: the better-year win chances alone)
 +            let wins_rank = if p.margin < 0.0 {
-+                shares.iter().map(|&s| norm_cdf(((if p.target_rep { 1.0 - s } else { s }) - thr) / 0.02)).sum::<f64>()
++                // In reach: 90% better-year win chances + 7.5% win chances today (both 2-point) + 2.5% won today
++                0.9 * shares.iter().map(|&s| norm_cdf(((if p.target_rep { 1.0 - s } else { s }) - thr) / REACH_SPREAD)).sum::<f64>()
++                    + 0.075 * shares.iter().map(|&s| norm_cdf(((if p.target_rep { 1.0 - s } else { s }) - 0.5) / REACH_SPREAD)).sum::<f64>()
++                    + 0.025 * won_any
 +            } else if p.margin > 0.0 {
-+                0.95 * shares.iter().map(|&s| norm_cdf(((if p.target_rep { 1.0 - s } else { s }) - thr) / 0.02)).sum::<f64>()
++                0.95 * shares.iter().map(|&s| norm_cdf(((if p.target_rep { 1.0 - s } else { s }) - thr) / SEAT_SPREAD)).sum::<f64>()
 +                    + 0.05 * won_any
 +            } else {
 +                wins
@@ -843,6 +854,14 @@ index 0000000..4290d49
 +            }
 +            let frac = if nearest.is_finite() { 1.0 - (nearest / 0.5).min(1.0) } else { 1.0 };
 +            value + 0.25 * frac
++        }
++        ManderGoal::Proportional if p.swing_range > 0.0 && p.swing_step <= 0.0 => {
++            // (2026-12-04) minus the area between Dem seats and k x clip(statewide + s, 0, 1) over every uniform
++            // swing s, weighted by a normal density with sigma = swing_range: no window edge. Exact, piecewise
++            // linear between the flips (s = 0.5 - share) and the clip points (pipeline/optimize.py weighted_seat_gap).
++            let (dem_tot, all_tot) = vals.iter().fold((0.0, 0.0), |acc, v| (acc.0 + v.0, acc.1 + v.0 + v.1));
++            let statewide = if all_tot > 0.0 { dem_tot / all_tot } else { 0.5 };
++            -weighted_seat_gap(&shares, statewide, p.swing_range, k)
 +        }
 +        ManderGoal::Proportional if p.swing_range > 0.0 => {
 +            // Proportional across a range of uniform swings: at each swing s, Dem seats (districts
@@ -890,6 +909,10 @@ index 0000000..4290d49
 +    // below the seat levels, the tie-breakers are squeezed into (0, 1) so they never outweigh a seat (monotone, so
 +    // their ranking is unchanged)
 +    let tie = 0.5 + 0.5 * rest / (1.0 + rest.abs()); // in (0, 1) for any value, never saturates
++    if soft && (pp_violation > 0.0 || split_violation > 0.0) {
++        // soft floor: the goal's score still counts below the level, minus the violation
++        return rest - pp_violation - split_violation;
++    }
 +    if p.floor_climb {
 +        if let Some((l1, l2)) = lex {
 +            // climb to the compactness floor without losing a seat: seat levels first; at the same seats a map at the
@@ -993,14 +1016,175 @@ index 0000000..4290d49
 +    (x / 0.05).round() * 0.05
 +}
 +
++/// Width of the seat curve: 0.2 points of two-party share (pipeline/metrics.py EXPECTED_SPREAD; districts park
++/// about 0.6 points past a setting's line).
++const SEAT_SPREAD: f64 = 0.002;
++
++fn norm_pdf(x: f64) -> f64 {
++    (-0.5 * x * x).exp() / (2.0 * std::f64::consts::PI).sqrt()
++}
++
++/// E over swings S ~ N(0, sigma) of |seats(S) - k * clip(statewide + S, 0, 1)|, exactly (see the Proportional goal).
++fn weighted_seat_gap(shares: &[f64], statewide: f64, sigma: f64, k: usize) -> f64 {
++    let mut flips: Vec<f64> = shares.iter().map(|&x| 0.5 - x).collect();
++    flips.sort_by(|a, b| a.partial_cmp(b).unwrap());
++    let mut pts: Vec<f64> = flips.clone();
++    pts.push(-statewide);
++    pts.push(1.0 - statewide);
++    pts.sort_by(|a, b| a.partial_cmp(b).unwrap());
++    pts.dedup();
++    let mut edges = vec![f64::NEG_INFINITY];
++    edges.extend(pts);
++    edges.push(f64::INFINITY);
++    let cdf = |x: f64| if x.is_infinite() { if x > 0.0 { 1.0 } else { 0.0 } } else { norm_cdf(x) };
++    let pdf = |x: f64| if x.is_infinite() { 0.0 } else { norm_pdf(x) };
++    let midpoint = |a: f64, b: f64| if a.is_finite() && b.is_finite() { (a + b) / 2.0 } else if a.is_finite() { a + 1.0 } else { b - 1.0 };
++    let mut total = 0.0;
++    for w in edges.windows(2) {
++        let (a, b) = (w[0], w[1]);
++        if b <= a {
++            continue;
++        }
++        let mid = midpoint(a, b);
++        let seats = flips.iter().filter(|&&f| f < mid).count() as f64;
++        let v = statewide + mid;
++        let (c, m) = if v <= 0.0 { (seats, 0.0) } else if v >= 1.0 { (seats - k as f64, 0.0) } else { (seats - k as f64 * statewide, -(k as f64)) };
++        let mut cuts = vec![a, b];
++        if m != 0.0 {
++            let z0 = -c / m;
++            if a < z0 && z0 < b {
++                cuts = vec![a, z0, b];
++            }
++        }
++        for seg in cuts.windows(2) {
++            let (lo, hi) = (seg[0], seg[1]);
++            let (lo_, hi_) = (lo / sigma, hi / sigma);
++            let part = c * (cdf(hi_) - cdf(lo_)) + m * sigma * (pdf(lo_) - pdf(hi_));
++            let m2 = midpoint(lo, hi);
++            total += if c + m * m2 >= 0.0 { part } else { -part };
++        }
++    }
++    total
++}
++/// In reach (margin < 0) keeps the wider 2-point seat curve: a better year is uncertain, so a district a point or
++/// two short of the line still counts for part of a seat.
++const REACH_SPREAD: f64 = 0.02;
++
 +fn norm_cdf(x: f64) -> f64 {
 +    let z = x.abs() / std::f64::consts::SQRT_2;
 +    let t = 1.0 / (1.0 + 0.3275911 * z);
 +    let erf = 1.0 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * (-z * z).exp();
 +    if x >= 0.0 { 0.5 * (1.0 + erf) } else { 0.5 * (1.0 - erf) }
 +}
++
++/// Targeted first move of a burst (2026-12-04): the district pair to merge and re-split, or None (a random pair).
++/// r: a random number, for the random neighbor.
++pub(super) fn forced_pair(p: &ManderParams, st: &ManderState, r: u64, pos: u32) -> Option<(usize, usize)> {
++    if p.target_first == 0 || st.adj.is_empty() {
++        return None;
++    }
++    // which steps of a burst are targeted: the 1st, 6th and 10th (last) of the 10, for every kind (user, 2026-12-05)
++    let targeted = pos == 0 || pos == 5 || pos == 9;
++    if !targeted {
++        return None;
++    }
++    let k = st.dem.len();
++    let nbrs = |d: usize| -> Vec<usize> { (0..k).filter(|&j| j != d && st.adj[d * k + j] > 0).collect() };
++    let share = |d: usize| { let t = st.dem[d] + st.rep[d]; if t > 0.0 { st.dem[d] / t } else { 0.5 } };
++    let with_random_nb = |d: usize| -> Option<(usize, usize)> {
++        let nb = nbrs(d);
++        if nb.is_empty() { None } else { Some((d, nb[(r % nb.len() as u64) as usize])) }
++    };
++    match p.target_first {
++        1 => {
++            // compactness: the least compact district and a random neighbor
++            let d = (0..k).min_by(|&a, &b| pp(st.area[a], st.perim[a]).partial_cmp(&pp(st.area[b], st.perim[b])).unwrap())?;
++            with_random_nb(d)
++        }
++        2 => {
++            // competitiveness: the most extreme non-competitive district with the most extreme non-competitive
++            // other-party district it neighbors; else the same among competitive districts whose distances from 50%
++            // differ by at most 2 points
++            let s: Vec<f64> = (0..k).map(share).collect();
++            let ext = |d: usize| (s[d] - 0.5).abs();
++            let inband = |d: usize| s[d] >= p.band_lo && s[d] <= p.band_hi;
++            let other = |a: usize, b: usize| (s[a] > 0.5 && s[b] < 0.5) || (s[a] < 0.5 && s[b] > 0.5);
++            let mut order: Vec<usize> = (0..k).collect();
++            order.sort_by(|&a, &b| ext(b).partial_cmp(&ext(a)).unwrap());
++            for &d in order.iter().filter(|&&d| !inband(d)) {
++                if let Some(&e) = nbrs(d).iter().filter(|&&e| !inband(e) && other(d, e))
++                    .max_by(|&&a, &&b| ext(a).partial_cmp(&ext(b)).unwrap()) {
++                    return Some((d, e));
++                }
++            }
++            for &d in order.iter().filter(|&&d| inband(d)) {
++                if let Some(&e) = nbrs(d).iter().filter(|&&e| inband(e) && other(d, e) && (ext(d) - ext(e)).abs() <= 0.02)
++                    .max_by(|&&a, &&b| ext(a).partial_cmp(&ext(b)).unwrap()) {
++                    return Some((d, e));
++                }
++            }
++            None
++        }
++        3 => {
++            // proportionality: the district whose removal (its votes and its seat) lowers the weighted seat gap most,
++            // and a random neighbor
++            if k < 2 || p.swing_range <= 0.0 { return None; }
++            let s: Vec<f64> = (0..k).map(share).collect();
++            let (dt, at) = (0..k).fold((0.0, 0.0), |acc, d| (acc.0 + st.dem[d], acc.1 + st.dem[d] + st.rep[d]));
++            let mut best: Option<(f64, usize)> = None;
++            for d in 0..k {
++                let rest: Vec<f64> = (0..k).filter(|&j| j != d).map(|j| s[j]).collect();
++                let a2 = at - st.dem[d] - st.rep[d];
++                let sw = if a2 > 0.0 { (dt - st.dem[d]) / a2 } else { 0.5 };
++                let g = weighted_seat_gap(&rest, sw, p.swing_range, k - 1);
++                if best.map_or(true, |(bg, _)| g < bg) { best = Some((g, d)); }
++            }
++            // no removal lowers the gap: no targeted move (a random pair, as usual)
++            let now = weighted_seat_gap(&s, dt / at.max(1e-12), p.swing_range, k);
++            let (g, d) = best?;
++            if g >= now { return None; }
++            with_random_nb(d)
++        }
++        4 => {
++            // gerrymanders: neighboring districts held by different parties (at 50%) whose combined votes clear the
++            // setting's line, farthest apart first (if none: held by the same party); one of the 3 farthest-apart pairs
++            // at random
++            let thr = 0.5 + p.margin;
++            let good = |d: usize| if p.target_rep { st.rep[d] } else { st.dem[d] };
++            let tot = |d: usize| st.dem[d] + st.rep[d];
++            let t: Vec<f64> = (0..k).map(|d| if tot(d) > 0.0 { good(d) / tot(d) } else { 0.5 }).collect();
++            let mut pairs: Vec<(f64, usize, usize)> = Vec::new();
++            let clears = |a: usize, b: usize| { let all = tot(a) + tot(b); all > 0.0 && (good(a) + good(b)) / all > thr };
++            for a in 0..k {
++                if t[a] <= 0.5 { continue; }
++                for b in nbrs(a) {
++                    if t[b] < 0.5 && clears(a, b) {
++                        pairs.push((t[a] - t[b], a, b));
++                    }
++                }
++            }
++            if pairs.is_empty() {
++                // none: the farthest-apart neighboring pair held by the same party whose combined votes clear the line
++                // (e.g. an R+0.1 and an R+20 district for an R+5 gerrymander; user, 2026-12-05)
++                for a in 0..k {
++                    for b in nbrs(a) {
++                        if b > a && (t[a] > 0.5) == (t[b] > 0.5) && clears(a, b) {
++                            pairs.push(((t[a] - t[b]).abs(), a, b));
++                        }
++                    }
++                }
++            }
++            if pairs.is_empty() { return None; }
++            pairs.sort_by(|x, y| y.0.partial_cmp(&x.0).unwrap());
++            let top = pairs.len().min(3);
++            let (_, a, b) = pairs[(r % top as u64) as usize];
++            Some((a, b))
++        }
++        _ => None,
++    }
++}
 diff --git a/src/objectives/mod.rs b/src/objectives/mod.rs
-index b172266..e33d323 100644
+index b172266..8c0a9e6 100644
 --- a/src/objectives/mod.rs
 +++ b/src/objectives/mod.rs
 @@ -32,12 +32,14 @@ mod banded_gingles_partial;
@@ -1076,7 +1260,7 @@ index b172266..e33d323 100644
  }
  
  /// An objective that supports incremental scoring from cached per-district state.
-@@ -553,6 +564,11 @@ pub trait IncrementalObjective: Send + Clone {
+@@ -553,6 +564,16 @@ pub trait IncrementalObjective: Send + Clone {
      /// values.
      fn district_scores(&self, state: &Self::State) -> Vec<f64>;
  
@@ -1085,13 +1269,25 @@ index b172266..e33d323 100644
 +        1.0
 +    }
 +
++    /// Targeted first move of a burst: the district pair to use, or None (a random pair). r: a random number.
++    fn forced_pair(&self, _state: &Self::State, _r: u64, _pos: u32) -> Option<(usize, usize)> {
++        None
++    }
++
      /// Convenience: score a full partition from scratch via the cached path.
      fn score_partition(&self, graph: &Graph, partition: &Partition) -> f64 {
          self.score_state(&self.init(graph, partition))
-@@ -581,6 +597,13 @@ fn district_share(min_pop: i32, total_pop: i32) -> f64 {
+@@ -581,6 +602,20 @@ fn district_share(min_pop: i32, total_pop: i32) -> f64 {
  impl IncrementalObjective for ObjectiveConfig {
      type State = ObjectiveState;
  
++    fn forced_pair(&self, state: &ObjectiveState, r: u64, pos: u32) -> Option<(usize, usize)> {
++        match (self, state) {
++            (ObjectiveConfig::Mander(p), ObjectiveState::Mander(s)) => mander::forced_pair(p, s, r, pos),
++            _ => None,
++        }
++    }
++
 +    fn pair_weight(&self, state: &ObjectiveState, a: usize, b: usize) -> f64 {
 +        match (self, state) {
 +            (ObjectiveConfig::Mander(p), ObjectiveState::Mander(s)) => mander::pair_weight(p, s, a, b),
@@ -1102,7 +1298,7 @@ index b172266..e33d323 100644
      fn init(&self, graph: &Graph, partition: &Partition) -> ObjectiveState {
          match *self {
              ObjectiveConfig::ByDistrictAbsDeviation {
-@@ -643,6 +666,7 @@ impl IncrementalObjective for ObjectiveConfig {
+@@ -643,6 +678,7 @@ impl IncrementalObjective for ObjectiveConfig {
                  shared_perim_col,
                  aggregation,
              )),
@@ -1110,7 +1306,7 @@ index b172266..e33d323 100644
          }
      }
  
-@@ -659,6 +683,7 @@ impl IncrementalObjective for ObjectiveConfig {
+@@ -659,6 +695,7 @@ impl IncrementalObjective for ObjectiveConfig {
                  ObjectiveState::BandedGinglesPartial(s),
              ) => s.score,
              (ObjectiveConfig::PolsbyPopper { .. }, ObjectiveState::PolsbyPopper(s)) => s.score,
@@ -1118,7 +1314,7 @@ index b172266..e33d323 100644
              _ => panic!("Objective/state variant mismatch"),
          }
      }
-@@ -750,6 +775,9 @@ impl IncrementalObjective for ObjectiveConfig {
+@@ -750,6 +787,9 @@ impl IncrementalObjective for ObjectiveConfig {
                  *aggregation,
                  proposal,
              ),
@@ -1128,7 +1324,7 @@ index b172266..e33d323 100644
              _ => panic!("Objective/state variant mismatch"),
          }
      }
-@@ -836,6 +864,9 @@ impl IncrementalObjective for ObjectiveConfig {
+@@ -836,6 +876,9 @@ impl IncrementalObjective for ObjectiveConfig {
                  *aggregation,
                  proposal,
              ),
@@ -1138,7 +1334,7 @@ index b172266..e33d323 100644
              _ => panic!("Objective/state variant mismatch"),
          }
      }
-@@ -871,6 +902,7 @@ impl IncrementalObjective for ObjectiveConfig {
+@@ -871,6 +914,7 @@ impl IncrementalObjective for ObjectiveConfig {
                  .map(|(&m, &t)| if t == 0 { 0.0 } else { m as f64 / t as f64 })
                  .collect(),
              (ObjectiveConfig::ElectionWins { .. }, ObjectiveState::ElectionWins(_)) => Vec::new(),
@@ -1147,26 +1343,123 @@ index b172266..e33d323 100644
          }
      }
 diff --git a/src/recom/short_bursts/core.rs b/src/recom/short_bursts/core.rs
-index 53ea280..338fb32 100644
+index 53ea280..084fcb7 100644
 --- a/src/recom/short_bursts/core.rs
 +++ b/src/recom/short_bursts/core.rs
-@@ -83,6 +83,11 @@ where
-         let Some((dist_a, dist_b)) = sample_dist_pair(graph, partition, params.variant, rng) else {
+@@ -62,6 +62,10 @@ pub const REVERSIBLE_UNSUPPORTED: &str =
+ /// Draws one candidate proposal, retrying internally on non-adjacent district
+ /// pairs, disconnected subgraphs, or no-balanced-cut splits. Always returns a
+ /// [`ScoredProposal`] (short bursts has no within-chain rejection).
++/// Tree draws spent on a targeted pair before the move falls back to a random pair (a pair whose merged area has no
++/// balanced cut would otherwise stall the chain).
++const FORCED_TRIES: u32 = 10;
++
+ fn draw_burst_proposal<B>(
+     graph: &Graph,
+     partition: &mut Partition,
+@@ -75,14 +79,27 @@ fn draw_burst_proposal<B>(
+     previous_assignment: Option<&[u32]>,
+     worker_index: usize,
+     rng_seed: u64,
++    pos: u32,
+ ) -> Result<ScoredProposal, String>
+ where
+     B: ScoringBackend,
+ {
++    // targeted first move of a burst: the objective's pair, for up to FORCED_TRIES tree draws; then random pairs
++    let mut forced = backend.forced_pair(state, rng.random::<u64>(), pos);
++    let mut forced_left = FORCED_TRIES;
+     loop {
+-        let Some((dist_a, dist_b)) = sample_dist_pair(graph, partition, params.variant, rng) else {
++        let pair = match forced {
++            Some(pr) if forced_left > 0 => { forced_left -= 1; Some(pr) }
++            _ => { forced = None; sample_dist_pair(graph, partition, params.variant, rng) }
++        };
++        let Some((dist_a, dist_b)) = pair else {
              continue;
          };
 +        // targeted proposals: the objective may skip pairs unlikely to help (mander `focus`)
 +        let w = backend.pair_weight(state, dist_a, dist_b);
-+        if w < 1.0 && rng.random::<f64>() >= w {
++        if forced.is_none() && w < 1.0 && rng.random::<f64>() >= w {
 +            continue;
 +        }
          partition.subgraph(graph, &mut buffers.subgraph, dist_a, dist_b);
          if !graph_connected_buffered(&buffers.subgraph.graph, &mut buffers.connectivity) {
              continue;
+@@ -193,6 +210,7 @@ fn run_burst_worker<B>(
+             }
+         }
+ 
++        let pos = next.pos;
+         let proposal = draw_burst_proposal(
+             graph,
+             &mut partition,
+@@ -206,6 +224,7 @@ fn run_burst_worker<B>(
+             previous_assignment.as_deref(),
+             worker_index,
+             rng_seed,
++            pos,
+         );
+         let failed = proposal.is_err();
+         let _ = result_send.send(BurstResult { proposal });
+@@ -403,7 +422,7 @@ where
+         // Send initial empty diff to all workers so they draw their first
+         // round of proposals from the seed plan.
+         if effective_records > 0 {
+-            broadcast_diff(&job_sends, &BurstDiff::None);
++            broadcast_diff(&job_sends, &BurstDiff::None, 0);
+         }
+ 
+         // Canonical chain state, mutated in place by accepted proposals.
+@@ -542,7 +561,7 @@ where
+                 BurstDiff::Apply(chosen.proposal.clone())
+             };
+ 
+-            broadcast_diff(&job_sends, &next_diff);
++            broadcast_diff(&job_sends, &next_diff, step_in_burst as u32);
+ 
+             if let Some(pb) = progress_bar.as_ref() {
+                 pb.set_position((step + 1).min(params.num_steps));
+diff --git a/src/recom/short_bursts/packets.rs b/src/recom/short_bursts/packets.rs
+index 918f804..751f4b8 100644
+--- a/src/recom/short_bursts/packets.rs
++++ b/src/recom/short_bursts/packets.rs
+@@ -28,6 +28,8 @@ pub(super) struct BurstJobPacket {
+     pub(super) diff: BurstDiff,
+     /// A sentinel used to kill the worker thread.
+     pub(super) terminate: bool,
++    /// The proposal's position in its burst (0 = first): the objective may name the district pair (targeted moves).
++    pub(super) pos: u32,
+ }
+ 
+ /// One worker-drawn candidate proposal, plus the score it would produce if
+@@ -76,11 +78,12 @@ pub(super) struct BurstScorePacket {
+ }
+ 
+ /// Sends the same diff to every worker.
+-pub(super) fn broadcast_diff(job_sends: &[Sender<BurstJobPacket>], diff: &BurstDiff) {
++pub(super) fn broadcast_diff(job_sends: &[Sender<BurstJobPacket>], diff: &BurstDiff, pos: u32) {
+     for job in job_sends.iter() {
+         job.send(BurstJobPacket {
+             diff: diff.clone(),
+             terminate: false,
++            pos,
+         })
+         .unwrap();
+     }
+@@ -91,6 +94,7 @@ pub(super) fn terminate_burst_worker(send: &Sender<BurstJobPacket>) {
+     let _ = send.send(BurstJobPacket {
+         diff: BurstDiff::None,
+         terminate: true,
++        pos: 0,
+     });
+ }
+ 
 diff --git a/src/recom/tilted/core.rs b/src/recom/tilted/core.rs
-index 60012d3..b8a0102 100644
+index 60012d3..f1c2d42 100644
 --- a/src/recom/tilted/core.rs
 +++ b/src/recom/tilted/core.rs
-@@ -145,6 +145,11 @@ pub trait ScoringBackend: Send + Clone {
+@@ -145,6 +145,16 @@ pub trait ScoringBackend: Send + Clone {
      fn current_score(&self, graph: &Graph, partition: &Partition, state: &Self::State) -> f64 {
          self.initial_score(graph, partition, state)
      }
@@ -1175,19 +1468,28 @@ index 60012d3..b8a0102 100644
 +    fn pair_weight(&self, _state: &Self::State, _a: usize, _b: usize) -> f64 {
 +        1.0
 +    }
++
++    /// Targeted first move of a burst: the district pair to use, or None. Default: none.
++    fn forced_pair(&self, _state: &Self::State, _r: u64, _pos: u32) -> Option<(usize, usize)> {
++        None
++    }
  }
  
  /// Main-thread state for the single sequential tilted chain. Generic in the
 diff --git a/src/recom/tilted/incremental.rs b/src/recom/tilted/incremental.rs
-index 632d43d..6829a09 100644
+index 632d43d..d07ab04 100644
 --- a/src/recom/tilted/incremental.rs
 +++ b/src/recom/tilted/incremental.rs
-@@ -70,4 +70,8 @@ where
+@@ -70,4 +70,12 @@ where
      fn step_district_scores(&self, state: &Self::State) -> Option<Vec<f64>> {
          Some(self.objective.district_scores(state))
      }
 +
 +    fn pair_weight(&self, state: &Self::State, a: usize, b: usize) -> f64 {
 +        self.objective.pair_weight(state, a, b)
++    }
++
++    fn forced_pair(&self, state: &Self::State, r: u64, pos: u32) -> Option<(usize, usize)> {
++        self.objective.forced_pair(state, r, pos)
 +    }
  }

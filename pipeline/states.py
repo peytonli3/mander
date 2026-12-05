@@ -6,6 +6,9 @@ STATES = {
         "fips": "37",
         # NAD83 / North Carolina (meters) -- used for all lengths and areas.
         "crs": "EPSG:32119",
+        # the precinct file's own shapes, sounds and all, minus the open Atlantic in front of the coast (user,
+        # 2026-12-03: the original map is clean; Census-block water rules would break enacted districts)
+        "clip_ocean": True,
         "census_total_pop": 10_439_388,  # 2020 Census apportionment-independent resident total (P1)
         "election": "pres2024",
         "sources": {
@@ -107,8 +110,8 @@ STATES = {
             # flip in a good year for it); then actual seats won, then the tie-breakers. Was -0.025 (5 points) until
             # 2026-11-30: too close to "Any" to ever trade a safe seat for two winnable ones
             "margins": [-0.05, 0.0, 0.025, 0.05, 0.075, 0.10],
-            # maps with few districts: fewer margin settings (+15 / +20 rarely differ from +10 there)
-            "small_margins": {"max_seats": 4, "margins": [-0.05, 0.0, 0.05, 0.10]},
+            # (maps with few districts used to skip +5 and +15; every state has them all since 2026-12-03, for
+            # consistency -- small states run fast)
             # the water-crossing term only where the precinct graph has water links (else it is pure overhead)
             "water_min_links": 10,
             # compactness floors: none, plus these fractions of the most compact map found
@@ -118,7 +121,9 @@ STATES = {
             # "match seats to the vote": minimize the mean gap between Dem seats and the proportional
             # number across uniform swings of +-swing_range, with mean Polsby-Popper at least
             # pp_fraction x the most compact map found (plus a small compactness bonus)
-            "proportional": {"swing_range": 0.06, "swing_step": 0.01, "pp_fraction": 0.6, "pp_weight": 0.5},
+            # proportional: swing_step 0 = the weighted exact area (2026-12-04): every uniform swing, weighted by a
+            # normal density with sigma = swing_range (5 points of two-party share = 10 margin points), no window edge
+            "proportional": {"swing_range": 0.05, "swing_step": 0.0, "pp_fraction": 0.6, "pp_weight": 0.5},
         },
         "chambers": {
             "congress": {
@@ -525,7 +530,7 @@ _MORE = [
     ("IA", "Iowa", "19", "EPSG:26915", 3_190_369, 4, "cd119", "strict", {}),
     ("KS", "Kansas", "20", "EPSG:26914", 2_937_880, 4, "cd119", "strict", {}),
     ("KY", "Kentucky", "21", "EPSG:26916", 4_505_836, 6, "cd119", "strict", {}),
-    ("LA", "Louisiana", "22", "EPSG:26915", 4_657_757, 6, None, "strict", {}),          # 2026 plan (SB 121): file to find
+    ("LA", "Louisiana", "22", "EPSG:26915", 4_657_757, 6, None, "strict", {"own_all_water": True}),  # bayous: all water but the open Gulf divided (user, 2026-12-03)          # 2026 plan (SB 121): file to find
     ("MD", "Maryland", "24", "EPSG:26918", 6_177_224, 8, "cd119", "strict", {}),
     ("MN", "Minnesota", "27", "EPSG:26915", 5_706_494, 8, "cd119", "strict", {}),
     ("MS", "Mississippi", "28", "EPSG:26916", 2_961_279, 4, "cd119", "strict", {"official_tolerance": 0.02}),
@@ -549,13 +554,18 @@ _MORE = [
     ("VA", "Virginia", "51", "EPSG:26917", 8_631_393, 11, "cd119", "lenient", {}),
     ("WV", "West Virginia", "54", "EPSG:26917", 1_793_716, 2, "cd119", "strict", {}),
     ("WY", "Wyoming", "56", "EPSG:26913", 576_851, 1, None, "strict", {}),             # at large
+    # D.C.: no voting House seat -- precincts and votes only, no plans or other options (user, 2026-12-04)
+    ("DC", "District of Columbia", "11", "EPSG:26918", 689_545, 0, None, "strict", {}),
 ]
 for _i, (_ab, _nm, _fp, _crs, _pop, _seats, _plan, _water, _extra) in enumerate(_MORE):
     # the 119th Congress zip has separate files only for states that redrew before 2024; everyone is in its
     # NationalCD119.txt, split once per state into data/raw/<STATE>/baf_congress_cd119.txt (same columns)
     _ch = {"congress": _chamber("U.S. House", _seats, "congressional plan in force (119th Congress)", "2024",
                                 _BEF119 + " (NationalCD119.txt, " + _CD119 + ")",
-                                f"local:data/raw/{_ab}/baf_congress_cd119.txt", None, 0.01)} if _plan == "cd119" else {}
+                                f"local:data/raw/{_ab}/baf_congress_cd119.txt", None, 0.01)} if _plan == "cd119" else \
+        ({"congress": _chamber("U.S. House", _seats, None, None, None, None, None, 0.01)} if _seats > 1 else {})
+    # (no plan file yet: a U.S. House chamber with no enacted map -- random and optimized maps still run; the build
+    # leaves it out and writes "district": null in enacted.json)
     STATES[_ab] = _state(_nm, _fp, _ab, _crs, _pop, _ch, _ens(_seats, 200 + _i) if _ch else {},
                          water_rule=_water, **_extra)
     if _extra.get("unit_label") == "town":
@@ -563,6 +573,23 @@ for _i, (_ab, _nm, _fp, _crs, _pop, _seats, _plan, _water, _extra) in enumerate(
 
 # Texas: the 2025 congressional plan (PLANC2333) is a manual download from data.capitol.texas.gov; until it's in
 # data/raw/TX, Texas builds with its legislative chambers only (the user's decision, 2026-12-01)
-if not (__import__("pathlib").Path(__file__).resolve().parent.parent / "data/raw/TX/baf_congress.zip").exists():
-    STATES["TX"]["chambers"].pop("congress", None)
-    STATES["TX"]["ensemble"] = {k: v for k, v in STATES["TX"].get("ensemble", {}).items() if k != "congress"}
+# U.S. House plans from the Redistricting Data Hub (used with permission, 2026-12-03): standard block files made by
+# pipeline/make_baf.py from RDH's downloads (the plan's own block file, or its district shapes by block interior point)
+_RDH = "Redistricting Data Hub, "
+_RDH_PLANS = {
+    "TX": ("2025 congressional plan (PLANC2333)", "2025", _RDH + "2025 Texas Congressional Districts Approved Plan"),
+    "OH": ("2025 congressional plan (Ohio Redistricting Commission)", "2025",
+           _RDH + "2025 Ohio Congressional Districts Approved Plan"),
+    "UT": ("2025 congressional plan (court-ordered Map 1)", "2025", _RDH + "2025 Utah Congressional Districts Approved Plan"),
+    "AL": ("2026 congressional plan", "2026", _RDH + "2026 Alabama Congressional Districts Approved Plan (district shapes)"),
+    "TN": ("2026 congressional plan", "2026", _RDH + "2026 Tennessee Congressional Districts Approved Plan"),
+    "LA": ("2026 congressional plan (SB 121)", "2026", _RDH + "2026 Louisiana Congressional Districts Approved Plan (district shapes)"),
+    "CA": ("2025 congressional plan (AB 604, Proposition 50)", "2025",
+           _RDH + "2025 California Congressional Districts Approved Plan"),
+}
+for _ab, (_pl, _dt, _src) in _RDH_PLANS.items():
+    if (__import__("pathlib").Path(__file__).resolve().parent.parent / f"data/raw/{_ab}/baf_congress_rdh.csv").exists():
+        STATES[_ab]["chambers"]["congress"].update(baf=f"local:data/raw/{_ab}/baf_congress_rdh.csv", baf_member=None,
+                                                   plan=_pl, enacted=_dt, source=_src)
+    else:
+        STATES[_ab]["chambers"]["congress"].update(baf=None, plan=None, enacted=None, source=None)  # (no enacted map)

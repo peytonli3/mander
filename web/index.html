@@ -86,8 +86,8 @@
             data-tip="Paint with the selected district; right-click a precinct to pick its district. Brush size and whole-county painting change how much one stroke covers."></span></span>
             <span id="brush-label" class="value"></span></h2>
           <div class="seg small" id="draw-tool">
-            <button type="button" role="radio" data-tool="paint">Paint</button>
-            <button type="button" role="radio" data-tool="pan">Pan</button>
+            <button type="button" role="radio" data-tool="paint" title="Paint (P switches tools)">Paint</button>
+            <button type="button" role="radio" data-tool="pan" title="Pan (P switches tools; hold Space to pan while painting)">Pan</button>
           </div>
           <input type="range" id="brush" min="0" max="60" step="2" value="0" aria-label="Brush size (pixels)" />
           <label class="check"><input type="checkbox" id="whole-county" /> Paint whole counties</label>
@@ -180,7 +180,7 @@
 
         <footer id="footer"></footer>
       </aside>
-      <main id="map" aria-label="Map"></main>
+      <main id="map" aria-label="Map"><div id="loadbar" hidden><div class="loadbar-track"><div class="loadbar-fill"></div></div><span class="loadbar-text"></span></div></main>
       <div id="tooltip" role="status" hidden></div>
       <div id="brush-cursor" hidden></div>
       <div id="draw-chip" hidden></div>

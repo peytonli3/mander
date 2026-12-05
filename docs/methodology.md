@@ -17,7 +17,7 @@ page; tooltips on the site stay short and point here.
   owned whole: ponds, lakes, and river reaches or bays cut off from open water. In open water a precinct owns only
   the 250 m nearest its shore, and only where that band meets the band of another precinct across the water (a river
   or channel up to about 500 m wide); the meeting part is owned, not the whole strip along the shore. Two precincts whose land touches somewhere (a river with a bridge block) still meet across the water, except within two bands of the place their land touches (where neighbors along one shore meet anyway). Water inside a single precinct that is joined to the sea stays open. Finally, any area left to nobody but completely surrounded by precincts (a sliver of river, a pond,
-  water sealed off from the sea by owned narrows) is split among the precincts around it by equal distance. Owned water is split among the precincts on its shores by nearest shore: exactly (equal distance) for rivers, estuaries, ponds, small lakes and canals; by shore points every 100 m for open sea and bays (USGS types) and any water over 200 km² and 5 km wide, where nothing is across and the exact middle doesn't matter. A
+  water sealed off from the sea by owned narrows) is split among the precincts around it by equal distance. Owned water is split among the precincts on its shores by nearest shore: exactly (equal distance) for rivers, ponds, small lakes and canals; by shore points every 100 m for open sea, bays and estuaries (USGS types) and any water over 200 km² and 5 km wide, where nothing is across and the exact middle doesn't matter. A
   precinct never owns water its land doesn't touch. The largest lakes stay open (see Display only); salt ponds
   behind a barrier beach that reach the sea stay open.
 - **Precincts in several pieces:** rebuilding precincts from blocks can leave a precinct in separate pieces. Empty
@@ -68,8 +68,8 @@ page; tooltips on the site stay short and point here.
   point or two short of its line still counts for part of a seat. This is a scoring rule, not a forecast; the chance of winning in a given year is shown
   with the uniform-swing slider.
 - **Seat score** (what the ranking uses): "+5" to "+20": 95% the seats past the line plus 5% the districts won
-  today; In reach: 85% the seats past its line (better-year win chances) plus 10% the win chances today (both on
-  the 2-point curve) plus 5% the districts won today, so a map also keeps the seats it holds now safe.
+  today; In reach: 90% the seats past its line (better-year win chances) plus 7.5% the win chances today (both on
+  the 2-point curve) plus 2.5% the districts won today, so a map also keeps the seats it holds now safe.
 - **Upper limit:** the most seats the precinct votes allow if district shapes didn't matter:
   k seats are only possible if the party's best precincts (most margin per resident), enough to fill k districts,
   still clear the margin together. How concentrated a party's voters are decides how close a real map can get.
@@ -98,6 +98,12 @@ page; tooltips on the site stay short and point here.
 - **Match seats to the vote** and **Highly competitive** are held to ≥ 60% on the same scale, and are ranked like
   every other setting: their own score (seats following the statewide vote across uniform swings; districts inside
   45–55%) plus the same tie-breakers (compactness, detached pieces). Both come in a county-following version too.
+- **Divided according to votes, exactly** (since 2026-12-04): the score is the area between the Democratic share of
+  seats and the Democratic share of the vote as the 2024 result swings uniformly either way, each swing weighted by a
+  bell curve centered on no swing (10 margin points wide, i.e. 5 points of two-party share). Big swings count less but
+  never stop counting, so no district can be parked just outside a fixed range (the earlier score looked only at
+  ±6 points, in 1-point steps, and the searches put districts at about 44% to dodge it). It is computed exactly:
+  seats change only where a district crosses 50%, so the area between those points has a closed form.
 - **The most compact map known** is the best of: our own compact searches, weighted Voronoi maps (below), the
   BDistricting plan for the chamber (bdistricting.com, Brian Olson; CC BY-SA 3.0), and every other map found,
   all polished for compactness.
@@ -188,6 +194,15 @@ check (`pipeline/parity.py`) confirms all three give the same scores.
   another district) from every best map and from each other, kept as starts so the search does not get stuck.
 - **When the levels rise** (the most compact map improved), every map that fell below its level is climbed back
   first, seats kept, and polished.
+- **Stuck settings: reaching out from a city** (since 2026-12-04). When a gerrymander setting has gone two rounds
+  without a better map, a third of its tries start by extending the party's safest district (a city with votes to
+  spare) to a cluster of favorable precincts in a district the party doesn't win, along the path with the fewest
+  opposing voters; populations are balanced with the fewest moves, and the try's own search then cleans up the thin
+  arm and climbs back to the compactness level. Single moves and two-district re-splits can't make that leap: every
+  step on the way looks worse before it pays off.
+- **Vote swaps and chains in the polish** (since 2026-12-04, under test): neighboring districts trade a border
+  precinct that leans slightly to the opponent for one that leans heavily the party's way; and a close district takes
+  a favorable precinct from a neighbor, the loss being passed along a path of districts to the safest one.
 - **New chambers:** base maps (compact, county-following, competitive, proportional), BDistricting's plan and
   weighted Voronoi starts, then scheduler rounds (mostly from random plans at first), a full polish and population
   equalizing.

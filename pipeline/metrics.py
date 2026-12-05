@@ -211,11 +211,11 @@ def expected_count(t, margin):
 
 def reach_count(t, margin):
     """Seat score (every setting but "Any"), as in the Rust objective: +5..+20: 0.95 x expected seats + 0.05 x
-    districts won today; In reach: 0.85 x better-year win chances + 0.1 x win chances today (both on the 2-point
-    curve) + 0.05 x districts won today."""
-    if margin < 0:  # In reach: 85% better-year win chances + 10% win chances today (2-point curve) + 5% won today
-        return (0.85 * _win_chances(t, 0.5 + margin, REACH_SPREAD) + 0.1 * _win_chances(t, 0.5, REACH_SPREAD)
-                + 0.05 * int((np.asarray(t, dtype=float) > 0.5).sum()))
+    districts won today; In reach: 0.9 x better-year win chances + 0.075 x win chances today (both on the 2-point
+    curve) + 0.025 x districts won today."""
+    if margin < 0:  # In reach: 90% better-year win chances + 7.5% win chances today (2-point curve) + 2.5% won today
+        return (0.9 * _win_chances(t, 0.5 + margin, REACH_SPREAD) + 0.075 * _win_chances(t, 0.5, REACH_SPREAD)
+                + 0.025 * int((np.asarray(t, dtype=float) > 0.5).sum()))
     return 0.95 * _win_chances(t, 0.5 + margin) + 0.05 * int((np.asarray(t, dtype=float) > 0.5).sum())
 
 
