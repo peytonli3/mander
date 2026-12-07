@@ -338,8 +338,14 @@ def load_blocks(path, crs, log, state_name=None):
             for c in counties:
                 z = fetch(f"https://www2.census.gov/geo/tiger/TIGER2020/AREAWATER/tl_2020_{c}_areawater.zip",
                           raw / f"tl_2020_{c}_areawater.zip")
-                aw.append(gpd.read_file(f"zip://{z}", columns=[], engine="pyogrio").to_crs(crs).geometry.values)
+                g = gpd.read_file(f"zip://{z}", columns=["MTFCC"], engine="pyogrio").to_crs(crs)
+                aw.append(g.geometry.values)
+                OCEAN_WATER.extend(g.geometry.values[(g.MTFCC == "H2053").values].tolist())  # ocean / sea: no shore bands
         aw = np.concatenate(aw) if aw else np.array([])
+        if len(aw) and os.environ.get("MANDER_ROUGH_WATER") == "1":
+            # coarse water rules (user, 2026-12-06, for Alaska): every water body gets the fast rough split, not only
+            # the sea, bays and estuaries
+            SEA_WATER.extend(aw.tolist())
         if len(aw):
             # big features (the Gulf of Mexico, a sound) cut into 5 km tiles once, so each block's cut works on the few
             # tiles it touches, not on the whole sea (the same water, computed locally)
@@ -1555,23 +1561,44 @@ def drop_edges(edges, drop, water_ids, link_geom, link_kind, edge_geoms, outer):
 
 def drop_over_links(prec, edges, link_geom, link_kind, log):
     """Links (bridges, ferries, water lines) that pass over another precinct's land or water are left out: only links
-    a district can use on its own are kept. Returns (edges, link_geom, link_kind), re-indexed."""
+    a district can use on its own are kept. Each end is linked instead to the first precinct the link crosses from
+    that end (user, 2026-12-06), unless they already border, so a unit never loses its only connection. Returns
+    (edges, link_geom, link_kind), re-indexed (the replacement links at the end)."""
     geoms = prec.geometry.values
     tree = shapely.STRtree(shapely.buffer(geoms, -1.0))
-    keep, drop = [], 0
+    have = {(min(a, b), max(a, b)) for a, b, _ in edges}
+    keep, drop, extra = [], 0, []
     for k, (a, b, ln) in enumerate(edges):
         if ln <= 0 and link_kind.get(k) != "ferry_added":  # (a ferry added by hand was reviewed as it is)
             seg = link_geom.get(k)
             if seg is None:
                 seg = shapely.shortest_line(geoms[a], geoms[b])
-            if any(i != a and i != b for i in tree.query(seg, predicate="intersects")):
+            hit = [int(i) for i in tree.query(seg, predicate="intersects") if i != a and i != b]
+            if hit:
                 drop += 1
+                for end in (a, b):
+                    first = min(hit, key=lambda j: shapely.distance(geoms[end], geoms[j]))
+                    pair = (min(end, first), max(end, first))
+                    if pair in have:
+                        continue
+                    s2 = shapely.shortest_line(geoms[end], geoms[first])
+                    if any(i not in pair for i in tree.query(s2, predicate="intersects")):
+                        continue  # (the shorter line crosses something too: no replacement)
+                    have.add(pair)
+                    extra.append((pair, s2, link_kind.get(k, "island")))
                 continue
         keep.append(k)
     new = {old: j for j, old in enumerate(keep)}
-    log(f"links passing over another precinct: {drop} left out")
-    return ([edges[k] for k in keep], {new[k]: v for k, v in link_geom.items() if k in new},
-            {new[k]: v for k, v in link_kind.items() if k in new})
+    out_e = [edges[k] for k in keep]
+    out_g = {new[k]: v for k, v in link_geom.items() if k in new}
+    out_k = {new[k]: v for k, v in link_kind.items() if k in new}
+    for (x, y), s2, kind in extra:
+        out_g[len(out_e)] = s2
+        out_k[len(out_e)] = kind
+        out_e.append((x, y, 0.0))
+    log(f"links passing over another precinct: {drop} left out; {len(extra)} replaced by links to the first precinct "
+        f"crossed")
+    return out_e, out_g, out_k
 
 
 def link_records(prec, edges, geoms_in, kinds, web, log, exempt=()):
@@ -1655,6 +1682,7 @@ def connect_components(prec, edges, log, same_county=False, link_geoms=None):
     county = prec.county.values
     popd = prec["pop"].values > 0
     synthetic = []
+    inner_tree = None
     while len(comps) > 1:
         comp = comps[-1]
         inside = np.array(sorted(comp))
@@ -1675,6 +1703,17 @@ def connect_components(prec, edges, log, same_county=False, link_geoms=None):
             if best is None or d < best[2]:
                 best = (int(i), int(outside[k]), float(d))
         i, k, d = best
+        # the line to the nearest populated unit may cross another precinct (it would then be dropped as passing over
+        # it, leaving the piece with no connection): link to the first precinct crossed instead (user, 2026-12-06)
+        full = prec.geometry.values
+        if inner_tree is None:
+            inner_tree = shapely.STRtree(shapely.buffer(full, -1.0))
+        seg = shapely.shortest_line(full[i], full[k])
+        hit = [int(j) for j in inner_tree.query(seg, predicate="intersects") if j != i and j != k and j not in comp]
+        if hit:
+            k2 = min(hit, key=lambda j: shapely.distance(full[i], full[j]))
+            log(f"    (the line to {prec.geoid[k]} crosses {len(hit)} precinct(s): linked to {prec.geoid[k2]} instead)")
+            k, d = k2, float(shapely.distance(full[i], full[k2]))
         synthetic.append((min(i, k), max(i, k), 0.0))
         G.add_edge(i, k)
         log(f"    synthetic edge: component of {len(comp)} precinct(s) [{prec.geoid[i]}] -> "

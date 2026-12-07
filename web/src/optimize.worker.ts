@@ -36,6 +36,9 @@ export interface OptInput {
   tidy: { safety: number; pp_min: number; pp_mean: number; pp_all: number; reach: number; pp_cap: number; pp_cap_slope: number };
   seconds: number;
   seed: number;
+  usable: Uint8Array; // per CSR entry: 1 = a connection districts may rely on (the pipeline's water rules)
+  land: Uint8Array; // per CSR entry: 1 = a shared boundary over land (border moves stay on these)
+  water: { search: number; tidy: number; cap: number }; // the water term: weights, and the crossings cap
 }
 
 export type OptMessage =
@@ -69,11 +72,16 @@ function normCdf(x: number): number {
 }
 
 const SEAT_W = { progress: 0.35, safety: 0.25, packing: 0.14 }; // pipeline seat_weights
-const SAFETY_CAP = 0.1, PACKING_CAP = 0.3, SPREAD = 0.02;
+const SAFETY_CAP = 0.1, PACKING_CAP = 0.3;
+// the pipeline's seat curves (metrics.py / the Rust objective, 2026-12-05): +5..+20 count each district's win chance at
+// the setting's line on a 0.2-point curve (nearly a hard count); In reach keeps the 2-point curve (a better year is
+// uncertain) and mixes 90% better-year chances, 7.5% chances today and 2.5% districts won today
+const SEAT_SPREAD = 0.002, REACH_SPREAD = 0.02;
 
 function run(I: OptInput) {
   const post = (m: OptMessage) => (self as unknown as Worker).postMessage(m);
   const { n, seats, start, nbr, elen, pop } = I;
+  const usable = I.usable, landE = I.land;
   const rand = rng(I.seed);
   const a = Int32Array.from(I.assign);
   const totalPop = pop.reduce((x, y) => x + y, 0);
@@ -119,7 +127,7 @@ function run(I: OptInput) {
         const u = nodes[q];
         for (let k = start[u]; k < start[u + 1]; k++) {
           const v = nbr[k];
-          if (comp[v] < 0 && a[v] === a[r]) { comp[v] = id; nodes.push(v); }
+          if (usable[k] && comp[v] < 0 && a[v] === a[r]) { comp[v] = id; nodes.push(v); }
         }
       }
       list.push({ d: a[r], nodes });
@@ -152,13 +160,38 @@ function run(I: OptInput) {
   // ---------------------------------------------------------------- tallies
   const D = new Float64Array(seats + 1), R = new Float64Array(seats + 1);
   const A = new Float64Array(seats + 1), P = new Float64Array(seats + 1);
+  // water crossings (detached pieces): per district, its land pieces - 1 (joined only over land boundaries)
+  const cross = new Int32Array(seats + 1);
+  const seenC = new Int32Array(n).fill(-1);
+  let stampC = 0;
+  const crossOf = (asg: Int32Array, d: number, members: Iterable<number>) => {
+    stampC++;
+    let pcs = 0;
+    for (const s0 of members) {
+      if (asg[s0] !== d || seenC[s0] === stampC) continue;
+      pcs++;
+      seenC[s0] = stampC;
+      const st = [s0];
+      while (st.length) {
+        const x = st.pop()!;
+        for (let k = start[x]; k < start[x + 1]; k++) {
+          const y = nbr[k];
+          if (landE[k] && asg[y] === d && seenC[y] !== stampC) { seenC[y] = stampC; st.push(y); }
+        }
+      }
+    }
+    return Math.max(0, pcs - 1);
+  };
   const tally = (asg: Int32Array) => {
     D.fill(0); R.fill(0); A.fill(0); P.fill(0); dPop.fill(0);
+    const members: number[][] = Array.from({ length: seats + 1 }, () => []);
     for (let i = 0; i < n; i++) {
       const d = asg[i];
+      members[d].push(i);
       D[d] += I.dem[i]; R[d] += I.rep[i]; A[d] += I.area[i]; P[d] += I.outer[i]; dPop[d] += pop[i];
       for (let k = start[i]; k < start[i + 1]; k++) if (asg[nbr[k]] !== d) P[d] += elen[k];
     }
+    for (let d = 1; d <= seats; d++) cross[d] = crossOf(asg, d, members[d]);
   };
   /** Re-tally districts da and db from their nodes (after a ReCom step). */
   const tally2 = (asg: Int32Array, da: number, db: number, nodes: number[]) => {
@@ -168,6 +201,7 @@ function run(I: OptInput) {
       D[d] += I.dem[i]; R[d] += I.rep[i]; A[d] += I.area[i]; P[d] += I.outer[i]; dPop[d] += pop[i];
       for (let k = start[i]; k < start[i + 1]; k++) if (asg[nbr[k]] !== d) P[d] += elen[k];
     }
+    cross[da] = crossOf(asg, da, nodes); cross[db] = crossOf(asg, db, nodes);
   };
 
   // ---------------------------------------------------------------- score
@@ -203,18 +237,24 @@ function run(I: OptInput) {
       if (t > 0.5) { won++; safe += Math.sqrt(Math.min((t - 0.5) / (I.margin + SAFETY_CAP), 1)); }
       if (t > thr) wins++;
       else { lost++; bestLoser = Math.max(bestLoser, t); packing += Math.min(1, Math.max(0, ((1 - t) - 0.5) / PACKING_CAP)); }
-      if (I.margin !== 0) { any += normCdf((t - 0.5) / SPREAD); good += normCdf((t - thr) / SPREAD); }
+      if (I.margin < 0) { any += normCdf((t - 0.5) / REACH_SPREAD); good += normCdf((t - thr) / REACH_SPREAD); }
+      else if (I.margin > 0) good += normCdf((t - thr) / SEAT_SPREAD);
     }
     if (I.margin >= 0) any = won;
-    // expected seats (every setting but "Any"): In reach 85/10/5, +5..+20 the win chance at the line
-    // seat score (every setting but "Any"): 95% the win chances at the setting's line + 5% districts won today
-    const reach = I.margin < 0 ? good : 0.95 * good + 0.05 * won; // In reach: better-year chances alone
+    // seat score (every setting but "Any"), as the pipeline: In reach 0.9 x better-year chances + 0.075 x chances today
+    // + 0.025 x districts won today; +5..+20 0.95 x win chances at the setting's line + 0.05 x districts won today
+    const reach = I.margin < 0 ? 0.9 * good + 0.075 * any + 0.025 * won : 0.95 * good + 0.05 * won;
     const lv1 = I.margin !== 0 ? reach : wins;
     const safety = won ? safe / won : 0;
-    const rest = (tidyMode
+    const rest0 = (tidyMode
       ? (I.margin !== 0 ? 0 : I.tidy.safety * safe) + I.tidy.pp_min * ppMin + I.tidy.pp_mean * (I.tidy.pp_cap > 0 ? I.tidy.pp_cap * (1 - Math.exp(-lowQ / I.tidy.pp_cap)) : lowQ) + I.tidy.pp_all * (ppSum / seats)
       : SEAT_W.progress * (bestLoser / thr) + (I.margin !== 0 ? 0 : SEAT_W.safety * safety) + SEAT_W.packing * (lost ? packing / lost : 1))
       ;
+    // fewer detached pieces (the pipeline's water term): weight x (1 - min(crossings, cap) / cap)
+    let nc = 0;
+    for (let d = 1; d <= seats; d++) nc += cross[d];
+    const waterT = (tidyMode ? I.water.tidy : I.water.search) * (1 - Math.min(nc, I.water.cap) / I.water.cap);
+    const rest = rest0 + waterT;
     const tie = 0.5 + 0.5 * rest / (1 + Math.abs(rest)); // squeezed into (0, 1) without saturating, as in the pipeline
     const base = I.margin !== 0 ? lv1 + rest : lv1 + tie; // outside "Any": a straight sum, no levels
     if (seatFirst) {
@@ -236,17 +276,22 @@ function run(I: OptInput) {
   const find = (x: number): number => { while (uf[x] !== x) { uf[x] = uf[uf[x]]; x = uf[x]; } return x; };
   let lastPair: [number, number, number[]] = [0, 0, []];
   let lo = 0, hi = Infinity; // ReCom cut bounds (district population)
-  const recom = (): boolean => {
-    let u = 0, v = 0;
-    for (let tries = 0; ; tries++) {
-      u = Math.floor(rand() * n);
-      const deg = start[u + 1] - start[u];
-      if (!deg) continue;
-      v = nbr[start[u] + Math.floor(rand() * deg)];
-      if (cur[u] !== cur[v]) break;
-      if (tries > 100000) return false;
+  const recom = (pair?: [number, number]): boolean => {
+    let da = 0, db = 0;
+    if (pair) {
+      [da, db] = pair;
+    } else {
+      let u = 0, v = 0;
+      for (let tries = 0; ; tries++) {
+        u = Math.floor(rand() * n);
+        const deg = start[u + 1] - start[u];
+        if (!deg) continue;
+        v = nbr[start[u] + Math.floor(rand() * deg)];
+        if (cur[u] !== cur[v]) break;
+        if (tries > 100000) return false;
+      }
+      da = cur[u]; db = cur[v];
     }
-    const da = cur[u], db = cur[v];
     const nodes: number[] = [];
     for (let i = 0; i < n; i++) if (cur[i] === da || cur[i] === db) nodes.push(i);
     const edges: [number, number, number][] = [];
@@ -254,7 +299,7 @@ function run(I: OptInput) {
       uf[x] = x;
       for (let k = start[x]; k < start[x + 1]; k++) {
         const y = nbr[k];
-        if (y > x && (cur[y] === da || cur[y] === db)) edges.push([rand(), x, y]);
+        if (usable[k] && y > x && (cur[y] === da || cur[y] === db)) edges.push([rand(), x, y]);
       }
     }
     edges.sort((p, r) => p[0] - r[0]);
@@ -300,10 +345,40 @@ function run(I: OptInput) {
     return true;
   };
 
+  /** The pipeline's targeted pair (steps 1, 6 and 10 of a burst): the farthest-apart pair of neighboring districts
+   *  held by different parties whose combined votes clear the line -- else held by the same party -- one of the 3
+   *  farthest-apart at random; null if none. Reads the tallies (D, R) of `cur`. */
+  const targetPair = (): [number, number] | null => {
+    const good = (d: number) => (I.target === "dem" ? D[d] : R[d]);
+    const tot = (d: number) => D[d] + R[d];
+    const tsh = (d: number) => (tot(d) > 0 ? good(d) / tot(d) : 0.5);
+    const adjD = new Set<number>();
+    for (let u = 0; u < n; u++) for (let k = start[u]; k < start[u + 1]; k++) {
+      const x = cur[u], y = cur[nbr[k]];
+      if (usable[k] && x < y) adjD.add(x * (seats + 1) + y);
+    }
+    const clears = (x: number, y: number) => tot(x) + tot(y) > 0 && (good(x) + good(y)) / (tot(x) + tot(y)) > thr;
+    const pick = (same: boolean) => {
+      const out: [number, number, number][] = [];
+      for (const c of adjD) {
+        const x = Math.floor(c / (seats + 1)), y = c % (seats + 1);
+        const sx = tsh(x) > 0.5, sy = tsh(y) > 0.5;
+        if ((sx === sy) === same && clears(x, y)) out.push([Math.abs(tsh(x) - tsh(y)), x, y]);
+      }
+      return out.sort((p, q) => q[0] - p[0]).slice(0, 3);
+    };
+    let top = pick(false);
+    if (!top.length) top = pick(true);
+    if (!top.length) return null;
+    const c = top[Math.floor(rand() * top.length)];
+    return [c[1], c[2]];
+  };
+
   // ---------------------------------------------------------------- single-precinct border moves (tidy)
-  const connectedWithout = (asg: Int32Array, d: number, u: number): boolean => {
+  /** District d stays in one piece without u: its neighbors of u over `mask` edges still reach each other over them. */
+  const joinedWithout = (asg: Int32Array, d: number, u: number, mask: Uint8Array): boolean => {
     const targets: number[] = [];
-    for (let k = start[u]; k < start[u + 1]; k++) if (asg[nbr[k]] === d && nbr[k] !== u) targets.push(nbr[k]);
+    for (let k = start[u]; k < start[u + 1]; k++) if (mask[k] && asg[nbr[k]] === d && nbr[k] !== u) targets.push(nbr[k]);
     if (targets.length <= 1) return targets.length === 1;
     const seen = new Set<number>([targets[0], u]);
     const stack = [targets[0]];
@@ -313,11 +388,15 @@ function run(I: OptInput) {
       const x = stack.pop()!;
       for (let k = start[x]; k < start[x + 1]; k++) {
         const y = nbr[k];
-        if (asg[y] === d && !seen.has(y)) { seen.add(y); if (want.has(y)) need--; stack.push(y); }
+        if (mask[k] && asg[y] === d && !seen.has(y)) { seen.add(y); if (want.has(y)) need--; stack.push(y); }
       }
     }
     return need === 0;
   };
+  /** Removing u keeps district d connected over every allowed link (water links too: a piece hanging off u by a
+   *  bridge or ferry must not be cut off) and adds no land piece (its land neighbors still meet over land). */
+  const connectedWithout = (asg: Int32Array, d: number, u: number): boolean =>
+    joinedWithout(asg, d, u, usable) && joinedWithout(asg, d, u, landE);
   /** Move precinct u from its district to `to` in the tallies (D, R, A, P, dPop) and in asg. */
   const applyMove = (asg: Int32Array, u: number, to: number) => {
     const from = asg[u];
@@ -338,7 +417,9 @@ function run(I: OptInput) {
       const from = asg[u];
       const deg = start[u + 1] - start[u];
       if (!deg) continue;
-      const to = asg[nbr[start[u] + Math.floor(rand() * deg)]];
+      const kk = start[u] + Math.floor(rand() * deg);
+      if (!landE[kk]) continue; // (border moves over land only: no new detached piece)
+      const to = asg[nbr[kk]];
       if (to === from) continue;
       const pf = dPop[from] - pop[u], pt = dPop[to] + pop[u];
       if (Math.abs(pf / ideal - 1) > I.tol || Math.abs(pt / ideal - 1) > I.tol) continue;
@@ -368,7 +449,13 @@ function run(I: OptInput) {
       cur.set(best);
       tally(cur);
       for (let b = 0; b < 10; b++) {
-        if (!recom()) continue;
+        // the 1st, 6th and 10th step: the targeted pair (up to 10 tree draws), else a random pair
+        let okStep = false;
+        if (b === 0 || b === 5 || b === 9) {
+          const pr = targetPair();
+          for (let tr = 0; pr && tr < 10 && !okStep; tr++) okStep = recom(pr);
+        }
+        if (!okStep && !recom()) continue;
         steps++;
         tally2(cur, lastPair[0], lastPair[1], lastPair[2]);
         const [s, w, ok] = score();
@@ -416,17 +503,282 @@ function run(I: OptInput) {
     rescoreBest();
     if (bestWins < winsBefore) notes.push(`population could not be balanced without losing a seat (${winsBefore} -> ${bestWins})`);
   }
-  while (performance.now() < deadline && !stopFlag) {
-    bursts(Math.min(deadline, performance.now() + 300), "tidy");
+  // the last 15% of the run: the pipeline's polish -- peninsula swaps, then population equalizing
+  const polishAt = deadline - 0.15 * (deadline - tAt);
+  while (performance.now() < polishAt && !stopFlag) {
+    bursts(Math.min(polishAt, performance.now() + 300), "tidy");
     cur.set(best);
     tally(cur);
     const s = flips(cur, bestScore, 4 * n);
     if (s >= bestScore) { best = Int32Array.from(cur); rescoreBest(); }
     report("tidy");
   }
+  if (!stopFlag) {
+    peninsulas(deadline - 0.03 * (deadline - tAt));
+    equalize();
+    rescoreBest();
+  }
   if (fixedPieces) notes.push(`${fixedPieces} stray piece${fixedPieces > 1 ? "s" : ""} reattached`);
   if (dev0 > I.tol) notes.push(`population balanced from ${(dev0 * 100).toFixed(1)}% off`);
   post({ type: "done", assign: best, steps, feasible: bestOk, note: notes.join("; ") });
+
+  // ---------------------------------------------------------------- polish (ported from pipeline/refine.py)
+  /** Land neighbors of u in district d (border moves and contiguity over land only). */
+  function landTo(asg: Int32Array, u: number, d: number): number {
+    let l = 0;
+    for (let k = start[u]; k < start[u + 1]; k++) if (landE[k] && asg[nbr[k]] === d) l += elen[k];
+    return l;
+  }
+  /** District d's land pieces - 1 in asg (-1 if empty): a move may not raise it (a district with an island is in two
+   *  pieces over land from the start, so "in one piece over land" would refuse every move it is part of). */
+  function landPieces(asg: Int32Array, d: number): number {
+    const members: number[] = [];
+    for (let i = 0; i < n; i++) if (asg[i] === d) members.push(i);
+    if (!members.length) return -1;
+    // (and connected over every allowed link: otherwise -1, so no move that cuts a district apart is accepted)
+    const seen = new Set<number>([members[0]]), st = [members[0]];
+    while (st.length) {
+      const x = st.pop()!;
+      for (let k = start[x]; k < start[x + 1]; k++) {
+        const y = nbr[k];
+        if (usable[k] && asg[y] === d && !seen.has(y)) { seen.add(y); st.push(y); }
+      }
+    }
+    return seen.size === members.length ? crossOf(asg, d, members) : -1;
+  }
+  /** Bring districts ds within the tolerance by moving border precincts among them (the most border-shortening first),
+   *  each staying in one piece over land (refine.rebalance_many). */
+  function rebalanceMany(asg: Int32Array, ds: number[]): boolean {
+    const lo3 = ideal * (1 - I.tol), hi3 = ideal * (1 + I.tol);
+    const pops = new Map<number, number>(ds.map((x) => [x, 0]));
+    for (let i = 0; i < n; i++) if (pops.has(asg[i])) pops.set(asg[i], pops.get(asg[i])! + pop[i]);
+    for (let it = 0; it < 800; it++) {
+      const out = ds.filter((x) => pops.get(x)! < lo3 || pops.get(x)! > hi3);
+      if (!out.length) return true;
+      const ex = (y: number) => Math.max(pops.get(y)! - hi3, lo3 - pops.get(y)!);
+      const x = out.reduce((p, q) => (ex(q) > ex(p) ? q : p));
+      const over = pops.get(x)! > hi3;
+      const others = ds.filter((y) => y !== x).sort((p, q) => (over ? pops.get(p)! - pops.get(q)! : pops.get(q)! - pops.get(p)!));
+      let moved = false;
+      for (const y of others) {
+        const [frm, to] = over ? [x, y] : [y, x];
+        const cands: [number, number][] = [];
+        for (let u = 0; u < n; u++) {
+          if (asg[u] !== frm) continue;
+          const cTo = landTo(asg, u, to);
+          if (cTo <= 0 || pops.get(frm)! - pop[u] < lo3 * 0.97) continue;
+          cands.push([cTo - landTo(asg, u, frm), u]);
+        }
+        cands.sort((p, q) => q[0] - p[0]);
+        const before = landPieces(asg, frm);
+        for (const [, u] of cands.slice(0, 8)) {
+          asg[u] = to;
+          if (landPieces(asg, frm) <= before && landPieces(asg, frm) >= 0) { pops.set(frm, pops.get(frm)! - pop[u]); pops.set(to, pops.get(to)! + pop[u]); moved = true; break; }
+          asg[u] = frm;
+        }
+        if (moved) break;
+      }
+      if (!moved) return false;
+    }
+    return ds.every((x) => pops.get(x)! >= lo3 && pops.get(x)! <= hi3);
+  }
+  /** Peninsula swaps (refine.peninsulas): each district's protrusions -- peel r = 1..4 layers; pieces of what's left
+   *  other than the largest (with the peeled precincts nearest them), and precincts not within r of it (thin tendrils)
+   *  -- most border removed per precinct first, each moved wholesale to the neighbor it touches most: alone, swapped
+   *  with a piece of that neighbor (population within 60%), or rotated through a third district; population is then
+   *  rebalanced, and the result kept if the site's ranking improves and every rule holds. Until nothing improves. */
+  function peninsulas(until: number) {
+    const asg = Int32Array.from(best);
+    tally(asg);
+    let [curS, , curOk] = score();
+    if (!curOk) return;
+    const failed = new Set<string>();
+    const protrusions = (d: number, r: number): number[][] => {
+      const nodes: number[] = [];
+      for (let i = 0; i < n; i++) if (asg[i] === d) nodes.push(i);
+      const depth = new Map<number, number>(), q: number[] = [];
+      for (const u of nodes) {
+        let edge = I.outer[u] > 0;
+        for (let k = start[u]; k < start[u + 1] && !edge; k++) if (asg[nbr[k]] !== d) edge = true;
+        if (edge) { depth.set(u, 0); q.push(u); }
+      }
+      for (let h = 0; h < q.length; h++) {
+        const u = q[h];
+        for (let k = start[u]; k < start[u + 1]; k++) {
+          const v = nbr[k];
+          if (landE[k] && asg[v] === d && !depth.has(v)) { depth.set(v, depth.get(u)! + 1); q.push(v); }
+        }
+      }
+      const core = nodes.filter((u) => (depth.get(u) ?? 0) >= r);
+      if (!core.length) return [];
+      const back = new Map<number, number>(core.map((u) => [u, 0]));
+      const q2 = [...core];
+      for (let h = 0; h < q2.length; h++) {
+        const u = q2[h];
+        if (back.get(u)! >= r) continue;
+        for (let k = start[u]; k < start[u + 1]; k++) {
+          const v = nbr[k];
+          if (landE[k] && asg[v] === d && !back.has(v)) { back.set(v, back.get(u)! + 1); q2.push(v); }
+        }
+      }
+      const comps: number[][] = [];
+      const thin = new Set(nodes.filter((u) => !back.has(u)));
+      const seen = new Set<number>();
+      for (const s0 of thin) {
+        if (seen.has(s0)) continue;
+        const comp = [s0];
+        seen.add(s0);
+        for (let h = 0; h < comp.length; h++) {
+          const u = comp[h];
+          for (let k = start[u]; k < start[u + 1]; k++) { const v = nbr[k]; if (landE[k] && thin.has(v) && !seen.has(v)) { seen.add(v); comp.push(v); } }
+        }
+        comps.push(comp);
+      }
+      // bulbs: the core in several pieces -- every piece but the largest, with the peeled precincts nearest it
+      const coreSet = new Set(core), label = new Map<number, number>(), pieces: number[][] = [];
+      for (const s0 of core) {
+        if (label.has(s0)) continue;
+        const kk = pieces.length, comp = [s0];
+        label.set(s0, kk);
+        for (let h = 0; h < comp.length; h++) {
+          const u = comp[h];
+          for (let k = start[u]; k < start[u + 1]; k++) { const v = nbr[k]; if (landE[k] && coreSet.has(v) && !label.has(v)) { label.set(v, kk); comp.push(v); } }
+        }
+        pieces.push(comp);
+      }
+      if (pieces.length > 1) {
+        const q3 = [...core];
+        for (let h = 0; h < q3.length; h++) {
+          const u = q3[h];
+          for (let k = start[u]; k < start[u + 1]; k++) { const v = nbr[k]; if (landE[k] && asg[v] === d && !label.has(v)) { label.set(v, label.get(u)!); q3.push(v); } }
+        }
+        let main = 0;
+        pieces.forEach((p, kk) => { if (p.length > pieces[main].length) main = kk; });
+        const regions = new Map<number, number[]>();
+        for (const [u, kk] of label) if (kk !== main) (regions.get(kk) ?? regions.set(kk, []).get(kk)!).push(u);
+        comps.push(...regions.values());
+      }
+      return comps;
+    };
+    const gainOf = (S: number[], d: number) => {
+      const Ss = new Set(S);
+      let g = 0;
+      for (const u of S) {
+        g += I.outer[u];
+        for (let k = start[u]; k < start[u + 1]; k++) if (!Ss.has(nbr[k])) g += asg[nbr[k]] !== d ? elen[k] : -elen[k];
+      }
+      return g;
+    };
+    const attempt = (moves: [number[], number][]): [number, Int32Array] | null => {
+      const b = Int32Array.from(asg);
+      const ds = new Set<number>();
+      for (const [S, to] of moves) { ds.add(asg[S[0]]); ds.add(to); for (const u of S) b[u] = to; }
+      for (const x of ds) { const pb = landPieces(b, x); if (pb < 0 || pb > landPieces(asg, x)) return null; }
+      if (!rebalanceMany(b, [...ds])) return null;
+      tally(b);
+      const [s, , ok] = score();
+      return ok ? [s, b] : null;
+    };
+    let improved = true;
+    while (improved && performance.now() < until && !stopFlag) {
+      improved = false;
+      const found: [number, number, number[]][] = [];
+      for (let d = 1; d <= seats; d++) {
+        let size = 0;
+        for (let i = 0; i < n; i++) if (asg[i] === d) size++;
+        const seenK = new Set<string>();
+        for (const r of [1, 2, 3, 4]) for (const S of protrusions(d, r)) {
+          const kS = d + ":" + [...S].sort((p, q) => p - q).join(",");
+          if (seenK.has(kS) || S.length > 0.45 * size) continue;
+          seenK.add(kS);
+          const g = gainOf(S, d);
+          if (g > 0) found.push([g / S.length, d, S]);
+        }
+      }
+      found.sort((p, q) => q[0] - p[0]);
+      // each piece's population and the districts it touches (for swaps and rotations)
+      const piecesOf = new Map<number, { S: number[]; p: number; touch: Map<number, number> }[]>();
+      for (const [, d, S] of found) {
+        const touch = new Map<number, number>();
+        for (const u of S) for (let k = start[u]; k < start[u + 1]; k++) {
+          const x = asg[nbr[k]];
+          if (landE[k] && x !== d) touch.set(x, (touch.get(x) ?? 0) + elen[k]);
+        }
+        (piecesOf.get(d) ?? piecesOf.set(d, []).get(d)!).push({ S, p: S.reduce((s, u) => s + pop[u], 0), touch });
+      }
+      outer: for (const [, d, S] of found) {
+        if (performance.now() >= until || stopFlag) break;
+        if (S.some((u) => asg[u] !== d)) continue;
+        const info = piecesOf.get(d)!.find((x) => x.S === S)!;
+        const Sset = new Set(S);
+        const nbD = [...info.touch.entries()].sort((p, q) => q[1] - p[1]).slice(0, 2).map((x) => x[0]);
+        for (const B of nbD) {
+          const opts: [number[], number][][] = [[[S, B]]];
+          const pairs = (piecesOf.get(B) ?? []).filter((T) => T.touch.has(d) && !T.S.some((u) => Sset.has(u)) && Math.abs(T.p - info.p) <= 0.6 * info.p)
+            .sort((p, q) => Math.abs(p.p - info.p) - Math.abs(q.p - info.p)).slice(0, 3);
+          for (const T of pairs) opts.push([[S, B], [T.S, d]]);
+          const rots: [number, [number[], number][]][] = [];
+          for (const T of piecesOf.get(B) ?? []) {
+            if (Math.abs(T.p - info.p) > 0.6 * info.p || T.S.some((u) => Sset.has(u))) continue;
+            for (const C of T.touch.keys()) {
+              if (C === d || C === B) continue;
+              for (const U of piecesOf.get(C) ?? []) {
+                if (U.touch.has(d) && Math.abs(U.p - info.p) <= 0.6 * info.p && !U.S.some((u) => Sset.has(u) || T.S.includes(u)))
+                  rots.push([Math.abs(T.p - info.p) + Math.abs(U.p - info.p), [[S, B], [T.S, C], [U.S, d]]]);
+              }
+            }
+          }
+          rots.sort((p, q) => p[0] - q[0]);
+          for (const [, mv] of rots.slice(0, 3)) opts.push(mv);
+          for (const mv of opts) {
+            const fk = mv.map(([P, to]) => P.join(",") + ">" + to).join("|");
+            if (failed.has(fk) || performance.now() >= until) continue;
+            failed.add(fk);
+            const r = attempt(mv);
+            if (r && r[0] > curS) { curS = r[0]; asg.set(r[1]); improved = true; break outer; }
+          }
+        }
+      }
+    }
+    tally(asg);
+    const [s, w, ok] = score();
+    if (ok && s >= bestScore) { best = Int32Array.from(asg); bestScore = s; bestWins = w; bestOk = ok; }
+  }
+  /** Population equalizing (refine.equalize): single-precinct border moves over land that lower the total deviation
+   *  from the ideal, keeping the score within 0.002 of where it started (seats unchanged), up to 3,000 moves. */
+  function equalize() {
+    const asg = Int32Array.from(best);
+    tally(asg);
+    const [s0, w0, ok0] = score();
+    if (!ok0) return;
+    const lo3 = ideal * (1 - I.tol), hi3 = ideal * (1 + I.tol);
+    for (let it = 0; it < 3000 && !stopFlag; it++) {
+      const moves: [number, number, number, number][] = [];
+      for (let u = 0; u < n; u++) {
+        const d = asg[u];
+        for (let k = start[u]; k < start[u + 1]; k++) {
+          if (!landE[k]) continue;
+          const e = asg[nbr[k]];
+          if (e === d || dPop[e] >= dPop[d]) continue;
+          const g = Math.abs(dPop[d] - ideal) + Math.abs(dPop[e] - ideal) - Math.abs(dPop[d] - pop[u] - ideal) - Math.abs(dPop[e] + pop[u] - ideal);
+          if (g > 1e-9 && dPop[d] - pop[u] >= lo3 && dPop[e] + pop[u] <= hi3) moves.push([g, u, d, e]);
+        }
+      }
+      moves.sort((p, q) => q[0] - p[0]);
+      let done = false;
+      for (const [, u, d, e] of moves.slice(0, 40)) {
+        if (!connectedWithout(asg, d, u)) continue;
+        applyMove(asg, u, e);
+        const [s, w, ok] = score();
+        if (ok && w >= w0 && s >= s0 - 0.002) { done = true; break; }
+        applyMove(asg, u, d);
+      }
+      if (!done) break;
+    }
+    tally(asg);
+    const [s, w, ok] = score();
+    if (ok && w >= w0 && s >= s0 - 0.002) { best = Int32Array.from(asg); bestScore = s; bestWins = w; bestOk = ok; }
+  }
 
   /** Raise the plan's compactness (harmonic mean of the districts' PP) to the floor by steepest ascent: each step
    *  makes the single-precinct border move that raises it most, ignoring safety and everything else, as long as no
@@ -443,8 +795,9 @@ function run(I: OptInput) {
       const x = D[d] + dd, y = R[d] + rr, sh = x + y > 0 ? x / (x + y) : 0.5;
       return I.target === "dem" ? sh : 1 - sh;
     };
-    const reachOf = (t: number) => (I.margin < 0 ? normCdf((t - thr) / SPREAD)
-      : I.margin > 0 ? 0.95 * normCdf((t - thr) / SPREAD) + (t > 0.5 ? 0.05 : 0) : 0);
+    const reachOf = (t: number) => (I.margin < 0
+      ? 0.9 * normCdf((t - thr) / REACH_SPREAD) + 0.075 * normCdf((t - 0.5) / REACH_SPREAD) + (t > 0.5 ? 0.025 : 0)
+      : I.margin > 0 ? 0.95 * normCdf((t - thr) / SEAT_SPREAD) + (t > 0.5 ? 0.05 : 0) : 0);
     const bound = new Float64Array(seats + 1);
     let maxBound = I.tol;
     for (let d = 1; d <= seats; d++) {
@@ -479,6 +832,7 @@ function run(I: OptInput) {
         if (tabu[u] > iter) continue;
         const from = cur[u];
         for (let k = start[u]; k < start[u + 1]; k++) {
+          if (!landE[k]) continue; // (over land only)
           const to = cur[nbr[k]];
           if (to === from) continue;
           let dup = false;
@@ -587,6 +941,7 @@ function run(I: OptInput) {
           if (over ? du !== worst : du === worst) continue;
           if ((tabu.get(u) ?? -1) > iter) continue;
           for (let k = start[u]; k < start[u + 1]; k++) {
+            if (!landE[k]) continue; // (over land only)
             const dv = asg[nbr[k]];
             if (dv === du || (!over && dv !== worst)) continue;
             if (keepSeats && (won(D[du] - I.dem[u], R[du] - I.rep[u]) !== won(D[du], R[du]) ||

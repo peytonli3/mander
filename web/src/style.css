@@ -86,10 +86,9 @@ input[type="range"] { width: 100%; accent-color: var(--ink); }
 .legend-ticks span:last-child { transform: translateX(-100%); }
 .legend-ends { display: flex; justify-content: space-between; font-size: 12px; color: var(--ink-2); }
 
-#plan-buttons { margin-bottom: 10px; }
+#plan-buttons, #plan-buttons-opt { margin-bottom: 10px; }
 #optimized-box { margin-bottom: 12px; }
 .opt-kinds button { flex: 1 1 45%; font-size: 13px; padding: 6px; }
-.opt-kinds button[data-kind="proportional"] { flex-basis: 100%; }
 .seg.small { margin-top: 8px; }
 .seg.small button { font-size: 12.5px; padding: 5px 6px; }
 #gerry-controls { margin-top: 12px; }
@@ -257,3 +256,23 @@ footer a { color: inherit; }
 .mh-bar { width: 100%; border-radius: 4px 4px 0 0; min-height: 2px; }
 .mh-mid { width: 1px; align-self: stretch; background: var(--ink-2); opacity: 0.5; }
 .mh-axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--ink-2); margin-top: 3px; }
+
+/* floating box over the map, top right (left of the zoom buttons): uniform swing and the statewide / national vote */
+#float-box { position: fixed; top: 10px; right: 52px; z-index: 4; width: 340px; background: rgba(255,255,255,.96);
+  border: 1px solid #ccc; border-radius: 8px; box-shadow: 0 1px 4px rgba(0,0,0,.15); }
+#float-toggle { display: flex; justify-content: space-between; align-items: center; width: 100%; border: 0;
+  background: none; font: inherit; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em;
+  padding: 8px 12px; cursor: pointer; color: var(--ink-2); }
+#float-toggle .chev::after { content: "▾"; font-size: 13px; }
+#float-toggle[aria-expanded="false"] .chev::after { content: "▸"; }
+#float-body { padding: 0 12px 10px; }
+#float-body[hidden], #seats-section[hidden], #hist-bottom[hidden] { display: none; }
+#float-body h2 { margin-top: 0; }
+#float-body .statewide { margin: 8px 0 6px; }
+#float-body #election-section { margin-bottom: 10px; }
+#float-body #election-section[hidden] { display: none; }
+#float-body #election { width: 100%; }
+#hist rect.hit.pick { cursor: pointer; }
+#hist text, #hist line { pointer-events: none; }
+#float-body #swing-label { white-space: nowrap; }
+#hist svg text.mark-label.legend { font-weight: 400; fill: var(--ink-2); }

@@ -4,7 +4,7 @@
 this patch, which adds:
 
 - `src/objectives/mander.rs`: the `mander` objective (`goal`: seats with a durability margin,
-  competitive, proportional, compact; optional Polsby-Popper floor and county-split penalty/cap).
+  competitive, proportional, typical, compact; optional Polsby-Popper floor and county-split penalty/cap).
   Perimeters follow `pipeline/metrics.py` (outer boundary + shared lengths of edges that leave
   the district), so scores match the viewer's metrics.
 - `--best-output-file` for `rustrecom short-bursts`: writes the best plan found as a JSON array

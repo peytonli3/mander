@@ -100,9 +100,48 @@ def peninsulas(a, seats, target, margin, floor, cap, tol, tidy, data, seconds, r
             from metrics import tidy_terms
             if target[0] == "competitive":
                 return (competitive_value(share) + tidy_terms(pp, tidy, 0, seats),)
+            if target[0] == "typical":  # ("typical", target shares, weight)
+                from optimize import typical_value
+                return (typical_value(share, {"target": target[1], "weight": target[2]}) + tidy_terms(pp, tidy, 0, seats),)
             _, statewide, swing_range, swing_step, _pp_w = target
             return (proportional_value(share, statewide, swing_range, swing_step) + tidy_terms(pp, tidy, 0, seats),)
         return gerry_key(share, target, margin, pp, tidy)[:3]
+
+    def land_pieces(b, d):
+        """District d's pieces over land in plan b (0 if empty). A move may not raise it: a district with an island is in
+        two pieces over land from the start, so requiring one piece refused every move it was part of (2026-12-05)."""
+        members = np.flatnonzero(b == d).tolist()
+        left, pcs = set(members), 0
+        while left:
+            pcs += 1
+            q = deque([left.pop()])
+            while q:
+                u = q.popleft()
+                for v in land[u]:
+                    if v in left:
+                        left.discard(v)
+                        q.append(v)
+        return pcs
+
+    def linked(b, d):
+        """District d in b is one piece over every graph link (water links too), so a move can't cut off a piece that
+        hangs off the rest by a bridge or ferry (the land-piece count alone missed that, 2026-12-05)."""
+        members = np.flatnonzero(b == d)
+        if not len(members):
+            return False
+        seen = {int(members[0])}
+        q = deque(seen)
+        while q:
+            u = q.popleft()
+            for v in nbrs[u]:
+                if b[v] == d and v not in seen:
+                    seen.add(v)
+                    q.append(v)
+        return len(seen) == len(members)
+
+    def no_new_piece(b, d):  # d in b has no more land pieces than in the current plan a (and isn't empty), and stays linked
+        pb = land_pieces(b, d)
+        return 0 < pb <= land_pieces(a, d) and linked(b, d)
 
     def connected(b, d, members):
         if not members:
@@ -221,7 +260,7 @@ def peninsulas(a, seats, target, margin, floor, cap, tol, tidy, data, seconds, r
                     cands.append((c_to - c_fr, u))
                 for _, u in sorted(cands, reverse=True)[:8]:
                     b[u] = to
-                    if connected(b, frm, np.flatnonzero(b == frm).tolist()):
+                    if no_new_piece(b, frm):
                         pops[frm] -= pop[u]
                         pops[to] += pop[u]
                         moved = True
@@ -242,7 +281,7 @@ def peninsulas(a, seats, target, margin, floor, cap, tol, tidy, data, seconds, r
             ds.add(to)
             b[list(S)] = to
         for x in ds:
-            if not connected(b, x, np.flatnonzero(b == x).tolist()):
+            if not no_new_piece(b, x):
                 return None, None
         if not rebalance_many(b, sorted(ds)):
             return None, None
@@ -259,7 +298,8 @@ def peninsulas(a, seats, target, margin, floor, cap, tol, tidy, data, seconds, r
         return a, 0, 0
     tried = accepted = 0
     if kind == "votes":
-        return vote_moves(a, cur, seats, target, margin, tol, data, t_end, key, connected, attempt, rebalance_many)
+        return vote_moves(a, cur, seats, target, margin, tol, data, t_end, key,
+                          lambda b, x, _members: no_new_piece(b, x), attempt, rebalance_many)
     failed = set()  # move tries that failed; skipped until a pass accepts nothing
     improved, retry = True, True
     while (improved or retry) and time.time() < t_end:
@@ -485,17 +525,22 @@ def equalize(a, seats, target, margin, floor, cap, tol, tidy, data, eps=0.002, m
         share = np.bincount(b, dem, seats + 1)[1:] / np.bincount(b, tp, seats + 1)[1:]
         return gerry_key(share, target, margin, pp, tidy)[:3]
 
-    def land_ok(b, d, u):  # d stays connected over land without u
-        rest = [v for v in land[u] if b[v] == d]
+    def joined_ok(b, d, u, adj):  # d's neighbors of u over these links still meet without u
+        rest = [v for v in adj[u] if b[v] == d]
         if len(rest) <= 1:
             return len(rest) == 1
         seen, q, want = {rest[0], u}, deque([rest[0]]), set(rest[1:])
         while q and want:
             x = q.popleft()
-            for y in land[x]:
+            for y in adj[x]:
                 if b[y] == d and y not in seen:
                     seen.add(y); want.discard(y); q.append(y)
         return not want
+
+    def land_ok(b, d, u):
+        """d stays connected over land without u, and over every graph link (a piece hanging off u by a bridge or
+        ferry link must not be cut off, 2026-12-05)."""
+        return joined_ok(b, d, u, land) and joined_ok(b, d, u, nbrs)
 
     base = key(a)
     if base is None:
@@ -866,6 +911,8 @@ def main():
                     help="skip maps this polish already produced or left unchanged (data/build/<STATE>/polished_<chamber>.json)")
     ap.add_argument("--seed-cache", action="store_true",
                     help="only mark every served map as polished (for --only-new) and exit")
+    ap.add_argument("--kinds", default=None,
+                    help="only maps of these kinds (comma-separated, e.g. proportional,proportional_county)")
     ap.add_argument("--equalize", action="store_true",
                     help="only the last step on every served map: lower the mean population deviation (refine.equalize)")
     a = ap.parse_args()
@@ -905,7 +952,10 @@ def main():
     seconds = max(15.0, a.seconds * min(1.0, max(sc["min_factor"], seats / sc["reference_seats"])))
     tw = tidy_from_meta(st["optimize"], meta, plans, ctx)
     jobs = []
+    only_kinds = set(a.kinds.split(",")) if a.kinds else None
     for i, e in enumerate(meta["plans"]):
+        if only_kinds is not None and e["kind"] not in only_kinds:
+            continue
         if e["kind"] in ("compact", "compact_county") and not e.get("rank") and not a.margins:
             # the most compact maps get the peninsula swaps too (compactness only; county mode: no more splits)
             cc = np.zeros((seats + 1, ctx.n_counties), dtype=bool)
@@ -914,14 +964,19 @@ def main():
             jobs.append((i, plans[i], None, 0.0, 0.0, cap, seats, tol, seconds, weights, tw, 1000 + i, data,
                          "equalize" if a.tidy_only == "equalize" else True))
             continue
-        if e["kind"].replace("_county", "") in ("competitive", "proportional") and not a.margins and \
+        if e["kind"].replace("_county", "") in ("competitive", "proportional", "typical") and not a.margins and \
                 (not e.get("rank") or a.all_ranks):
             # competitive and proportional maps (plain and county-following) get the peninsula swaps too, scored by
             # their own score plus the shared tie-breakers, kept at their compactness level and the county-split cap
             statewide = float(ctx.dem.sum() / ctx.tp.sum())
             pc = st["optimize"]["proportional"]
-            tgt = ("competitive",) if e["kind"].startswith("competitive") else \
-                ("proportional", statewide, pc["swing_range"], pc["swing_step"], pc["pp_weight"])
+            if e["kind"].startswith("typical"):
+                if not meta.get("typical"):
+                    continue
+                tgt = ("typical", tuple(meta["typical"]["target"]), meta["typical"]["weight"])
+            else:
+                tgt = ("competitive",) if e["kind"].startswith("competitive") else \
+                    ("proportional", statewide, pc["swing_range"], pc["swing_step"], pc["pp_weight"])
             cap = meta.get("county_split_cap", -1) if e["kind"].endswith("_county") else -1
             jobs.append((i, plans[i], tgt, 0.0, e.get("pp_floor", 0.0), cap,
                          seats, tol, seconds, weights, tw, 1000 + i, data, a.tidy_only))

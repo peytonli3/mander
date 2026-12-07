@@ -95,15 +95,29 @@ page; tooltips on the site stay short and point here.
   Michigan as of Pennsylvania.
 - **Compactness levels** (Any, ≥ 40%, ≥ 60%, ≥ 80%): a gerrymander at a level must reach that point on the scale.
   These are hard requirements.
-- **Match seats to the vote** and **Highly competitive** are held to ≥ 60% on the same scale, and are ranked like
+- **Match seats to the vote** and **Highly competitive** are held to ≥ 40% on the same scale (both were at 60% until 2026-12-05), and are ranked like
   every other setting: their own score (seats following the statewide vote across uniform swings; districts inside
   45–55%) plus the same tie-breakers (compactness, detached pieces). Both come in a county-following version too.
 - **Divided according to votes, exactly** (since 2026-12-04): the score is the area between the Democratic share of
   seats and the Democratic share of the vote as the 2024 result swings uniformly either way, each swing weighted by a
-  bell curve centered on no swing (10 margin points wide, i.e. 5 points of two-party share). Big swings count less but
+  Student t curve with 4 degrees of freedom centered on no swing (scale 5 points of two-party share, i.e. 10 margin
+  points; since 2026-12-05, before then a normal curve of the same scale). The t's fatter tails follow election-forecasting
+  practice (FiveThirtyEight; Gelman's suggestion of t with 4 degrees of freedom for the Economist model): big swings are
+  rarer than in the middle but likelier than a normal curve says (12% of the weight beyond ±10 points of share, 1.6% beyond ±20).
+  A Cauchy curve was considered and rejected: it would put 16% of the weight beyond ±20 points, swings where every map
+  wins all seats or none. Big swings count less but
   never stop counting, so no district can be parked just outside a fixed range (the earlier score looked only at
   ±6 points, in 1-point steps, and the searches put districts at about 44% to dodge it). It is computed exactly:
   seats change only where a district crosses 50%, so the area between those points has a closed form.
+- **Average random map** (internally "typical"; since 2026-12-05; also ≥ 40%, also with a county-following version): district margins shaped like
+  the state's random maps. Sort each map's districts by Democratic share; the target is the random maps' average
+  sorted shares (the average most-Republican district, the average second-most, and so on). The score is minus
+  w × the squared distance between the map's sorted shares and that target (equivalently, the map whose margins are
+  closest on average to every random map's), plus the same tie-breakers. A squared share distance has no seat-like
+  unit, so w is set per state: 1 ÷ the random maps' own average squared distance, so an average random map scores
+  −1 and a perfect match 0. Each state thus gets its own bell-shaped spread of safe and close seats. The target and
+  w are stored in the output's metadata (`typical`). "Divided according to votes" stays the evenly spaced,
+  proportional one.
 - **The most compact map known** is the best of: our own compact searches, weighted Voronoi maps (below), the
   BDistricting plan for the chamber (bdistricting.com, Brian Olson; CC BY-SA 3.0), and every other map found,
   all polished for compactness.

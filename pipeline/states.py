@@ -123,7 +123,10 @@ STATES = {
             # pp_fraction x the most compact map found (plus a small compactness bonus)
             # proportional: swing_step 0 = the weighted exact area (2026-12-04): every uniform swing, weighted by a
             # normal density with sigma = swing_range (5 points of two-party share = 10 margin points), no window edge
-            "proportional": {"swing_range": 0.05, "swing_step": 0.0, "pp_fraction": 0.6, "pp_weight": 0.5},
+            # pp_fraction: "divided according to votes" and competitive maps at 40% on the compactness scale (both
+            # lowered from 60%, user, 2026-12-05; existing states' maps keep 60% until the universal optimizer run)
+            "proportional": {"swing_range": 0.05, "swing_step": 0.0, "pp_fraction": 0.4, "competitive_pp_fraction": 0.4, "typical_pp_fraction": 0.4,
+                             "pp_weight": 0.5},
         },
         "chambers": {
             "congress": {

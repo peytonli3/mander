@@ -29,7 +29,9 @@
           <div id="plan-buttons" class="seg" role="radiogroup" aria-label="Plan shown">
             <button type="button" role="radio" data-plan="enacted">Enacted</button>
             <button type="button" role="radio" data-plan="ensemble">Random plans</button>
-            <button type="button" role="radio" data-plan="optimized">Optimized</button>
+          </div>
+          <div id="plan-buttons-opt" class="seg" role="radiogroup" aria-label="Optimized plans">
+            <button type="button" role="radio" data-plan="optimized">Optimized based on 2024 Presidential results</button>
           </div>
           <div id="optimized-box" hidden>
             <div id="opt-kinds" class="seg opt-kinds" role="radiogroup" aria-label="Optimized map type"></div>
@@ -146,41 +148,40 @@
           <div id="placement"></div>
         </section>
 
-        <section id="election-section" hidden>
-          <h2>
-            <span><label for="election">Votes shown</label>
-              <span class="info" tabindex="0" role="button" aria-label="About the votes shown"
-                data-tip="Which election colors the map, hovers and seat counts. The metrics, random plans and optimized maps always use the 2024 presidential result."></span></span>
-          </h2>
-          <select id="election" aria-label="Election shown"></select>
+        <section id="seats-section">
+          <h2><span>Seats <span class="info" tabindex="0" role="button" aria-label="About seats"
+            data-tip="A district is won by whichever candidate has more of the two-party vote. The tick on each bar marks a majority of the chamber."></span></span></h2>
+          <div id="summary"></div>
         </section>
 
-        <section>
+
+        <section id="hist-bottom" hidden></section>
+
+        <footer id="footer"></footer>
+      </aside>
+      <main id="map" aria-label="Map"><div id="loadbar" hidden><div class="loadbar-track"><div class="loadbar-fill"></div></div><span class="loadbar-text"></span></div></main>
+      <div id="float-box">
+        <button type="button" id="float-toggle" aria-expanded="true" aria-controls="float-body">Votes and swing<span class="chev" aria-hidden="true"></span></button>
+        <div id="float-body">
+          <div id="election-section" hidden>
+            <h2>
+              <span><label for="election">Votes shown</label>
+                <span class="info" tabindex="0" role="button" aria-label="About the votes shown"
+                  data-tip="Which election colors the map, hovers and seat counts. The metrics, random plans and optimized maps always use the 2024 presidential result."></span></span>
+            </h2>
+            <select id="election" aria-label="Election shown"></select>
+          </div>
           <h2>
             <span><label for="swing">Uniform margin swing</label>
               <span class="info" tabindex="0" role="button" aria-label="About uniform swing"
                 data-tip="Shifts every precinct&#39;s margin by the same number of points. Applies to the map, hovers and seat counts; the metrics table stays at the 2024 result."></span></span>
             <span id="swing-label" class="value"></span>
           </h2>
-          <input type="range" id="swing" min="-30" max="30" step="1" value="0" />
+          <input type="range" id="swing" min="-30" max="30" step="0.1" value="0" />
           <div class="range-ends"><span>R +30</span><button id="swing-reset" type="button">reset</button><span>D +30</span></div>
-        </section>
-
-        <section>
-          <h2><span>Seats <span class="info" tabindex="0" role="button" aria-label="About seats"
-            data-tip="A district is won by whichever candidate has more of the two-party vote. The tick on each bar marks a majority of the chamber."></span></span></h2>
-          <div id="summary"></div>
-        </section>
-
-        <section>
-          <h2><span>Two-party Harris share <span class="info" tabindex="0" role="button" aria-label="About the colors"
-            data-tip="Harris ÷ (Harris + Trump). Shares beyond 20% or 80% use the end colors. Gray: no votes."></span></span></h2>
-          <div id="legend"></div>
-        </section>
-
-        <footer id="footer"></footer>
-      </aside>
-      <main id="map" aria-label="Map"><div id="loadbar" hidden><div class="loadbar-track"><div class="loadbar-fill"></div></div><span class="loadbar-text"></span></div></main>
+          <div id="statewide"></div>
+        </div>
+      </div>
       <div id="tooltip" role="status" hidden></div>
       <div id="brush-cursor" hidden></div>
       <div id="draw-chip" hidden></div>

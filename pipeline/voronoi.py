@@ -19,6 +19,7 @@ import json
 import multiprocessing as mp
 import os
 import random
+import time
 import sys
 from pathlib import Path
 
@@ -101,13 +102,50 @@ def main(code, chamber, n_maps, out, polish=120.0, n_county=8):
     cxy = np.c_[np.bincount(cid, pop * xy[:, 0], ctx.n_counties), np.bincount(cid, pop * xy[:, 1], ctx.n_counties)] / cpop[:, None]
     global _GEN
     _GEN = (xy, pop, cxy, cpop, cid, G, seats, tol, chamber)
-    tasks = [("voronoi", k) for k in range(n_maps)] + ([("voronoi_county", k) for k in range(n_county)] if ctx.n_counties > seats else [])
-    with mp.get_context("fork").Pool(min(len(tasks), os.cpu_count() or 1)) as pool:
-        for kind, k, plan, err in pool.map(_generate, tasks):
-            if plan is None:
-                print(f"{kind} start {k} skipped: {err}", flush=True)
+    # starts (2026-12-05): up to TRY_FACTOR x as many attempts as maps wanted, each in its own process with a time limit
+    # (a plan whose repair takes longer than GEN_LIMIT_S is dropped -- in a big state a far-off plan could hold the whole
+    # step for hours); the first n_maps plain and n_county county-following plans that work are kept
+    want = {"voronoi": n_maps, "voronoi_county": n_county if ctx.n_counties > seats else 0}
+    todo = [(kind, k) for kind in want for k in range(TRY_FACTOR * want[kind])]
+    got = {kind: 0 for kind in want}
+    running = {}  # process -> (kind, k, start time, result pipe)
+    ctx_mp = mp.get_context("fork")
+    n_slots = os.cpu_count() or 1
+    dropped = failed = 0
+    while (todo or running) and any(got[k] < want[k] for k in want):
+        while todo and len(running) < n_slots:
+            kind, k = todo.pop(0)
+            if got[kind] >= want[kind]:
                 continue
-            raw.append(plan); caps.append(splits_of(plan) if kind == "voronoi_county" else -1); kinds.append(kind)
+            rd, wr = ctx_mp.Pipe(duplex=False)
+            pr = ctx_mp.Process(target=_generate_to_pipe, args=((kind, k), wr), daemon=True)
+            pr.start()
+            wr.close()
+            running[pr] = (kind, k, time.time(), rd)
+        time.sleep(0.5)
+        for pr, (kind, k, t0, rd) in list(running.items()):
+            if rd.poll():
+                try:
+                    _, _, plan, err = rd.recv()
+                except EOFError:
+                    plan, err = None, "process ended without a result"
+                pr.join(timeout=5)
+                del running[pr]
+                if plan is None:
+                    failed += 1
+                    print(f"{kind} start {k} skipped: {err}", flush=True)
+                elif got[kind] < want[kind]:
+                    got[kind] += 1
+                    raw.append(plan); caps.append(splits_of(plan) if kind == "voronoi_county" else -1); kinds.append(kind)
+            elif time.time() - t0 > GEN_LIMIT_S or got[kind] >= want[kind]:
+                pr.kill()
+                pr.join(timeout=5)
+                del running[pr]
+                if got[kind] < want[kind]:
+                    dropped += 1
+    for pr in running:
+        pr.kill()
+    print(f"starts: {got} kept (wanted {want}); {dropped} dropped for taking over {GEN_LIMIT_S:.0f} s, {failed} failed", flush=True)
     # BDistricting's plan for this chamber (bdistricting.com, CC BY-SA 3.0), snapped to precincts, if present
     bd = BUILD_ROOT / code / f"bdistricting_{chamber}.npy"
     if bd.exists():
@@ -127,6 +165,9 @@ def main(code, chamber, n_maps, out, polish=120.0, n_county=8):
     global _JOB
     _JOB = (seats, tol, (nbrs, elen_of, ctx.area, ctx.outer, np.asarray(p["pop"], float), ctx.dem, ctx.tp, ctx.county,
                          ctx.n_counties, land), polish)
+    if not raw:
+        print("no start worked: none written", flush=True)
+        return
     with mp.get_context("fork").Pool(min(len(raw), os.cpu_count() or 1)) as pool:
         plans = pool.map(_polish, list(zip(raw, caps)))
     results = []
@@ -145,6 +186,18 @@ def main(code, chamber, n_maps, out, polish=120.0, n_county=8):
 
 _JOB = None
 _GEN = None
+
+
+TRY_FACTOR = 2  # attempts per plan wanted (user, 2026-12-05: 32 + 16 attempts for 16 + 8 plans)
+GEN_LIMIT_S = 120.0  # one plan's generation and repair: dropped past this (user, 2026-12-05)
+
+
+def _generate_to_pipe(task, conn):
+    try:
+        conn.send(_generate(task))
+    except Exception as e:  # (any failure: a skipped start, not a stuck step)
+        conn.send((task[0], task[1], None, f"{type(e).__name__}: {e}"))
+    conn.close()
 
 
 def _generate(task):

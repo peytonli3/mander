@@ -795,8 +795,21 @@ def _kill_engines(tmps):
                 pass
 
 
+def _credit(meta, i):
+    """The user credited for served map i (author, or the map it was polished from), or None. Rolling rounds keep this,
+    not the index: a later selection can shorten the plan list, and the index then points past its end (2026-12-06)."""
+    if i is None:
+        return None
+    e = meta["plans"][i]
+    return e.get("author") or e.get("based_on")
+
+
+UNIVERSAL = os.environ.get("MANDER_UNIVERSAL") == "1"
+STEP_FACTOR = float(os.environ.get("MANDER_STEP_FACTOR", "1"))
+
+
 def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, credit=None, no_polish=False, deadline=None,
-               reach_boost=1.0, expected_boost=1.0, rolling=None):
+               reach_boost=1.0, expected_boost=1.0, rolling=None, hard_deadline=None):
     """One round (see the module doc). focus: only these setting keys; start_plan: every try starts from this plan
     (a submitted map; credit: its author, given to every map found from it). Returns (settings with a new best map,
     hashes of the tries' maps)."""
@@ -830,8 +843,24 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
         s = S["settings"].setdefault(k, {"tries": 0, "stale": 0, "gains": 0})
         bound = bounds.get(e["target"], {}).get(str(e["margin"]), seats)
         head = max(0, bound - e["wins"]) / max(1, seats)
-        weights.append((1.0 + 4.0 * head) * (0.7 ** min(s["stale"], 6)) * (1.5 if s.get("last_gain", -9) >= S["round"] - 2 else 1)
-                       * (reach_boost if e["margin"] < 0 else 1.0) * (expected_boost if e["margin"] != 0 else 1.0))
+        w = ((1.0 + 4.0 * head) * (0.7 ** min(s["stale"], 6)) * (1.5 if s.get("last_gain", -9) >= S["round"] - 2 else 1)
+             * (reach_boost if e["margin"] < 0 else 1.0) * (expected_boost if e["margin"] != 0 else 1.0))
+        if UNIVERSAL:
+            # universal run (user, 2026-12-05): settings at the vote bound are skipped; 3x for the focus settings --
+            # no compactness level, In reach (re-weighted 90/7.5/2.5, never re-searched), a seat or more below the
+            # bound, and the +5/+15 settings new for states of 4 seats or fewer
+            if bound - e["wins"] <= 1e-9:
+                w = 0.0
+                s["stale"] = max(s["stale"], 1)  # (so the "every setting tried again" stop doesn't wait on it)
+            elif ((e.get("pp_floor") or 0) == 0 or e["margin"] < 0 or bound - e["wins"] >= 1
+                  or (seats <= 4 and abs(e["margin"]) in (0.025, 0.075) and e["margin"] > 0)):
+                w *= 3.0
+        weights.append(w)
+    if sum(weights) <= 0:
+        log(f"[{code} {chamber}] every setting is at its vote bound: nothing to search")
+        if rolling is not None:
+            rolling["nothing"] = True
+        return 0, set()
     weights = np.asarray(weights) / sum(weights)
     # variety pool
     pf = ROOT / "data/pool" / code / f"{chamber}.npz"
@@ -866,14 +895,18 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
     margins = sorted({float(k.split("|")[1]) for k in keys})
 
     sc = cfg.get("scale", {"reference_seats": seats, "min_factor": 1.0})
-    steps = max(2_000, int(meta.get("max_steps", 20_000)) // 4)
+    steps = max(2_000, int(int(meta.get("max_steps", 20_000)) // 4 * STEP_FACTOR))  # (universal run: x 0.5)
     # chunks and stopping as for the base maps (2026-12-04): chunks of 2,000 x factor steps (factor < 1) or 2,000;
     # stop after 4 (factor < 1) or floor(4.5 x factor) chunks in a row gaining under 0.0001 (the tie-breakers below a seat
     # gain about 0.001 per chunk at Any: a share of the score, or 0.001, counted most improving chunks as flat)
     factor = int(meta.get("max_steps", 20_000)) / cfg["steps"][chamber]
     search = dict(max_steps=steps, chunk_steps=max(1, int(2_000 * factor)) if factor < 1 else 2_000, level_max_steps=steps,
                   min_improvement=1e-4,  # (gerrymanders: a flat 0.0001 -- a share of the score stopped tries early, 2026-12-05)
+                  min_gain_phase_rel=0.02,  # (and under 2% of the phase's gain so far: flat too -- user, 2026-12-05)
                   patience=4 if factor < 1 else int(math.floor(4.5 * factor)))
+    if start_plan is not None:
+        # submission follow-ups: stop after at most 3 flat chunks in a row (user, 2026-12-05)
+        search["patience"] = min(search["patience"], 3)
     sw = cfg["seat_weights"]
     seat_weights = {"progress_weight": sw["progress"], "safety_weight": sw["safety"], "packing_weight": sw["packing"],
                     # targeted first move of every burst (2026-12-04): the farthest-apart pair of neighboring districts
@@ -1030,7 +1063,7 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
         if S["settings"].get(k, {}).get("stale", 0) >= 2 and not county:
             job["extend"] = {"target": target, "margin": margin}
         jobs.append(job)
-        origin[job["id"]] = src
+        origin[job["id"]] = _credit(meta, src)
     # parking jobs for the +N settings in this round: from the setting's own best map and the best maps of the
     # lower margins (same party, county mode and compactness level)
     park, seen_k = [], set()
@@ -1045,7 +1078,7 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
                 jid = f"{t_}|{m_}|{c_}|{f_}|park|{len(park)}"
                 park.append({"id": jid, "p": base["p"], "edges": base["edges"], "seats": seats, "tol": tol,
                              "target": t_, "thr": 0.5 + float(m_), "start": served[i2]})
-                origin[jid] = i2
+                origin[jid] = _credit(meta, i2)
     t0 = time.time()
     out, cracked, failed, sorted_, extended, relayed = [], 0, 0, 0, 0, 0
     cut = 0
@@ -1091,7 +1124,9 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
                 count(jid, results, note)
             past = deadline is not None and time.time() > deadline
             n_pool = R_["size"]
-            if past and len(R_["inflight"]) < 0.1 * n_pool:
+            # past the time cap: stop at once, dropping the tries still running (user, 2026-12-06; it waited until under
+            # 10% of the workers were busy, and two slow tries held Washington ~20 minutes past its cap)
+            if past:
                 cut = len(R_["inflight"])
                 R_["pool"].terminate()
                 _kill_engines(R_["tmps"])
@@ -1113,11 +1148,21 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
         near_of = R_["near"]
     else:
         with mp.get_context("fork").Pool(os.cpu_count() or 1) as pl:
-            for jid, results, used, note in pl.imap_unordered(try_job, jobs):
+            it = pl.imap_unordered(try_job, jobs)
+            while len(done_ids) < len(jobs):
+                if hard_deadline is not None:
+                    # a hard time limit (submission follow-ups): at it, the tries still running are dropped
+                    try:
+                        jid, results, used, note = it.next(timeout=max(1.0, hard_deadline - time.time()))
+                    except mp.TimeoutError:
+                        cut = len(jobs) - len(done_ids)
+                        break
+                else:
+                    jid, results, used, note = next(it)
                 count(jid, results, note)
-                # past the time limit (deadline: given from a run's second round on) with under 10% of the tries
-                # left: the round ends here, keeping what the finished tries found
-                if deadline is not None and time.time() > deadline and len(jobs) - len(done_ids) < 0.1 * len(jobs):
+                # past the time limit (deadline: given from a run's second round on): the round ends here, keeping what
+                # the finished tries found (any tries still running are dropped; user, 2026-12-06)
+                if deadline is not None and time.time() > deadline:
                     cut = len(jobs) - len(done_ids)
                     break
             if cut:
@@ -1152,11 +1197,9 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
         cands["gerry"].append(plan)
         if credit:
             prov[plan_key(plan)] = credit
-        src = origin.get(jid)
-        if src is not None:
-            e = meta["plans"][src]
-            if e.get("author") or e.get("based_on"):
-                prov.setdefault(plan_key(plan), e.get("author") or e.get("based_on"))
+        who = origin.get(jid)  # (the credit of the served map the try started from, kept when it started)
+        if who:
+            prov.setdefault(plan_key(plan), who)
     e = next(e for e in meta0["plans"] if e["kind"] == "proportional")
     prop = (None, {kk: e[kk] for kk in ("target_seats", "swing_range", "pp_floor") if kk in e})
     extra = {kk: v for kk, v in meta0.items() if kk not in ("plans", "merged_from")}
@@ -1292,6 +1335,8 @@ def bootstrap(code, chamber, minutes, tries, rng, log):
         gained, _ = round_once(code, chamber, max(0, n_pool - len(rolling["inflight"])), rng, log,
                                deadline=end if n_rounds else None, rolling=rolling)
         n_rounds += 1
+        if rolling.get("nothing"):
+            break
         quiet = 0 if gained else quiet + rolling.get("last_done", 0)
         if quiet >= quiet_max * tries:
             log(f"[{code} {chamber}] {quiet} tries in a row without a new best map: rounds stop after "
@@ -1367,7 +1412,8 @@ def followup(code, chamber, path, tries, rng, log):
         return
     log(f"[{code} {chamber}] follow-up from {Path(path).name} ({target}): {len(keys)} settings")
     _, mine = round_once(code, chamber, tries, rng, log, focus=keys, start_plan=plan,
-                         credit=j.get("author") or "a user", no_polish=True)
+                         credit=j.get("author") or "a user", no_polish=True,
+                         hard_deadline=time.time() + 15 * 60)  # (at most 15 minutes: user, 2026-12-05)
     meta = json.loads((web / f"optimized_{chamber}.json").read_text())
     with gzip.open(web / f"optimized_{chamber}.bin.gz") as f:
         served = np.frombuffer(f.read(), dtype=np.uint8).reshape(len(meta["plans"]), p["n"])

@@ -3,13 +3,13 @@
 import type { Map as MLMap, AddLayerObject } from "maplibre-gl";
 import { dataUrl, getJSON, swingShares } from "./data";
 import { shareColorExpression } from "./colors";
-import { findPlans, floorLevels, loadOptimized, optAssignment } from "./optimized";
+import { findPlans, floorLevels, forgetOptimized, loadOptimized, optAssignment } from "./optimized";
 import { winProb } from "./metrics";
 import type { Optimized } from "./optimized";
 
 export interface NatSetting {
   plan: "enacted" | "optimized";
-  kind: "gerrymander" | "proportional" | "competitive" | "compact";
+  kind: "gerrymander" | "proportional" | "competitive" | "typical" | "compact";
   target: "dem" | "rep";
   margin: number;
   county: boolean;
@@ -42,6 +42,7 @@ interface StateNat {
   seats: number;
   cut: Uint8Array;
   coarseIndex: Record<string, string> | null; // plan key -> whole-district shapes file (coarse/<hash>.json)
+  fresh?: number; // the show() call that last read its saved maps (they change as the optimizer runs)
   countyIds: Map<string, number>; // county code -> feature id in coarse/counties.json
   coarse?: boolean; // whole-district / county shapes drawn below COARSE_ZOOM
   sw?: Float64Array; // precinct shares after the swing swAt (cached)
@@ -154,6 +155,15 @@ export class National {
       if (!loading.has(a)) loading.set(a, load(a).then((st) => { if (st) states.set(a, st); return st; }));
       const st = await loading.get(a)!;
       if (token !== this.token) return;
+      if (st && st.fresh !== undefined && st.fresh !== token) {
+        // loaded in an earlier view: its saved maps and their zoomed-out shapes may have changed since (the optimizer
+        // keeps improving them) -- read both again, so the picks and the shapes match the state's own page
+        forgetOptimized(a, "congress");
+        st.opt = await loadOptimized(a, "congress").catch(() => null);
+        st.coarseIndex = await getJSON<Record<string, string>>(dataUrl(a, "coarse/index.json")).catch(() => null);
+        if (token !== this.token) return;
+      }
+      if (st) st.fresh = token;
       // (D.C.: precincts only -- in the House and Counties views it keeps its statewide fill)
       if (!st || (view !== "precincts" && st.seats === 0)) { tick(); return; }
       this.addLayers(a);
@@ -371,21 +381,28 @@ export class National {
     return { kind: this.view, d: typeof g === "number" ? g : 0, name, dem, rep, share, seats: st.seats, note: st.note, unit: st.unit };
   }
 
-  private litState: { abbr: string; fid: number } | null = null;
+  private litState: { abbr: string; fid: number; fills: boolean } | null = null;
   /** Zoomed out in the Precincts and Counties views: the hovered state as a whole, lighter with a bold outline
    *  (fid: its feature id in the "us" source); null clears. */
   highlightState(abbr: string | null, fid = -1) {
     if (this.litState && this.litState.abbr === abbr) return;
     if (this.litState) {
       const a = this.litState.abbr;
-      for (const id of [`nat-${a}-fill`, `natc-${a}-fill`]) if (this.map.getLayer(id)) this.map.setPaintProperty(id, "fill-opacity", LIT_OPACITY);
+      if (this.litState.fills) {
+        for (const id of [`nat-${a}-fill`, `natc-${a}-fill`]) if (this.map.getLayer(id)) this.map.setPaintProperty(id, "fill-opacity", LIT_OPACITY);
+      }
       if (this.map.getSource("us")) this.map.setFeatureState({ source: "us", id: this.litState.fid }, { natlit: false });
       this.litState = null;
     }
     if (!abbr || !this.visible.has(abbr)) return;
-    for (const id of [`nat-${abbr}-fill`, `natc-${abbr}-fill`]) if (this.map.getLayer(id)) this.map.setPaintProperty(id, "fill-opacity", 0.5);
+    // precincts view: only the state's bold outline (re-painting its precinct shapes made hovering slow); counties
+    // view: the state's counties lighter too
+    const fills = this.view !== "precincts";
+    if (fills) {
+      for (const id of [`nat-${abbr}-fill`, `natc-${abbr}-fill`]) if (this.map.getLayer(id)) this.map.setPaintProperty(id, "fill-opacity", 0.5);
+    }
     if (fid >= 0 && this.map.getSource("us")) this.map.setFeatureState({ source: "us", id: fid }, { natlit: true });
-    this.litState = { abbr, fid };
+    this.litState = { abbr, fid, fills };
   }
 
   private lit: { abbr: string; g: number | string; ks: number[]; ps: number[]; cid?: number } | null = null;

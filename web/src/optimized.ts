@@ -1,9 +1,9 @@
 // Goal-seeking plans from pipeline/optimize.py.
 import { dataUrl } from "./data";
 
-export type OptKind = "gerrymander" | "proportional" | "competitive" | "compact" | "compact_county";
+export type OptKind = "gerrymander" | "proportional" | "competitive" | "typical" | "compact" | "compact_county";
 /** Settings that come in a county-following version too (served as "<kind>_county"). */
-export const COUNTY_KINDS = new Set<string>(["proportional", "competitive", "compact"]); // (county version: <kind>_county)
+export const COUNTY_KINDS = new Set<string>(["proportional", "competitive", "typical", "compact"]); // (county version: <kind>_county)
 
 export interface OptEntry {
   kind: OptKind;
@@ -44,6 +44,8 @@ export interface OptimizedMeta {
   min_county_splits: number;
   county_split_cap: number;
   proportional_target_seats: number;
+  /** Typical maps: the random maps' mean sorted district Dem shares and the per-state weight of the squared distance */
+  typical?: { target: number[]; weight: number };
   vote_bound: Record<"dem" | "rep", Record<string, number>>;
   plans: OptEntry[];
 }
@@ -65,7 +67,8 @@ export interface OptChoice {
 export const OPT_KINDS: [OptKind | "gerry_rep" | "gerry_dem", string][] = [
   ["gerry_rep", "Gerrymander for Republicans"],
   ["gerry_dem", "Gerrymander for Democrats"],
-  ["proportional", "Divided according to votes"], // (full width: the big one)
+  ["proportional", "Proportional to votes"], // (same row as Average random map)
+  ["typical", "Average random map"],
   ["competitive", "Highly competitive"],
   ["compact", "Most compact"], // (the county toggle picks the county-following version)
 ];
@@ -138,9 +141,10 @@ export function choiceLabel(c: OptChoice): string {
       return `${c.target === "rep" ? "R" : "D"} gerrymander${c.alt ? ` (alternative ${c.alt + 1})` : ""}`;
     case "proportional":
     case "competitive":
+    case "typical":
     case "compact":
     case "compact_county": {
-      const name = { proportional: "divided according to votes", competitive: "competitive", compact: "most compact", compact_county: "most compact, counties" }[c.kind];
+      const name = { proportional: "proportional to votes", competitive: "competitive", typical: "average random map", compact: "most compact", compact_county: "most compact, counties" }[c.kind];
       const counties = COUNTY_KINDS.has(c.kind) && c.county ? ", counties" : "";
       return `${name}${counties}${c.alt ? ` (alternative ${c.alt + 1})` : ""}`;
     }

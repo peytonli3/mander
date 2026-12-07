@@ -69,10 +69,10 @@ index a634c0f..a0ddacd 100644
  }
 diff --git a/src/objectives/mander.rs b/src/objectives/mander.rs
 new file mode 100644
-index 0000000..76d1c4b
+index 0000000..357a06b
 --- /dev/null
 +++ b/src/objectives/mander.rs
-@@ -0,0 +1,1110 @@
+@@ -0,0 +1,1131 @@
 +//! `mander` objective: goal-seeking redistricting scores for the `mander` simulator
 +//! (seats with a durability margin, competitiveness, proportionality, compactness),
 +//! with an optional Polsby-Popper floor and county-split penalty / cap.
@@ -153,6 +153,9 @@ index 0000000..76d1c4b
 +    Competitive,
 +    Proportional,
 +    Compact,
++    /// (2026-12-05) district shares shaped like the random maps': minus typical_weight x the squared distance
++    /// between the sorted Dem shares and typical_target (the random maps' mean sorted shares)
++    Typical,
 +}
 +
 +#[derive(Clone, Copy, Debug)]
@@ -203,6 +206,8 @@ index 0000000..76d1c4b
 +    pub target_first: u8,
 +    /// non-seat goals below pp_floor / over max_splits: score minus the violation, no -1000 cliff
 +    pub soft_floor: bool,
++    pub typical_target: &'static [f64],
++    pub typical_weight: f64,
 +}
 +
 +#[derive(Clone, Debug)]
@@ -244,6 +249,7 @@ index 0000000..76d1c4b
 +        "competitive" => ManderGoal::Competitive,
 +        "proportional" => ManderGoal::Proportional,
 +        "compact" => ManderGoal::Compact,
++        "typical" => ManderGoal::Typical,
 +        other => panic!("Unknown mander goal '{}'", other),
 +    };
 +    let band = data.get("band").and_then(|v| v.as_array());
@@ -297,6 +303,9 @@ index 0000000..76d1c4b
 +        target_first: match data.get("target_first").and_then(|v| v.as_str()) {
 +            Some("compact") => 1, Some("competitive") => 2, Some("proportional") => 3, Some("seats") => 4, _ => 0 },
 +        soft_floor: data.get("soft_floor").and_then(|v| v.as_bool()).unwrap_or(false),
++        typical_target: Box::leak(data.get("typical_target").and_then(|v| v.as_array())
++            .map(|a| a.iter().map(|x| x.as_f64().unwrap()).collect::<Vec<f64>>()).unwrap_or_default().into_boxed_slice()),
++        typical_weight: f("typical_weight", 1.0),
 +    })
 +}
 +
@@ -895,6 +904,12 @@ index 0000000..76d1c4b
 +            }
 +        }
 +        ManderGoal::Compact => pp_mean,
++        ManderGoal::Typical => {
++            let mut sorted = shares.clone();
++            sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
++            let d2: f64 = sorted.iter().zip(p.typical_target.iter()).map(|(a, b)| (a - b) * (a - b)).sum();
++            -p.typical_weight * d2
++        }
 +    };
 +    let cap = (p.water_cap * k as f64).round().max(p.water_cap_min).max(1.0);
 +    let water = p.water_weight * (1.0 - (crossings as f64).min(cap) / cap);
@@ -1036,8 +1051,14 @@ index 0000000..76d1c4b
 +    let mut edges = vec![f64::NEG_INFINITY];
 +    edges.extend(pts);
 +    edges.push(f64::INFINITY);
-+    let cdf = |x: f64| if x.is_infinite() { if x > 0.0 { 1.0 } else { 0.0 } } else { norm_cdf(x) };
-+    let pdf = |x: f64| if x.is_infinite() { 0.0 } else { norm_pdf(x) };
++    // swings S = sigma x T, T ~ Student's t with 4 degrees of freedom (2026-12-05, was a normal of the same scale):
++    // cdf is its CDF and pdf(x) = minus the partial expectation, -(integral of t f(t) up to x) = (4 + x^2) / 3 f(x),
++    // which plays the role the normal density played (for the normal, minus the partial expectation is the density)
++    let cdf = |x: f64| if x.is_infinite() { if x > 0.0 { 1.0 } else { 0.0 } } else {
++        let q = 1.0 + x * x / 4.0;
++        0.5 + 0.375 * (x / q.sqrt()) * (1.0 - x * x / (12.0 * q))
++    };
++    let pdf = |x: f64| if x.is_infinite() { 0.0 } else { (4.0 + x * x) / 3.0 * 0.375 * (1.0 + x * x / 4.0).powf(-2.5) };
 +    let midpoint = |a: f64, b: f64| if a.is_finite() && b.is_finite() { (a + b) / 2.0 } else if a.is_finite() { a + 1.0 } else { b - 1.0 };
 +    let mut total = 0.0;
 +    for w in edges.windows(2) {
