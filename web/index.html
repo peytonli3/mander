@@ -112,19 +112,12 @@
           </div>
           <p class="planline" id="draw-status"></p>
           <div id="draw-table"></div>
-          <h2 class="sub-h"><span>Optimize this map <span class="info" tabindex="0" role="button" aria-label="About optimizing"
-            data-tip="Searches for a better map starting from your drawing, on every processor core of your computer: most seats for the chosen party and margin at the chosen compactness level. Population is balanced along the way. The result is one undoable step."></span></span></h2>
+          <h2 class="sub-h"><span>Balance &amp; polish this map <span class="info" tabindex="0" role="button" aria-label="About optimizing"
+            data-tip="Balances population, then polishes your drawing (compactness, fewer detached pieces), on every processor core of your computer. Protect D / R seats: never gives away a seat that party wins in your drawing (if it can&#39;t balance without losing one, it stops and keeps your drawing); 2- and 10-minute runs also look for more of its seats. Unbiased: protects no seats, only balances population and improves compactness. 30 s runs change only district borders (single precincts, protrusions), re-splitting pairs of districts only while population is unbalanced. The result is one undoable step."></span></span></h2>
           <div class="seg small" id="opt-target">
-            <button type="button" role="radio" data-target="dem">Most D seats</button>
-            <button type="button" role="radio" data-target="rep">Most R seats</button>
-          </div>
-          <div class="seg small" id="opt-margin">
-            <button type="button" role="radio" data-margin="-0.05">In reach</button>
-            <button type="button" role="radio" data-margin="0">Any</button>
-            <button type="button" role="radio" data-margin="0.025">+5</button>
-            <button type="button" role="radio" data-margin="0.05">+10</button>
-            <button type="button" role="radio" data-margin="0.075">+15</button>
-            <button type="button" role="radio" data-margin="0.1">+20</button>
+            <button type="button" role="radio" data-target="dem">Protect D seats</button>
+            <button type="button" role="radio" data-target="rep">Protect R seats</button>
+            <button type="button" role="radio" data-target="none">Unbiased</button>
           </div>
           <div class="seg small" id="opt-floor" aria-label="Compactness level">
             <button type="button" role="radio" data-floor="0">No limit</button>
@@ -136,7 +129,7 @@
             <button type="button" role="radio" data-seconds="30">30 s</button>
             <button type="button" role="radio" data-seconds="120">2 min</button>
             <button type="button" role="radio" data-seconds="600">10 min</button>
-            <button type="button" id="opt-run" class="primary">Optimize</button>
+            <button type="button" id="opt-run" class="primary">Balance &amp; polish</button>
           </div>
           <p class="planline" id="opt-status"></p>
           <p class="planline" id="draw-compare"></p>

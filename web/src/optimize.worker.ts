@@ -39,6 +39,12 @@ export interface OptInput {
   usable: Uint8Array; // per CSR entry: 1 = a connection districts may rely on (the pipeline's water rules)
   land: Uint8Array; // per CSR entry: 1 = a shared boundary over land (border moves stay on these)
   water: { search: number; tidy: number; cap: number }; // the water term: weights, and the crossings cap
+  keepSeats?: boolean; // the drawing's seat count at the margin is a floor for the whole run (the site always sets it)
+  /** (2026-12-09) unbiased: no party -- only population balance and compactness (no seat terms, no seat floor);
+   *  polishOnly (the 30 s runs): no seat search -- the site's tie-breakers only, by border moves (single precincts,
+   *  peninsula swaps, equalizing); pair re-splits only while population is unbalanced */
+  unbiased?: boolean;
+  polishOnly?: boolean;
 }
 
 export type OptMessage =
@@ -84,6 +90,17 @@ function run(I: OptInput) {
   const usable = I.usable, landE = I.land;
   const rand = rng(I.seed);
   const a = Int32Array.from(I.assign);
+  // "Never lose a seat" (2026-12-08): the drawing's districts past the margin line, as given (before the preparation)
+  let seatFloor = -1;
+  if (I.keepSeats) {
+    const dd = new Float64Array(I.seats + 1), rr = new Float64Array(I.seats + 1);
+    for (let i = 0; i < I.n; i++) if (a[i] > 0) { dd[a[i]] += I.dem[i]; rr[a[i]] += I.rep[i]; }
+    seatFloor = 0;
+    for (let d = 1; d <= I.seats; d++) {
+      const sh = dd[d] + rr[d] > 0 ? dd[d] / (dd[d] + rr[d]) : 0.5;
+      if ((I.target === "dem" ? sh : 1 - sh) > 0.5 + I.margin) seatFloor++;
+    }
+  }
   const totalPop = pop.reduce((x, y) => x + y, 0);
   const ideal = totalPop / seats;
   const thr = 0.5 + I.margin;
@@ -208,6 +225,17 @@ function run(I: OptInput) {
   const ppD = new Float64Array(seats);
   let popTarget = I.tol; // the score's population target (tightens in stages)
   let tidyMode = false;
+  // the balance-first phase (2026-12-07): the score is population excess only, keeping the starting seat count balWins
+  let balanceFocus = false, balWins = 0;
+  /** Districts won by the margin in the current tallies. */
+  const winsOf = () => {
+    let w = 0;
+    for (let d = 1; d <= seats; d++) {
+      const sh = D[d] + R[d] > 0 ? D[d] / (D[d] + R[d]) : 0.5;
+      if ((I.target === "dem" ? sh : 1 - sh) > thr) w++;
+    }
+    return w;
+  };
   // seat-first (default): an unbalanced or not-compact-enough plan ranks below a feasible one with the same seats but
   // above any plan with fewer seats, so balancing never gives a seat away; off only for the last-resort fallback
   let seatFirst = true;
@@ -229,6 +257,14 @@ function run(I: OptInput) {
       if (dev > I.tol + 1e-12) real = false;
     }
     const ppShort = I.ppFloor > 0 && lowQ < I.ppFloor ? (I.ppFloor - lowQ) / I.ppFloor : 0;
+    if (balanceFocus) {
+      // balance first: excess population over the real limit only; a plan below the starting seat count ranks under any
+      // plan that keeps it. "Feasible" here means within the real limit (the compactness level comes after)
+      let exReal = 0;
+      for (let d = 1; d <= seats; d++) exReal += Math.max(0, Math.abs(dPop[d] / ideal - 1) - I.tol);
+      const w = winsOf();
+      return [w >= balWins ? -exReal : -1000 - exReal + w, w, w >= balWins && real];
+    }
     if (ppShort > 0 && !seatFirst) return [-2000 - 100 * (I.ppFloor - lowQ) - 100 * excess, 0, false];
     let wins = 0, won = 0, safe = 0, bestLoser = 0, packing = 0, lost = 0, any = 0, good = 0;
     for (let d = 1; d <= seats; d++) {
@@ -241,10 +277,12 @@ function run(I: OptInput) {
       else if (I.margin > 0) good += normCdf((t - thr) / SEAT_SPREAD);
     }
     if (I.margin >= 0) any = won;
+    // "Never lose a seat": below the drawing's seat count, under every plan that keeps it (and never a result)
+    if (wins < seatFloor) return [-3000 + wins - excess, wins, false];
     // seat score (every setting but "Any"), as the pipeline: In reach 0.9 x better-year chances + 0.075 x chances today
     // + 0.025 x districts won today; +5..+20 0.95 x win chances at the setting's line + 0.05 x districts won today
     const reach = I.margin < 0 ? 0.9 * good + 0.075 * any + 0.025 * won : 0.95 * good + 0.05 * won;
-    const lv1 = I.margin !== 0 ? reach : wins;
+    const lv1 = I.unbiased ? 0 : I.margin !== 0 ? reach : wins;
     const safety = won ? safe / won : 0;
     const rest0 = (tidyMode
       ? (I.margin !== 0 ? 0 : I.tidy.safety * safe) + I.tidy.pp_min * ppMin + I.tidy.pp_mean * (I.tidy.pp_cap > 0 ? I.tidy.pp_cap * (1 - Math.exp(-lowQ / I.tidy.pp_cap)) : lowQ) + I.tidy.pp_all * (ppSum / seats)
@@ -335,6 +373,7 @@ function run(I: OptInput) {
     const c = cuts.length ? cuts[Math.floor(rand() * cuts.length)] : near;
     if (c < 0 || (!cuts.length && hi - lo < 4 * ideal * I.tol)) return false; // tight phase: only balanced cuts
     lastPair = [da, db, nodes];
+    const old = nodes.map((x) => cur[x]);
     for (const x of nodes) cur[x] = db;
     const stack = [c];
     cur[c] = da;
@@ -342,6 +381,11 @@ function run(I: OptInput) {
       const x = stack.pop()!;
       for (const y of adjT.get(x) ?? []) if (y !== parent[x]) { cur[y] = da; stack.push(y); }
     }
+    // keep the district numbers that match the old districts best (by residents), so a re-split never renumbers the
+    // drawing's districts (2026-12-09)
+    let keep = 0, swap = 0;
+    nodes.forEach((x, j) => { if (cur[x] === old[j]) keep += pop[x]; else swap += pop[x]; });
+    if (swap > keep) for (const x of nodes) cur[x] = cur[x] === da ? db : da;
     return true;
   };
 
@@ -444,18 +488,35 @@ function run(I: OptInput) {
     post({ type: "progress", phase, steps, wins: bestWins, score: bestScore, feasible: bestOk, assign: Int32Array.from(best) });
   };
   const rescoreBest = () => { tally(best); [bestScore, bestWins, bestOk] = score(); };
+  /** The balance-first phase's pair (2026-12-09): a district outside the real population limit and a neighbor of it
+   *  (a random border precinct of an off district and the district across that border), so districts in balance that
+   *  don't border one stay as drawn; null if none (every district within the limit). */
+  const offPair = (): [number, number] | null => {
+    const off: number[] = [];
+    for (let d = 1; d <= seats; d++) if (Math.abs(dPop[d] / ideal - 1) > I.tol) off.push(d);
+    if (!off.length) return null;
+    for (let tries = 0; tries < 200000; tries++) {
+      const u = Math.floor(rand() * n);
+      if (!off.includes(cur[u])) continue;
+      const deg = start[u + 1] - start[u];
+      if (!deg) continue;
+      const k = start[u] + Math.floor(rand() * deg);
+      if (usable[k] && cur[nbr[k]] !== cur[u]) return [cur[u], cur[nbr[k]]];
+    }
+    return null;
+  };
   const bursts = (until: number, phase: string) => {
-    while (performance.now() < until && !stopFlag) {
+    while (performance.now() < until && !stopFlag && !(balanceFocus && bestOk)) {
       cur.set(best);
       tally(cur);
       for (let b = 0; b < 10; b++) {
         // the 1st, 6th and 10th step: the targeted pair (up to 10 tree draws), else a random pair
         let okStep = false;
-        if (b === 0 || b === 5 || b === 9) {
+        if (!balanceFocus && (b === 0 || b === 5 || b === 9)) {
           const pr = targetPair();
           for (let tr = 0; pr && tr < 10 && !okStep; tr++) okStep = recom(pr);
         }
-        if (!okStep && !recom()) continue;
+        if (!okStep && !recom(balanceFocus ? offPair() ?? undefined : undefined)) continue;
         steps++;
         tally2(cur, lastPair[0], lastPair[1], lastPair[2]);
         const [s, w, ok] = score();
@@ -464,6 +525,40 @@ function run(I: OptInput) {
       report(phase);
     }
   };
+  // off balance: population first, keeping every seat (user, 2026-12-07), for up to half the run; then everything
+  // else at the real limit. If it can't be balanced without losing a seat in that time: stop, with the drawing as
+  // balanced as it got.
+  let balancedFirst = false;
+  if (dev0 > I.tol) {
+    // the usual staged ReCom search (population limit loose, then tightening), scored on population alone -- excess
+    // over the real limit, never below the starting seat count, no safety or other tie-breakers -- until a balanced
+    // plan proves it can be done
+    balanceFocus = true;
+    tally(best);
+    balWins = Math.max(winsOf(), seatFloor);
+    rescoreBest();
+    const bLoose = dev0 * 1.05, bTargets = [bLoose, bLoose / 2, bLoose / 4, 0.02].filter((t) => t > I.tol).concat([I.tol]);
+    const bEnd = tAt + 0.5 * (deadline - tAt), b0 = performance.now();
+    for (let i = 0; i < bTargets.length && !bestOk && !stopFlag; i++) {
+      popTarget = bTargets[i];
+      lo = ideal * (1 - popTarget); hi = ideal * (1 + popTarget);
+      bursts(b0 + ((i + 1) / bTargets.length) * (bEnd - b0), "balance");
+    }
+    const okBal = bestOk;
+    balanceFocus = false;
+    popTarget = I.tol; lo = ideal * (1 - I.tol); hi = ideal * (1 + I.tol);
+    rescoreBest();
+    if (!okBal) {
+      let dv = 0;
+      for (let d = 1; d <= seats; d++) dv = Math.max(dv, Math.abs(dPop[d] / ideal - 1));
+      post({ type: "done", assign: Int32Array.from(best), steps, feasible: false,
+        note: `balance: no plan within ±${(I.tol * 100).toFixed(0)}% keeping the drawing's seats was found in half the time ` +
+          `(now up to ${(dv * 100).toFixed(1)}% off, from ${(dev0 * 100).toFixed(1)}%); the drawing is as balanced as it got` });
+      return;
+    }
+    balancedFirst = true;
+    notes.push(`population balanced first from ${(dev0 * 100).toFixed(1)}% off, keeping every seat`);
+  }
   // below the compactness floor: climb to it first, keeping every seat
   if (I.ppFloor > 0) {
     const c = climb();
@@ -477,11 +572,12 @@ function run(I: OptInput) {
   // seats, with the population target tightening in stages (loose enough for the drawing as it is)
   // stages from just loose enough for the drawing as drawn (a balanced drawing searches at the real limit throughout:
   // wandering off balance and coming back costs seats in a short run)
-  const loose = dev0 > I.tol ? dev0 * 1.05 : I.tol;
+  const loose = dev0 > I.tol && !balancedFirst ? dev0 * 1.05 : I.tol; // (balanced first: the real limit throughout)
   const targets = [loose, loose / 2, loose / 4, 0.02].filter((t) => t > I.tol).concat([I.tol]);
   const seatEnd = tAt + 0.75 * (deadline - tAt);
   const t1 = performance.now();
-  targets.forEach((t, i) => {
+  // (no seat search for the 30 s polish runs or Unbiased: straight to the tidy phase)
+  if (!I.polishOnly && !I.unbiased) targets.forEach((t, i) => {
     // ReCom splits within the stage's limit (a pair too far off for any such split is cut as evenly as possible)
     popTarget = t;
     lo = ideal * (1 - t); hi = ideal * (1 + t);
@@ -493,6 +589,14 @@ function run(I: OptInput) {
   popTarget = I.tol;
   lo = ideal * (1 - I.tol); hi = ideal * (1 + I.tol);
   rescoreBest();
+  if (!bestOk && seatFloor >= 0) {
+    // "Never lose a seat": no fallback that may cost one -- stop with the best plan as it is
+    post({ type: "done", assign: Int32Array.from(best), steps, feasible: false,
+      note: bestWins < seatFloor
+        ? `keep: the search could not get back to the drawing's ${seatFloor} seats (best: ${bestWins})`
+        : `keep: population could not be balanced without losing a seat in the time given` });
+    return;
+  }
   if (!bestOk) {
     // the seat search did not balance population in time: single-precinct moves toward balance (they ignore seats,
     // so this is the one step that can cost one), then the tidy phase
@@ -506,7 +610,7 @@ function run(I: OptInput) {
   // the last 15% of the run: the pipeline's polish -- peninsula swaps, then population equalizing
   const polishAt = deadline - 0.15 * (deadline - tAt);
   while (performance.now() < polishAt && !stopFlag) {
-    bursts(Math.min(polishAt, performance.now() + 300), "tidy");
+    if (!I.polishOnly) bursts(Math.min(polishAt, performance.now() + 300), "tidy"); // (30 s runs: border moves only)
     cur.set(best);
     tally(cur);
     const s = flips(cur, bestScore, 4 * n);
@@ -519,7 +623,7 @@ function run(I: OptInput) {
     rescoreBest();
   }
   if (fixedPieces) notes.push(`${fixedPieces} stray piece${fixedPieces > 1 ? "s" : ""} reattached`);
-  if (dev0 > I.tol) notes.push(`population balanced from ${(dev0 * 100).toFixed(1)}% off`);
+  if (dev0 > I.tol && !balancedFirst) notes.push(`population balanced from ${(dev0 * 100).toFixed(1)}% off`);
   post({ type: "done", assign: best, steps, feasible: bestOk, note: notes.join("; ") });
 
   // ---------------------------------------------------------------- polish (ported from pipeline/refine.py)
@@ -818,7 +922,8 @@ function run(I: OptInput) {
     recountAll();
     // the climb keeps seats: "Any" whole seats; elsewhere the seat score may not drop by more than 0.05
     const lv1 = (w: number, r: number) => (I.margin !== 0 ? r : w);
-    const need1 = lv1(wins, reach) - (I.margin !== 0 ? 0.05 : 0), need2 = I.margin === 0 ? won : -1;
+    // (Unbiased: no seats to keep)
+    const need1 = I.unbiased ? -Infinity : lv1(wins, reach) - (I.margin !== 0 ? 0.05 : 0), need2 = I.margin === 0 && !I.unbiased ? won : -1;
     const tabu = new Int32Array(n);
     const climbEnd = tAt + 0.5 * (deadline - tAt);
     let iter = 0, lastShown = 0;

@@ -142,6 +142,13 @@ export class DistrictFocus {
     return true;
   }
 
+  /** The county part (circle feature id) precinct i belongs to, if it is in the shown district; else null. */
+  partOf(i: number): number | null {
+    if (!this.assign || !this.p || this.assign[i] !== this.district) return null;
+    const k = this.parts.findIndex((c) => c.county === this.p!.county[i]);
+    return k >= 0 ? k : null;
+  }
+
   /** Outline one county part (circle feature id); null clears. */
   hover(part: number | null) {
     for (const id of this.hl) this.map.setFeatureState({ source: this.src, sourceLayer: "edges", id }, { fhl: false });

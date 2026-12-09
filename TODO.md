@@ -15,6 +15,8 @@ Open work, roughly in priority order within each section. Done items are removed
 
 ## Next
 
+- **Retire the old maps:** the trial maps are the site's default since 2026-12-09 (`?old` shows the previous ones, kept
+  for now). Promote data/trial into web/public/data, then remove the `?old` switch (and the old files: ask first).
 - **Pipeline reorganize into folders** (`data/trial/_logs/reorganize.py`; the waiting runner ended in the 2026-12-06
   stop): its layout predates border_refine.py, add_bridges.py, drop_units.py and clip_ocean_post.py; add them to the
   layout, then run it (user's go-ahead).
@@ -85,8 +87,10 @@ Open work, roughly in priority order within each section. Done items are removed
 
 ## Viewer
 
-- **Browser optimizer ("Optimize this map")**: still short of the pipeline on seats in a short run; next: merged-unit
-  search (`--coarsen`), and compiling the scorer to WebAssembly.
+- **Browser optimizer ("Balance & polish", 2026-12-09)**: balances population first (pair re-splits limited to the
+  districts outside the limit and their neighbors), then polishes; Protect D / R seats keeps that party's seats as a
+  floor, Unbiased protects none; 30 s runs are border moves only, 2 / 10 min runs also search for seats. Possible
+  next: merged-unit search (`--coarsen`) for the long runs, and compiling the scorer to WebAssembly.
 - **Public submissions** once the site is deployed: the "Submit to site" button only works on the local dev
   server; a deployed static site needs a submission system (until then: download the plan file and send it).
 - **Show detached pieces on the map** in Draw mode (highlight the parts of a district joined only across open

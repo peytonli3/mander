@@ -5,7 +5,7 @@ import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import { Protocol } from "pmtiles";
 import "./style.css";
 import { DEM, LEGEND_MAX, LEGEND_MIN, REP, legendGradientCss, shareColorExpression } from "./colors";
-import { TRIAL, dataUrl, getJSON, loadState, precinctShares, statewideShare } from "./data";
+import { DATA_QS, TRIAL, dataUrl, getJSON, loadState, precinctShares, statewideShare } from "./data";
 import type { ElectionMeta, ElectionVotes, Precincts, StateData } from "./data";
 import { histogramSvg, loadEnsemble, percentileOfPlan, planAssignment, planAtPercentile } from "./ensemble";
 import type { Ensemble, EnsembleStats } from "./ensemble";
@@ -127,7 +127,9 @@ const PIECE_BASE = 100, DIM_INDEX = 99; // feature-state "c" values used while f
 let pieces: Int32Array = new Int32Array(0);
 let pendingPlan: { state: string; chamber: string; code: string } | null = null; // from a #plan= link
 // optimizing a drawn plan (Web Worker)
-const optSettings = { target: "dem" as "dem" | "rep", margin: 0, floor: 0, seconds: 30 }; // floor: index into the site's levels
+// target: whose seats to protect ("none" = Unbiased: population and compactness only); margin: always 0 since the
+// margin buttons were removed (2026-12-09: the optimizer polishes and balances, it doesn't hunt seats at a margin)
+const optSettings = { target: "dem" as "dem" | "rep" | "none", margin: 0, floor: 0, seconds: 30 }; // floor: index into the site's levels
 let optWorkers: Worker[] | null = null; // one per parallel search while optimizing
 let stopOptimizing: (() => void) | null = null; // Stop: end the searches now and keep the best maps reported so far
 let optOriginal: Uint16Array | null = null;
@@ -256,25 +258,29 @@ function addUsLayers() {
   nat = new National(map);
   focus = new DistrictFocus(map, SRC);
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") focus.hide(); });
+  // the circles view: hovering anywhere in the district shows its county part (the circle under the cursor first,
+  // else the part the precinct under the cursor belongs to), with the part's outline and its circle lit (2026-12-07)
   let focusHover: number | null = null;
-  map.on("mousemove", "focus-circles", (e) => {
-    const f = e.features?.[0];
-    if (!f || typeof f.id !== "number") return;
-    if (focusHover !== null && focusHover !== f.id) map.setFeatureState({ source: "focus-circles", id: focusHover }, { hover: false });
-    if (focusHover !== f.id) focus.hover(f.id); // (the county part's outline)
-    focusHover = f.id;
-    map.setFeatureState({ source: "focus-circles", id: f.id }, { hover: true });
-    const c = focus.parts[f.id];
-    if (!c) return;
-    showTooltip(`<div class="tt-title">${esc(c.name)}</div>` + voteRows(c.dem, c.rep, c.total, false),
-      e.originalEvent.clientX, e.originalEvent.clientY);
+  const setFocusHover = (id: number | null, ev?: MouseEvent) => {
+    if (focusHover !== null && focusHover !== id && map.getSource("focus-circles")) map.setFeatureState({ source: "focus-circles", id: focusHover }, { hover: false });
+    if (focusHover !== id) focus.hover(id); // (the county part's outline)
+    focusHover = id;
+    if (id === null) { hideTooltip(); return; }
+    map.setFeatureState({ source: "focus-circles", id }, { hover: true });
+    const c = focus.parts[id];
+    if (c && ev) showTooltip(`<div class="tt-title">${esc(c.name)}</div>` + voteRows(c.dem, c.rep, c.total, false), ev.clientX, ev.clientY);
+  };
+  map.on("mousemove", (e) => {
+    if (mode !== "state" || !focus.district || !map.getLayer("focus-circles")) { focusHover = null; return; }
+    const circ = map.queryRenderedFeatures(e.point, { layers: ["focus-circles"] })[0];
+    let id: number | null = circ && typeof circ.id === "number" ? circ.id : null;
+    if (id === null) {
+      const pf = map.queryRenderedFeatures(e.point, { layers: ["precinct-fill"] })[0];
+      if (pf && typeof pf.id === "number") id = focus.partOf(pf.id);
+    }
+    setFocusHover(id, e.originalEvent);
   });
-  map.on("mouseleave", "focus-circles", () => {
-    if (focusHover !== null && map.getSource("focus-circles")) map.setFeatureState({ source: "focus-circles", id: focusHover }, { hover: false });
-    focusHover = null;
-    focus.hover(null);
-    hideTooltip();
-  });
+  map.getCanvas().addEventListener("mouseleave", () => { if (focusHover !== null) setFocusHover(null); });
   map.on("click", (e) => {  // a click outside every precinct closes the circles
     if (mode === "state" && focus.district && !map.queryRenderedFeatures(e.point, { layers: ["precinct-fill"] }).length) focus.hide();
   });
@@ -635,7 +641,7 @@ function showUS(animate = true) {
   ++enterToken;
   mode = "us";
   current = null;
-  history.replaceState(null, "", location.pathname + (TRIAL ? "?trial" : ""));
+  history.replaceState(null, "", location.pathname + (TRIAL ? "" : "?old"));
   clearUsHover();
   removeStateLayers();
   setUsFilter(null, false);
@@ -661,7 +667,7 @@ async function enterState(abbr: string, animate = true) {
   const fromUs = mode === "us";
   mode = "state";
   current = st;
-  history.replaceState(null, "", `?${TRIAL ? "trial&" : ""}state=${abbr}${pendingPlan?.state === abbr ? location.hash : ""}`);
+  history.replaceState(null, "", `?${DATA_QS}state=${abbr}${pendingPlan?.state === abbr ? location.hash : ""}`);
   clearUsHover();
   removeStateLayers();
   nat.hide();
@@ -2307,7 +2313,7 @@ async function shareLink() {
   const dr = drawings.get(view);
   if (!dr) return;
   const code = await encodePlan(dr.assign, dr.seats);
-  const url = `${location.origin}${location.pathname}?${TRIAL ? "trial&" : ""}state=${STATE}#plan=${view}.${code}`;
+  const url = `${location.origin}${location.pathname}?${DATA_QS}state=${STATE}#plan=${view}.${code}`;
   history.replaceState(null, "", url);
   try {
     await navigator.clipboard.writeText(url);
@@ -2333,7 +2339,7 @@ function describeSetting(x: UsedSetting): string {
 
 /** The ★ User maps list: maps drawn by users (all states) that beat the site's best when submitted. */
 async function showUserMaps() {
-  const r = await fetch(new URL("data/submissions.json", document.baseURI).href, { cache: "no-store" }).catch(() => null);
+  const r = await fetch(new URL(`${TRIAL ? "data-trial" : "data"}/submissions.json`, document.baseURI).href, { cache: "no-store" }).catch(() => null);
   const all = r && r.ok && (r.headers.get("content-type") ?? "").includes("json") ? (await r.json()) as SubmissionRecord[] : [];
   // categories that matter: ones where the map wins seats (margins no map can win are greyed out on the site)
   const winners = all.map((x) => ({ ...x, best: x.best.filter((b) => b.kind !== "gerrymander" || (b.wins ?? 0) > 0) }))
@@ -2361,7 +2367,7 @@ async function showUserMaps() {
 }
 
 async function openSubmission(x: SubmissionRecord) {
-  const r = await fetch(new URL(`data/${x.plan}`, document.baseURI).href);
+  const r = await fetch(new URL(`${TRIAL ? "data-trial" : "data"}/${x.plan}`, document.baseURI).href);
   if (!r.ok) return;
   const j = (await r.json()) as PlanFile;
   if (!data.enacted[x.chamber] || j.assignment.length !== data.precincts.n) return;
@@ -2613,11 +2619,10 @@ function wireDraw() {
       b.addEventListener("click", () => { apply(b.dataset[attr]!); renderOptControls(); });
     }
   };
-  pick("#opt-target", "target", (v) => { optSettings.target = v as "dem" | "rep"; });
-  pick("#opt-margin", "margin", (v) => { optSettings.margin = Number(v); });
+  pick("#opt-target", "target", (v) => { optSettings.target = v as "dem" | "rep" | "none"; });
   pick("#opt-floor", "floor", (v) => { optSettings.floor = Number(v); });
   pick("#opt-time", "seconds", (v) => { optSettings.seconds = Number(v); });
-  $("opt-run").addEventListener("click", toggleOptimize);
+  $("opt-run").addEventListener("click", () => toggleOptimize());
   renderOptControls();
 }
 
@@ -2628,7 +2633,6 @@ function renderOptControls() {
     }
   };
   on("#opt-target", "target", optSettings.target);
-  on("#opt-margin", "margin", optSettings.margin);
   // compactness: the site's levels (ignoring counties); without optimized maps only "no limit"
   const levels = optimized ? floorLevels(optimized, false) : [0];
   if (optSettings.floor >= levels.length) optSettings.floor = 0;
@@ -2641,7 +2645,7 @@ function renderOptControls() {
   on("#opt-time", "seconds", optSettings.seconds);
   if (drawing && !optWorkers && drawings.has(view)) $("draw-compare").innerHTML = compareWithSite();
   const run = $("opt-run");
-  run.textContent = optWorkers ? "Stop" : "Optimize";
+  run.textContent = optWorkers ? "Stop" : "Balance & polish";
   run.classList.toggle("running", Boolean(optWorkers));
 }
 
@@ -2783,7 +2787,8 @@ function compareWithSite(): string {
   if (!dr) return "";
   if (!optimized) return "The site's optimized maps for this chamber aren't available yet (still being computed), so there is nothing to compare with.";
   if (dr.count[0] > 0) return "Assign every precinct to compare your map with the site's best.";
-  const { target, margin } = optSettings;
+  if (optSettings.target === "none") return "";
+  const { target, margin } = optSettings as { target: "dem" | "rep"; margin: number };
   const levels = floorLevels(optimized, false);
   const all = standings(dr.assign, dr.seats).filter((x) => x.e.target === target && x.e.margin === margin && !x.e.county);
   const want = levels[Math.min(optSettings.floor, levels.length - 1)];
@@ -2836,24 +2841,42 @@ function toggleOptimize() {
   const ppFloor = levels[Math.min(optSettings.floor, levels.length - 1)] ?? 0;
   const tw = tidyWeights();
   const tol = ensemble?.stats.pop_tolerance ?? (view === "congress" ? 0.01 : 0.05);
-  const { target, margin } = optSettings;
+  // whose seats to protect: Unbiased runs as "dem" internally but scores no seats (worker unbiased)
+  const unbiased = optSettings.target === "none";
+  const target: "dem" | "rep" = unbiased ? "dem" : (optSettings.target as "dem" | "rep");
+  const margin = 0;
   const input: OptInput = {
     n, seats: dr.seats, start: adj.start, nbr: adj.nbr, elen,
     pop: Float64Array.from(p.pop), dem: Float64Array.from(p.dem), rep: Float64Array.from(p.rep),
     area: Float64Array.from(p.area), outer: Float64Array.from(p.outer_len),
     assign: Int32Array.from(dr.assign), tol, target, margin, ppFloor,
-    tidy: { safety: tw.safety, pp_min: tw.pp_min, pp_mean: tw.pp_mean, pp_all: tw.pp_all ?? 0, reach: tw.reach ?? 1,
+    tidy: { safety: unbiased ? 0 : tw.safety, pp_min: tw.pp_min, pp_mean: tw.pp_mean, pp_all: tw.pp_all ?? 0, reach: tw.reach ?? 1,
       pp_cap: tw.pp_cap ?? 0, pp_cap_slope: tw.pp_cap_slope ?? 0.1 },
     seconds: optSettings.seconds, seed: 0,
     usable, land: landE,
     // the water term (fewer detached pieces): the pipeline's search weight, the site's ranking weight in the tidy phase
     water: { search: 0.25, tidy: tw.water, cap: Math.max(1, Math.round(tw.water_cap * dr.seats), tw.water_cap_min) },
+    keepSeats: !unbiased, // (protecting a party: never gives one of its seats away -- user, 2026-12-09)
+    unbiased,
+    polishOnly: optSettings.seconds <= 30, // (30 s: polish and balance only, border moves; longer runs search seats)
   };
   const startKey = dr.count[0] === 0 ? gerryKey(ctx, dr.assign, dr.seats, target, margin, tw) : null;
   optOriginal = Uint16Array.from(dr.assign);
   // parallel searches from different seeds; the best is kept, ranked like the site
   const nW = Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
   const party = target === "dem" ? "D" : "R", by = byMargin(margin);
+  const better = (x: GerryKey, y: GerryKey) => (unbiased ? y.ppMean - x.ppMean : compareKeys(y, x));
+  // before -> after: population deviation, compactness, seats, residents moved (2026-12-09)
+  const totalPop = p.pop.reduce((t, x) => t + x, 0);
+  const summary = (before: ArrayLike<number>, after: ArrayLike<number>) => {
+    const k0 = gerryKey(ctx, before, dr.seats, "dem", 0, tw), k1 = gerryKey(ctx, after, dr.seats, "dem", 0, tw);
+    let moved = 0;
+    for (let i = 0; i < n; i++) if (before[i] !== after[i]) moved += p.pop[i];
+    const seatsTxt = (k: GerryKey) => `D ${k.winsAny} – R ${dr.seats - k.winsAny}`;
+    return `population off by up to ${(k0.maxDev * 100).toFixed(2)}% → ${(k1.maxDev * 100).toFixed(2)}%; ` +
+      `compactness ${k0.ppMean.toFixed(3)} → ${k1.ppMean.toFixed(3)}; seats ${seatsTxt(k0)} → ${seatsTxt(k1)}; ` +
+      `${(100 * moved / totalPop).toFixed(1)}% of residents in a different district`;
+  };
   const fmtW = (x: number) => (margin !== 0 ? x.toFixed(2) : String(x));
   const latest: { score: number; wins: number; steps: number; phase: string }[] = Array.from({ length: nW }, () => ({ score: -Infinity, wins: 0, steps: 0, phase: "" }));
   const results: { assign: Int32Array; feasible: boolean; steps: number; note: string; climbFailed?: { reached: number; wins: number } }[] = [];
@@ -2866,7 +2889,7 @@ function toggleOptimize() {
       // stopped: keep the map as it is now (best search so far), even if not yet balanced or compact enough; Undo
       // goes back to the drawing
       const ok = results.filter((r) => r.feasible).map((r) => ({ r, k: gerryKey(ctx, r.assign, dr.seats, target, margin, tw) }))
-        .filter((x) => x.k.ppMean + 1e-9 >= ppFloor).sort((x, y) => compareKeys(y.k, x.k));
+        .filter((x) => x.k.ppMean + 1e-9 >= ppFloor).sort((x, y) => better(x.k, y.k));
       const top = latest.reduce((bi, x, j) => (snapshots[j] && x.score > latest[bi].score ? j : bi), 0);
       const pick = ok[0]?.r.assign ?? snapshots[top]?.assign;
       finishOptimizing(pick ?? null);
@@ -2878,17 +2901,37 @@ function toggleOptimize() {
       return;
     }
     const ranked = results.filter((r) => r.feasible).map((r) => ({ r, k: gerryKey(ctx, r.assign, dr.seats, target, margin, tw) }))
-      .filter((x) => x.k.ppMean + 1e-9 >= ppFloor).sort((x, y) => compareKeys(y.k, x.k));
+      .filter((x) => x.k.ppMean + 1e-9 >= ppFloor).sort((x, y) => better(x.k, y.k));
     const steps = results.reduce((s, r) => s + r.steps, 0);
     const climbs = results.filter((r) => r.climbFailed);
     if (!ranked.length && climbs.length && climbs.length === results.length) {
       finishOptimizing(null);
       const reached = Math.max(...climbs.map((r) => r.climbFailed!.reached));
       const w = climbs[0].climbFailed!.wins;
-      $("opt-status").textContent = `Could not reach the ≥ ${floorPercent(ppFloor)}% compactness level without losing a seat: ` +
+      $("opt-status").textContent = unbiased
+        ? `Could not reach the ≥ ${floorPercent(ppFloor)}% compactness level: the most compact the search got was ${floorPercent(reached)}%. ` +
+          "Your drawing is unchanged; try a lower compactness level or a longer run."
+        : `Could not reach the ≥ ${floorPercent(ppFloor)}% compactness level without losing a seat: ` +
         `keeping your ${fmtW(w)} ${party} seats${by}, the most compact the search got was ${floorPercent(reached)}% of the most ` +
         `compact map. Your drawing is unchanged; try a lower compactness level or a more compact starting map.`;
       return;
+    }
+    if (!ranked.length) {
+      // the balance-first phase could not balance without losing a seat: keep the most balanced drawing it reached
+      const keep = results.map((r) => r.note).find((t) => t.startsWith("keep:"));
+      if (keep && !results.some((r) => r.note.startsWith("balance:"))) {
+        finishOptimizing(null);
+        $("opt-status").textContent = `Stopped without losing a seat: ${keep.slice(6)}. Your drawing is unchanged.`;
+        return;
+      }
+      const bal = results.filter((r) => r.note.startsWith("balance:"))
+        .map((r) => ({ r, dev: gerryKey(ctx, r.assign, dr.seats, target, margin, tw).maxDev })).sort((x, y) => x.dev - y.dev)[0];
+      if (bal) {
+        finishOptimizing(bal.r.assign);
+        $("opt-status").textContent = `Stopped: ${bal.r.note.slice(9)} (best of ${results.length} parallel searches). ` +
+          "Undo to go back; repaint the districts furthest off, or try Unbiased (it protects no seats).";
+        return;
+      }
     }
     if (!ranked.length) {
       finishOptimizing(null);
@@ -2899,8 +2942,10 @@ function toggleOptimize() {
     }
     const b = ranked[0];
     finishOptimizing(b.r.assign);
-    const from = startKey ? ` (your drawing: ${fmtW(startKey.expected)})` : "";
-    $("opt-status").textContent = `Done: ${fmtW(b.k.expected)} ${party} seats${by}${from}; compactness ${b.k.ppMean.toFixed(3)}. ` +
+    const report = summary(optOriginal ?? dr.assign, b.r.assign); // (optOriginal: the drawing as it was before the run)
+    finishOptimizing(b.r.assign);
+    void startKey;
+    $("opt-status").textContent = `Done: ${report}. ` +
       `Best of ${results.length} parallel searches, ${int(steps)} steps.${b.r.note ? ` Preparation: ${b.r.note}.` : ""} Undo to go back.`;
   };
   optWorkers = [];
@@ -2916,8 +2961,9 @@ function toggleOptimize() {
         const now = performance.now();
         if (m.assign && top === wi && now - lastPreview > 400) { lastPreview = now; previewPlan(m.assign); }
         const steps = latest.reduce((s, x) => s + x.steps, 0);
-        const phase = m.phase === "prepared" ? "Prepared the drawing; optimizing" : m.phase === "tidy" ? "Polishing (site's ranking)" : m.phase === "climb" ? `Raising compactness to ≥ ${floorPercent(ppFloor)}% without losing seats (now ${floorPercent(m.score + 2000)}%)` : "Optimizing seats";
-        $("opt-status").textContent = `${phase}… ${nW} parallel searches, ${int(steps)} steps; best so far: ${fmtW(latest[top].wins)} ${party} seats${by}.`;
+        const phase = m.phase === "prepared" ? "Prepared the drawing; optimizing" : m.phase === "tidy" ? "Polishing (site's ranking)" : m.phase === "balance" ? "Balancing population first, keeping every seat" : m.phase === "climb" ? `Raising compactness to ≥ ${floorPercent(ppFloor)}% without losing seats (now ${floorPercent(m.score + 2000)}%)` : "Optimizing seats";
+        $("opt-status").textContent = `${phase}… ${nW} parallel searches, ${int(steps)} steps` +
+          (unbiased ? "." : `; ${party} seats so far: ${fmtW(latest[top].wins)}${by}.`);
       } else {
         if (m.type === "done") results.push(m); else errors.push(m.message);
         w.terminate();
