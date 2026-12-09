@@ -227,12 +227,43 @@ check (`pipeline/parity.py`) confirms all three give the same scores.
   setting, or if a quick search started from it produces one. A quick search runs only when the map is close to a
   record (at most one seat short, or tied on seats with a small tie-breaker gap).
 - Served maps that are, or are derived from, a submitted map credit its author.
-- **"Optimize this map"** (in the browser) runs the same ranking as the site, in parallel searches. A drawing below
-  the chosen compactness level first climbs to it: each step makes the single-precinct border move that raises
-  compactness most, ignoring safety, and never loses a seat, breaks contiguity or pushes a district's population
-  further out of bounds. When no move helps, it tries seat-keeping recombinations and restarts from its most compact
-  plan. If it can't reach the level in half the run time, it stops and reports that instead of trading seats for
-  compactness.
+- **"Balance & polish"** (in the browser) balances a drawing's population and polishes it with the site's
+  ranking, in parallel searches on the visitor's processor cores. The result is one undoable step.
+  - **Options:**
+    - *Protect D seats* / *Protect R seats*: never gives away a seat that party wins in the drawing.
+    - *Unbiased*: protects no seats and scores no seats; it only balances population and improves compactness.
+    - Run length: 30 s, 2 min or 10 min.
+  - **Preparation:** unpainted precincts join a neighboring district; stray pieces of a district rejoin the
+    neighbor they touch most.
+  - **Balance first** (when a district is outside the population limit), with population as the only goal:
+    - The search uses gradual two-district re-splits, starting from the districts that are off and their
+      neighbors, so districts already in balance stay as drawn.
+    - It gets half the run (3 minutes for 10-minute runs). For the first two thirds of that time it keeps every
+      protected seat. In the last third it may give up one seat, and the result says so.
+    - If even that fails, it reports an error and the drawing is unchanged.
+  - **Compactness level:** a drawing below the chosen level then climbs to it. Each step makes the single-precinct
+    border move that raises compactness most, without losing a seat, breaking contiguity or pushing a district's
+    population further out of bounds. When no move helps, it tries seat-keeping re-splits and restarts from its
+    most compact plan. If it can't reach the level in half the run time, it stops and reports that instead of
+    trading seats for compactness.
+  - **Seats** (2- and 10-minute runs with a party chosen): a search for more of that party's seats, as on the
+    site, with the population target tightening in stages.
+  - **Polish:** the site's tie-breakers.
+    - 30-second runs use border moves only: single precincts and peninsula swaps.
+    - Longer runs also use two-district re-splits.
+    - At the end, all runs do peninsula swaps, the county-split cleanup and population equalizing.
+- **County splits in "Balance & polish"** (since 2026-12-09). Splits are counted as each county's number of districts
+  minus one, summed. While polishing, each split added beyond the count at the start of polishing costs as much as
+  0.005 compactness in the tie-breaker, so a new split needs a real compactness gain. At the end, after the
+  peninsula moves, a cleanup looks at each district's pieces in counties it shares. A piece with under 2% of a
+  district's population moves whole to the bordering district that already holds most of that county, smallest
+  pieces first. A move stands only if:
+  - both districts stay within the population limit and in one piece;
+  - no seat is lost;
+  - the total number of splits goes down;
+  - the score stays within 0.002 of where the cleanup began.
+
+  Population equalizing then never adds a split.
 
 ## Other elections on the map
 

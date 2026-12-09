@@ -45,6 +45,9 @@ export interface OptInput {
    *  peninsula swaps, equalizing); pair re-splits only while population is unbalanced */
   unbiased?: boolean;
   polishOnly?: boolean;
+  /** (2026-12-09) county index per precinct (0..): county splits (each county's districts - 1, summed) -- a slight
+   *  penalty on polish moves that add splits, a cleanup of small county pieces at the end, and equalizing never adds one */
+  county?: Int32Array;
 }
 
 export type OptMessage =
@@ -199,8 +202,20 @@ function run(I: OptInput) {
     }
     return Math.max(0, pcs - 1);
   };
+  // county splits: precincts of county c in district d (cnt[c * (seats + 1) + d]), districts per county, the total
+  const cty = I.county ?? new Int32Array(n);
+  const nCty = cty.reduce((m, c) => Math.max(m, c + 1), 1);
+  const cnt = new Int32Array(nCty * (seats + 1)), dIn = new Int32Array(nCty);
+  let splits = 0;
+  const ctyAdd = (i: number, d: number, by: number) => {
+    const c = cty[i], j = c * (seats + 1) + d;
+    if (by > 0 && cnt[j]++ === 0 && ++dIn[c] > 1) splits++;
+    if (by < 0 && --cnt[j] === 0 && dIn[c]-- > 1) splits--;
+  };
   const tally = (asg: Int32Array) => {
     D.fill(0); R.fill(0); A.fill(0); P.fill(0); dPop.fill(0);
+    cnt.fill(0); dIn.fill(0); splits = 0;
+    for (let i = 0; i < n; i++) ctyAdd(i, asg[i], 1);
     const members: number[][] = Array.from({ length: seats + 1 }, () => []);
     for (let i = 0; i < n; i++) {
       const d = asg[i];
@@ -212,7 +227,14 @@ function run(I: OptInput) {
   };
   /** Re-tally districts da and db from their nodes (after a ReCom step). */
   const tally2 = (asg: Int32Array, da: number, db: number, nodes: number[]) => {
-    for (const d of [da, db]) { D[d] = 0; R[d] = 0; A[d] = 0; P[d] = 0; dPop[d] = 0; }
+    for (const d of [da, db]) {
+      D[d] = 0; R[d] = 0; A[d] = 0; P[d] = 0; dPop[d] = 0;
+      for (let c = 0; c < nCty; c++) {
+        const j = c * (seats + 1) + d;
+        if (cnt[j] > 0) { cnt[j] = 0; if (dIn[c]-- > 1) splits--; }
+      }
+    }
+    for (const i of nodes) ctyAdd(i, asg[i], 1);
     for (const i of nodes) {
       const d = asg[i];
       D[d] += I.dem[i]; R[d] += I.rep[i]; A[d] += I.area[i]; P[d] += I.outer[i]; dPop[d] += pop[i];
@@ -225,6 +247,10 @@ function run(I: OptInput) {
   const ppD = new Float64Array(seats);
   let popTarget = I.tol; // the score's population target (tightens in stages)
   let tidyMode = false;
+  // the polish phase's county-split baseline (-1 = none yet): each split above it costs as much as 0.005 compactness
+  // (harmonic-mean Polsby-Popper, the site's measure) in the tie-breaker (user, 2026-12-09)
+  let splitBase = -1;
+  const SPLIT_PEN = 0.005;
   // the balance-first phase (2026-12-07): the score is population excess only, keeping the starting seat count balWins
   let balanceFocus = false, balWins = 0;
   /** Districts won by the margin in the current tallies. */
@@ -292,7 +318,10 @@ function run(I: OptInput) {
     let nc = 0;
     for (let d = 1; d <= seats; d++) nc += cross[d];
     const waterT = (tidyMode ? I.water.tidy : I.water.search) * (1 - Math.min(nc, I.water.cap) / I.water.cap);
-    const rest = rest0 + waterT;
+    // new county splits in the polish phase: 0.005 compactness each, at the compactness term's slope here
+    const splitT = tidyMode && splitBase >= 0 && splits > splitBase
+      ? SPLIT_PEN * (splits - splitBase) * I.tidy.pp_mean * (I.tidy.pp_cap > 0 ? Math.exp(-lowQ / I.tidy.pp_cap) : 1) : 0;
+    const rest = rest0 + waterT - splitT;
     const tie = 0.5 + 0.5 * rest / (1 + Math.abs(rest)); // squeezed into (0, 1) without saturating, as in the pipeline
     const base = I.margin !== 0 ? lv1 + rest : lv1 + tie; // outside "Any": a straight sum, no levels
     if (seatFirst) {
@@ -452,6 +481,7 @@ function run(I: OptInput) {
     P[from] -= I.outer[u]; P[to] += I.outer[u];
     D[from] -= I.dem[u]; D[to] += I.dem[u]; R[from] -= I.rep[u]; R[to] += I.rep[u];
     A[from] -= I.area[u]; A[to] += I.area[u]; dPop[from] -= pop[u]; dPop[to] += pop[u];
+    ctyAdd(u, from, -1); ctyAdd(u, to, 1);
     asg[u] = to;
   };
   /** Hill-climb with border moves from `asg` (tallied); returns the improved score. */
@@ -488,9 +518,10 @@ function run(I: OptInput) {
     post({ type: "progress", phase, steps, wins: bestWins, score: bestScore, feasible: bestOk, assign: Int32Array.from(best) });
   };
   const rescoreBest = () => { tally(best); [bestScore, bestWins, bestOk] = score(); };
-  /** The balance-first phase's pair (2026-12-09): a district outside the real population limit and a neighbor of it
-   *  (a random border precinct of an off district and the district across that border), so districts in balance that
-   *  don't border one stay as drawn; null if none (every district within the limit). */
+  /** The pair for a re-split while any district is outside the real population limit (every phase since 2026-12-09;
+   *  the balance-first phase first): such a district and a neighbor of it (a random border precinct of an off district
+   *  and the district across that border), so districts in balance that don't border one stay as drawn; null if every
+   *  district is within the limit (then the pair is random). */
   const offPair = (): [number, number] | null => {
     const off: number[] = [];
     for (let d = 1; d <= seats; d++) if (Math.abs(dPop[d] / ideal - 1) > I.tol) off.push(d);
@@ -510,13 +541,18 @@ function run(I: OptInput) {
       cur.set(best);
       tally(cur);
       for (let b = 0; b < 10; b++) {
-        // the 1st, 6th and 10th step: the targeted pair (up to 10 tree draws), else a random pair
+        // (balance-first phase: every step from the best plan, so only re-splits that improve the balance are kept --
+        // a burst's in-between steps would otherwise ride along into the saved plan and redraw much more)
+        if (balanceFocus && b > 0) { cur.set(best); tally(cur); }
+        // while a district is outside the population limit (any phase): the pair is it and a neighbor, every step;
+        // otherwise the 1st, 6th and 10th step: the targeted seat pair (up to 10 tree draws), else a random pair
+        const op = offPair();
         let okStep = false;
-        if (!balanceFocus && (b === 0 || b === 5 || b === 9)) {
+        if (!op && !balanceFocus && (b === 0 || b === 5 || b === 9)) {
           const pr = targetPair();
           for (let tr = 0; pr && tr < 10 && !okStep; tr++) okStep = recom(pr);
         }
-        if (!okStep && !recom(balanceFocus ? offPair() ?? undefined : undefined)) continue;
+        if (!okStep && !recom(op ?? undefined)) continue;
         steps++;
         tally2(cur, lastPair[0], lastPair[1], lastPair[2]);
         const [s, w, ok] = score();
@@ -531,18 +567,36 @@ function run(I: OptInput) {
   let balancedFirst = false;
   if (dev0 > I.tol) {
     // the usual staged ReCom search (population limit loose, then tightening), scored on population alone -- excess
-    // over the real limit, never below the starting seat count, no safety or other tie-breakers -- until a balanced
-    // plan proves it can be done
+    // over the real limit, never below the seat count kept, no safety or other tie-breakers -- until a balanced plan
+    // proves it can be done. Time (user, 2026-12-09): half the run for 30 s and 2 min runs, 3 minutes for 10 min runs;
+    // its first two thirds keep every seat, the last third may give up one (protecting a party); then an error.
     balanceFocus = true;
     tally(best);
-    balWins = Math.max(winsOf(), seatFloor);
+    const keepWins = I.unbiased ? 0 : Math.max(winsOf(), seatFloor); // (Unbiased: no seats kept)
+    const allot = I.seconds > 120 ? 180_000 : 0.5 * (deadline - tAt);
+    const runStages = (until: number) => {
+      tally(best);
+      let devNow = 0;
+      for (let d = 1; d <= seats; d++) devNow = Math.max(devNow, Math.abs(dPop[d] / ideal - 1));
+      const bLoose = devNow * 1.05, bTargets = [bLoose, bLoose / 2, bLoose / 4, 0.02].filter((t) => t > I.tol).concat([I.tol]);
+      const b0 = performance.now();
+      for (let i = 0; i < bTargets.length && !bestOk && !stopFlag; i++) {
+        popTarget = bTargets[i];
+        lo = ideal * (1 - popTarget); hi = ideal * (1 + popTarget);
+        bursts(b0 + ((i + 1) / bTargets.length) * (until - b0), "balance");
+      }
+    };
+    balWins = keepWins;
     rescoreBest();
-    const bLoose = dev0 * 1.05, bTargets = [bLoose, bLoose / 2, bLoose / 4, 0.02].filter((t) => t > I.tol).concat([I.tol]);
-    const bEnd = tAt + 0.5 * (deadline - tAt), b0 = performance.now();
-    for (let i = 0; i < bTargets.length && !bestOk && !stopFlag; i++) {
-      popTarget = bTargets[i];
-      lo = ideal * (1 - popTarget); hi = ideal * (1 + popTarget);
-      bursts(b0 + ((i + 1) / bTargets.length) * (bEnd - b0), "balance");
+    runStages(I.unbiased ? tAt + allot : tAt + (2 / 3) * allot);
+    let lostOne = false;
+    if (!bestOk && !I.unbiased && keepWins > 0 && !stopFlag) {
+      // could not balance keeping every seat: the last third may give up one
+      balWins = keepWins - 1;
+      seatFloor = Math.min(seatFloor, keepWins - 1); // (the rest of the run keeps the one fewer)
+      rescoreBest();
+      runStages(tAt + allot);
+      lostOne = bestOk;
     }
     const okBal = bestOk;
     balanceFocus = false;
@@ -551,13 +605,13 @@ function run(I: OptInput) {
     if (!okBal) {
       let dv = 0;
       for (let d = 1; d <= seats; d++) dv = Math.max(dv, Math.abs(dPop[d] / ideal - 1));
-      post({ type: "done", assign: Int32Array.from(best), steps, feasible: false,
-        note: `balance: no plan within ±${(I.tol * 100).toFixed(0)}% keeping the drawing's seats was found in half the time ` +
-          `(now up to ${(dv * 100).toFixed(1)}% off, from ${(dev0 * 100).toFixed(1)}%); the drawing is as balanced as it got` });
+      post({ type: "error", message: `could not bring population within ±${(I.tol * 100).toFixed(0)}% in the time for balancing` +
+        `${I.unbiased ? "" : ", even giving up one seat"} (best: up to ${(dv * 100).toFixed(1)}% off, from ${(dev0 * 100).toFixed(1)}%)` });
       return;
     }
     balancedFirst = true;
-    notes.push(`population balanced first from ${(dev0 * 100).toFixed(1)}% off, keeping every seat`);
+    notes.push(`population balanced first from ${(dev0 * 100).toFixed(1)}% off` +
+      (I.unbiased ? "" : lostOne ? `, giving up one seat (${keepWins} -> ${keepWins - 1}): it could not be done keeping every seat` : ", keeping every seat"));
   }
   // below the compactness floor: climb to it first, keeping every seat
   if (I.ppFloor > 0) {
@@ -588,6 +642,7 @@ function run(I: OptInput) {
   tidyMode = true;
   popTarget = I.tol;
   lo = ideal * (1 - I.tol); hi = ideal * (1 + I.tol);
+  if (I.county) { tally(best); splitBase = splits; }
   rescoreBest();
   if (!bestOk && seatFloor >= 0) {
     // "Never lose a seat": no fallback that may cost one -- stop with the best plan as it is
@@ -619,6 +674,7 @@ function run(I: OptInput) {
   }
   if (!stopFlag) {
     peninsulas(deadline - 0.03 * (deadline - tAt));
+    if (I.county) countyCleanup();
     equalize();
     rescoreBest();
   }
@@ -848,6 +904,89 @@ function run(I: OptInput) {
     const [s, w, ok] = score();
     if (ok && s >= bestScore) { best = Int32Array.from(asg); bestScore = s; bestWins = w; bestOk = ok; }
   }
+  /** County-split cleanup (user, 2026-12-09; conservative): a district's piece of a split county (each land-connected
+   *  piece separately) with under 2% of a district's population moves whole to the neighboring district (over land)
+   *  that already holds the most of that county -- smallest pieces first, repeated until nothing more is accepted. A
+   *  move stands only if both districts stay within the population limit and in one piece (no new detached piece), no
+   *  seat is lost, the total splits go down and the score stays within 0.002 of where the cleanup started. */
+  function countyCleanup() {
+    const asg = Int32Array.from(best);
+    tally(asg);
+    const [s0, w0, ok0] = score();
+    if (!ok0) return;
+    const S1 = seats + 1, small = 0.02 * ideal;
+    const all = Array.from({ length: n }, (_, i) => i);
+    /** District d in one piece over usable links (the move must not cut it). */
+    const whole = (d: number): boolean => {
+      let r = -1, size = 0;
+      for (let i = 0; i < n; i++) if (asg[i] === d) { size++; if (r < 0) r = i; }
+      if (r < 0) return false;
+      const seen = new Uint8Array(n), st = [r];
+      seen[r] = 1;
+      let got = 1;
+      while (st.length) {
+        const x = st.pop()!;
+        for (let k = start[x]; k < start[x + 1]; k++) {
+          const y = nbr[k];
+          if (usable[k] && !seen[y] && asg[y] === d) { seen[y] = 1; got++; st.push(y); }
+        }
+      }
+      return got === size;
+    };
+    for (let pass = 0; pass < 50 && !stopFlag; pass++) {
+      // candidate pieces: land-connected parts of (county, district) in a split county, under the size limit
+      const cpop = new Float64Array(nCty * S1);
+      for (let i = 0; i < n; i++) cpop[cty[i] * S1 + asg[i]] += pop[i];
+      const seen = new Uint8Array(n);
+      const cands: { nodes: number[]; from: number; to: number; pop: number }[] = [];
+      for (let r = 0; r < n; r++) {
+        if (seen[r] || dIn[cty[r]] < 2) continue;
+        const c = cty[r], d = asg[r];
+        if (cpop[c * S1 + d] >= small) { seen[r] = 1; continue; } // (the district's whole part is too large to move)
+        const nodes = [r];
+        seen[r] = 1;
+        let pp = 0;
+        const touch = new Set<number>();
+        for (let q = 0; q < nodes.length; q++) {
+          const x = nodes[q];
+          pp += pop[x];
+          for (let k = start[x]; k < start[x + 1]; k++) {
+            const y = nbr[k];
+            if (!landE[k]) continue;
+            if (asg[y] === d && cty[y] === c) { if (!seen[y]) { seen[y] = 1; nodes.push(y); } }
+            else if (asg[y] !== d) touch.add(asg[y]);
+          }
+        }
+        let to = 0;
+        for (const e of touch) if (cpop[c * S1 + e] > 0 && (!to || cpop[c * S1 + e] > cpop[c * S1 + to])) to = e;
+        if (to && pp < small) cands.push({ nodes, from: d, to, pop: pp });
+      }
+      cands.sort((x, y) => x.pop - y.pop);
+      let accepted = false;
+      for (const cd of cands) {
+        if (stopFlag) break;
+        const { from, to, nodes } = cd;
+        const pf = dPop[from] - cd.pop, pt = dPop[to] + cd.pop;
+        if (Math.abs(pf / ideal - 1) > I.tol || Math.abs(pt / ideal - 1) > I.tol) continue;
+        const sp = splits, cf = cross[from], ct = cross[to];
+        for (const u of nodes) applyMove(asg, u, to);
+        cross[from] = crossOf(asg, from, all); cross[to] = crossOf(asg, to, all);
+        let keep = splits < sp && cross[from] <= cf && cross[to] <= ct && whole(from);
+        if (keep) {
+          const [s, w, ok] = score();
+          keep = ok && w >= w0 && s >= s0 - 0.002;
+        }
+        if (keep) { accepted = true; break; } // (the piece list is rebuilt after every accepted move)
+        for (const u of nodes) applyMove(asg, u, from);
+        cross[from] = cf; cross[to] = ct;
+      }
+      if (!accepted) break;
+    }
+    tally(asg);
+    const [s, w, ok] = score();
+    if (ok && w >= w0 && s >= s0 - 0.002) { best = Int32Array.from(asg); bestScore = s; bestWins = w; bestOk = ok; }
+  }
+
   /** Population equalizing (refine.equalize): single-precinct border moves over land that lower the total deviation
    *  from the ideal, keeping the score within 0.002 of where it started (seats unchanged), up to 3,000 moves. */
   function equalize() {
@@ -872,7 +1011,9 @@ function run(I: OptInput) {
       let done = false;
       for (const [, u, d, e] of moves.slice(0, 40)) {
         if (!connectedWithout(asg, d, u)) continue;
+        const sp = splits;
         applyMove(asg, u, e);
+        if (splits > sp) { applyMove(asg, u, d); continue; } // (equalizing never adds a county split)
         const [s, w, ok] = score();
         if (ok && w >= w0 && s >= s0 - 0.002) { done = true; break; }
         applyMove(asg, u, d);

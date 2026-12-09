@@ -2845,6 +2845,14 @@ function toggleOptimize() {
   const unbiased = optSettings.target === "none";
   const target: "dem" | "rep" = unbiased ? "dem" : (optSettings.target as "dem" | "rep");
   const margin = 0;
+  // county index per precinct (county splits: polish penalty, end-of-run cleanup -- 2026-12-09)
+  const ctyId = new Map<string, number>();
+  const ctyIdx = Int32Array.from(p.county, (c) => { let j = ctyId.get(c); if (j === undefined) ctyId.set(c, j = ctyId.size); return j; });
+  const splitsOf = (asg: ArrayLike<number>) => {
+    const seen = new Set<number>(), per = new Int32Array(ctyId.size);
+    for (let i = 0; i < n; i++) { const key = ctyIdx[i] * 1000 + asg[i]; if (!seen.has(key)) { seen.add(key); per[ctyIdx[i]]++; } }
+    return per.reduce((t, x) => t + Math.max(0, x - 1), 0);
+  };
   const input: OptInput = {
     n, seats: dr.seats, start: adj.start, nbr: adj.nbr, elen,
     pop: Float64Array.from(p.pop), dem: Float64Array.from(p.dem), rep: Float64Array.from(p.rep),
@@ -2859,6 +2867,7 @@ function toggleOptimize() {
     keepSeats: !unbiased, // (protecting a party: never gives one of its seats away -- user, 2026-12-09)
     unbiased,
     polishOnly: optSettings.seconds <= 30, // (30 s: polish and balance only, border moves; longer runs search seats)
+    county: ctyIdx,
   };
   const startKey = dr.count[0] === 0 ? gerryKey(ctx, dr.assign, dr.seats, target, margin, tw) : null;
   optOriginal = Uint16Array.from(dr.assign);
@@ -2875,6 +2884,7 @@ function toggleOptimize() {
     const seatsTxt = (k: GerryKey) => `D ${k.winsAny} – R ${dr.seats - k.winsAny}`;
     return `population off by up to ${(k0.maxDev * 100).toFixed(2)}% → ${(k1.maxDev * 100).toFixed(2)}%; ` +
       `compactness ${k0.ppMean.toFixed(3)} → ${k1.ppMean.toFixed(3)}; seats ${seatsTxt(k0)} → ${seatsTxt(k1)}; ` +
+      `county splits ${splitsOf(before)} → ${splitsOf(after)}; ` +
       `${(100 * moved / totalPop).toFixed(1)}% of residents in a different district`;
   };
   const fmtW = (x: number) => (margin !== 0 ? x.toFixed(2) : String(x));
@@ -2917,19 +2927,10 @@ function toggleOptimize() {
       return;
     }
     if (!ranked.length) {
-      // the balance-first phase could not balance without losing a seat: keep the most balanced drawing it reached
       const keep = results.map((r) => r.note).find((t) => t.startsWith("keep:"));
       if (keep && !results.some((r) => r.note.startsWith("balance:"))) {
         finishOptimizing(null);
         $("opt-status").textContent = `Stopped without losing a seat: ${keep.slice(6)}. Your drawing is unchanged.`;
-        return;
-      }
-      const bal = results.filter((r) => r.note.startsWith("balance:"))
-        .map((r) => ({ r, dev: gerryKey(ctx, r.assign, dr.seats, target, margin, tw).maxDev })).sort((x, y) => x.dev - y.dev)[0];
-      if (bal) {
-        finishOptimizing(bal.r.assign);
-        $("opt-status").textContent = `Stopped: ${bal.r.note.slice(9)} (best of ${results.length} parallel searches). ` +
-          "Undo to go back; repaint the districts furthest off, or try Unbiased (it protects no seats).";
         return;
       }
     }
