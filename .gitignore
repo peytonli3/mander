@@ -7,3 +7,6 @@ web/dist/
 .env
 web/public/data
 web/public/data-trial
+
+# personal notes (not published)
+TODO.md
