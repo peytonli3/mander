@@ -19,7 +19,8 @@ export interface EnsembleStats {
   competitive: number[];
   pp_mean: number[];
   county_splits: number[];
-  swing_seats?: number[];
+  expected_seats?: number[];
+  swing_seats?: number[]; // older stats files
   lean: number[];
 }
 
@@ -55,10 +56,10 @@ async function fetchEnsemble(code: string, chamber: string): Promise<Ensemble | 
   if (plans.length !== stats.n_plans * stats.n_precincts) {
     throw new Error(`ensemble_${chamber}: expected ${stats.n_plans}x${stats.n_precincts} values, got ${plans.length}`);
   }
+  const tie = stats.expected_seats ?? stats.swing_seats;
   const order = Int32Array.from({ length: stats.n_plans }, (_, i) => i).sort(
-    // seats at the 2024 result, then seats averaged over +-5-pt swings, then lean
-    (a, b) => stats.dem_seats[a] - stats.dem_seats[b] ||
-      (stats.swing_seats ? stats.swing_seats[a] - stats.swing_seats[b] : 0) || stats.lean[a] - stats.lean[b],
+    // seats at the 2024 result, then expected seats (win chances), then lean
+    (a, b) => stats.dem_seats[a] - stats.dem_seats[b] || (tie ? tie[a] - tie[b] : 0) || stats.lean[a] - stats.lean[b],
   );
   const rank = new Int32Array(stats.n_plans);
   order.forEach((k, r) => (rank[k] = r));
@@ -85,18 +86,25 @@ export function percentileOfPlan(e: Ensemble, k: number): number {
 export interface HistogramMarks {
   enacted?: number; // Dem seats of the enacted plan
   shown?: number; // Dem seats of the plan on the map
+  /** seats x the Democratic two-party share of the 2024 vote (no swing): where seats would match the vote, as a
+   *  fractional position; voteShare labels it */
+  vote?: number;
+  voteShare?: number;
 }
 
-/** Bars of plan counts per Dem seat total; returns an SVG string. */
+/** Bars of plan counts per Dem seat total; returns an SVG string. The marker lines (enacted plan, the plan on the
+ *  map when no random plan has its seat count, the vote share) carry no text on the chart: a legend row under the seat
+ *  numbers names them (2026-12-06: the labels over the bars were cluttered). */
 export function histogramSvg(stats: EnsembleStats, marks: HistogramMarks, width = 300, height = 120): string {
   const counts = new Map<number, number>();
   for (const s of stats.dem_seats) counts.set(s, (counts.get(s) ?? 0) + 1);
-  const xs = [...counts.keys(), ...(marks.enacted !== undefined ? [marks.enacted] : []), ...(marks.shown !== undefined ? [marks.shown] : [])];
+  const xs = [...counts.keys(), ...(marks.enacted !== undefined ? [marks.enacted] : []), ...(marks.shown !== undefined ? [marks.shown] : []),
+    ...(marks.vote !== undefined ? [Math.floor(marks.vote), Math.ceil(marks.vote)] : [])];
   const lo = Math.min(...xs), hi = Math.max(...xs);
   const nBins = hi - lo + 1;
   const maxC = Math.max(...counts.values());
-  const top = 18, bottom = 20;
-  const plotH = height - top - bottom;
+  const top = 6, axisLabels = 20, legendH = 18;
+  const plotH = height - top - axisLabels;
   const bw = width / nBins;
   const gap = Math.min(2, bw * 0.2);
   const parts: string[] = [];
@@ -112,25 +120,40 @@ export function histogramSvg(stats: EnsembleStats, marks: HistogramMarks, width 
       // rounded top corners, square at the baseline
       parts.push(`<path d="M${x + gap / 2},${top + plotH} v${-(h - r)} q0,${-r} ${r},${-r} h${w - 2 * r} q${r},0 ${r},${r} v${h - r} z" fill="${fill}"/>`);
     }
-    // full-height hit target for hover
-    parts.push(`<rect class="hit" x="${x}" y="${top}" width="${bw}" height="${plotH}" fill="transparent" data-seats="${s}" data-count="${c}"/>`);
+    // full-height hit target for hover, down over the seat number; a seat count with maps is clickable (shows one)
+    parts.push(`<rect class="hit${c > 0 ? " pick" : ""}" x="${x}" y="${top}" width="${bw}" height="${plotH + axisLabels}" fill="transparent" data-seats="${s}" data-count="${c}"/>`);
     const label = nBins <= 16 || (s - lo) % Math.ceil(nBins / 12) === 0;
-    if (label) parts.push(`<text x="${x + bw / 2}" y="${height - 6}" text-anchor="middle">${s}</text>`);
+    if (label) parts.push(`<text x="${x + bw / 2}" y="${top + plotH + 14}" text-anchor="middle">${s}</text>`);
   }
   parts.push(`<line x1="0" x2="${width}" y1="${top + plotH + 0.5}" y2="${top + plotH + 0.5}" stroke="var(--axis)"/>`);
+  const legend: [string, string][] = []; // [line style, text]
+  const vline = (v: number, style: string) =>
+    parts.push(`<line x1="${(v - lo + 0.5) * bw}" x2="${(v - lo + 0.5) * bw}" y1="${top}" y2="${top + plotH}" ${style}/>`);
   if (marks.shown !== undefined && !counts.get(marks.shown)) {
     // the plan on the map has a seat count no random plan produced: mark it explicitly
-    const x = (marks.shown - lo + 0.5) * bw;
-    const anchor = x < 40 ? "start" : x > width - 40 ? "end" : "middle";
-    const y = marks.enacted === marks.shown ? top + 10 : top - 7;
-    parts.push(`<line x1="${x}" x2="${x}" y1="${top - 4}" y2="${top + plotH}" stroke="var(--ink)" stroke-width="2"/>`);
-    parts.push(`<text x="${x}" y="${y}" text-anchor="${anchor}" class="mark-label">This plan</text>`);
+    const st = `stroke="var(--ink)" stroke-width="2"`;
+    vline(marks.shown, st);
+    legend.push([st, "This plan"]);
+  }
+  if (marks.vote !== undefined) {
+    const st = `stroke="var(--ink-2)" stroke-width="1.5" stroke-dasharray="1 2"`;
+    vline(marks.vote, st);
+    legend.push([st, marks.voteShare !== undefined ? `Two-party vote: ${(marks.voteShare * 100).toFixed(1)}% D` : "Two-party vote"]);
   }
   if (marks.enacted !== undefined) {
-    const x = (marks.enacted - lo + 0.5) * bw;
-    const anchor = x < 40 ? "start" : x > width - 40 ? "end" : "middle";
-    parts.push(`<line x1="${x}" x2="${x}" y1="${top - 4}" y2="${top + plotH}" stroke="var(--accent)" stroke-width="2" stroke-dasharray="3 2"/>`);
-    parts.push(`<text x="${x}" y="${top - 7}" text-anchor="${anchor}" class="mark-label">Enacted</text>`);
+    const st = `stroke="var(--accent)" stroke-width="2" stroke-dasharray="3 2"`;
+    vline(marks.enacted, st);
+    legend.unshift([st, "Enacted"]);
   }
-  return `<svg viewBox="0 0 ${width} ${height}" width="100%" role="img" aria-label="Histogram of Democratic seats across ${stats.n_plans} random plans">${parts.join("")}</svg>`;
+  // legend row: a short line swatch and its name for each marker
+  let lx = 0;
+  const ly = height + legendH - 5;
+  for (const [st, text] of legend) {
+    parts.push(`<line x1="${lx}" x2="${lx + 14}" y1="${ly - 4}" y2="${ly - 4}" ${st}/>`);
+    parts.push(`<text x="${lx + 18}" y="${ly}" class="mark-label legend">${text}</text>`);
+    lx += 18 + text.length * 6.2 + 14;
+  }
+  const H = height + (legend.length ? legendH : 0);
+  return `<svg viewBox="0 0 ${width} ${H}" width="100%" role="img" aria-label="Histogram of Democratic seats across ${stats.n_plans} random plans">${parts.join("")}</svg>`;
 }
+

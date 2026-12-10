@@ -1,7 +1,9 @@
 // Goal-seeking plans from pipeline/optimize.py.
 import { dataUrl } from "./data";
 
-export type OptKind = "gerrymander" | "proportional" | "competitive" | "compact" | "compact_county";
+export type OptKind = "gerrymander" | "proportional" | "competitive" | "typical" | "symmetric" | "compact" | "compact_county";
+/** Settings that come in a county-following version too (served as "<kind>_county"). */
+export const COUNTY_KINDS = new Set<string>(["proportional", "competitive", "typical", "symmetric", "compact"]); // (county version: <kind>_county)
 
 export interface OptEntry {
   kind: OptKind;
@@ -11,6 +13,8 @@ export interface OptEntry {
   pp_floor?: number;
   wins?: number;
   rank?: number; // 0/absent = best map for the setting; 1.. = near-optimal alternatives
+  author?: string; // drawn by a user (submitted from the Draw tab)
+  based_on?: string; // a polished version of a user's submitted map
   differs?: number; // share of residents in a different district than in the best map
   target_seats?: number;
   swing_range?: number;
@@ -21,7 +25,11 @@ export interface OptEntry {
   competitive: number;
   pp_mean: number;
   county_splits: number;
-  swing_seats?: number;
+  expected_seats?: number;
+  safer?: boolean; // a safer map listed after the near-optimal ones
+  most_expected?: boolean; // the most expected seats in the best map's level, kept though less compact
+  most_over?: boolean; // +5..+20: the most districts actually over the line, kept beside the expected-seat choice
+  served_since?: string; // when the map first went on the site (ISO time)
 }
 
 export interface OptimizedMeta {
@@ -31,10 +39,17 @@ export interface OptimizedMeta {
   method: string;
   pp_floor_levels: { off: number[]; county: number[] };
   max_pp: number;
+  random_pp?: number; // mean compactness of the least compact 5% of the chamber's random maps: 0% on the site's compactness scale
   max_pp_county: number;
   min_county_splits: number;
   county_split_cap: number;
   proportional_target_seats: number;
+  /** Typical maps: the random maps' mean sorted district Dem shares and the per-state weight of the squared distance */
+  typical?: { target: number[]; weight: number };
+  /** Vote-matched random maps (kind "symmetric"): the random maps' symmetric profile placed so seats match votes at
+   *  the actual result (two-sided stretch around the tipping district); its weight and how it was made */
+  symmetric?: { target: number[]; weight: number; rule?: string; tipping?: number; stretch?: number;
+    clip?: [number, number]; clipped?: number; expected_seats?: { symmetric: number; target: number; proportional: number } };
   vote_bound: Record<"dem" | "rep", Record<string, number>>;
   plans: OptEntry[];
 }
@@ -56,13 +71,19 @@ export interface OptChoice {
 export const OPT_KINDS: [OptKind | "gerry_rep" | "gerry_dem", string][] = [
   ["gerry_rep", "Gerrymander for Republicans"],
   ["gerry_dem", "Gerrymander for Democrats"],
-  ["proportional", "Match seats to the vote"],
+  ["proportional", "Proportional to votes"], // (same row as Average random map)
+  ["typical", "Average random map"],
+  ["symmetric", "Vote-matched random map"], // (same row as Highly competitive)
   ["competitive", "Highly competitive"],
-  ["compact", "Compact (algorithm)"],
-  ["compact_county", "Compact, following county borders"],
+  ["compact", "Most compact"], // (the county toggle picks the county-following version)
 ];
 
 const cache = new Map<string, Promise<Optimized | null>>();
+
+/** Forget a cached file (it was just rewritten, e.g. by a merged submission). */
+export function forgetOptimized(code: string, chamber: string) {
+  cache.delete(`${code}/${chamber}`);
+}
 
 export function loadOptimized(code: string, chamber: string): Promise<Optimized | null> {
   const key = `${code}/${chamber}`;
@@ -93,8 +114,10 @@ export function floorLevels(o: Optimized, county: boolean): number[] {
 /** Indices of the plans for a choice's setting: the best first, then its near-optimal alternatives. */
 export function findPlans(o: Optimized, c: OptChoice): number[] {
   if (c.kind !== "gerrymander") {
+    // match seats to the vote and highly competitive: the county-following version when counties are kept
+    const want = COUNTY_KINDS.has(c.kind) && c.county ? `${c.kind}_county` : c.kind;
     const out: number[] = [];
-    o.meta.plans.forEach((e, k) => { if (e.kind === c.kind) out.push(k); });
+    o.meta.plans.forEach((e, k) => { if (e.kind === want) out.push(k); });
     return out.sort((x, y) => (o.meta.plans[x].rank ?? 0) - (o.meta.plans[y].rank ?? 0));
   }
   const floor = floorLevels(o, c.county)[Math.min(c.floorIndex, floorLevels(o, c.county).length - 1)];
@@ -123,10 +146,13 @@ export function choiceLabel(c: OptChoice): string {
       return `${c.target === "rep" ? "R" : "D"} gerrymander${c.alt ? ` (alternative ${c.alt + 1})` : ""}`;
     case "proportional":
     case "competitive":
+    case "typical":
+    case "symmetric":
     case "compact":
     case "compact_county": {
-      const name = { proportional: "proportional", competitive: "competitive", compact: "compact", compact_county: "compact, counties" }[c.kind];
-      return `${name}${c.alt ? ` (alternative ${c.alt + 1})` : ""}`;
+      const name = { proportional: "proportional to votes", competitive: "competitive", typical: "average random map", symmetric: "vote-matched random map", compact: "most compact", compact_county: "most compact, counties" }[c.kind];
+      const counties = COUNTY_KINDS.has(c.kind) && c.county ? ", counties" : "";
+      return `${name}${counties}${c.alt ? ` (alternative ${c.alt + 1})` : ""}`;
     }
   }
 }

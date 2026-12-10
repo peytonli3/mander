@@ -33,6 +33,7 @@ from optimize import repair_plan  # noqa: E402
 from states import STATES  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
+from paths import ARCHIVE_ROOT, BUILD_ROOT, SUBMISSIONS_ROOT, WEB_ROOT  # noqa: E402,F401  (live or trial)
 MODEL = "claude-haiku-5-5"
 PRICE = {"input": 0.10, "output": 0.50, "cache_write": 0.125, "cache_read": 0.01}  # $ per 1M tokens
 MAX_TOOL_ROUNDS = 8
@@ -41,7 +42,7 @@ MAX_TOOL_ROUNDS = 8
 # ---------------------------------------------------------------- 1. units
 
 def precinct_centroids(code, n):
-    cache = ROOT / "data/build" / code / "centroids.json"
+    cache = BUILD_ROOT / code / "centroids.json"
     if cache.exists():
         return np.array(json.loads(cache.read_text()))
     import geopandas as gpd
@@ -364,11 +365,11 @@ def main():
     st = STATES[a.state]
     ch = st["chambers"][a.chamber]
     seats, tol = ch["seats"], ch["pop_tolerance"]
-    web = ROOT / "web/public/data" / a.state
+    web = WEB_ROOT / a.state
     p = json.loads((web / "precincts.json").read_text())
     edges = json.loads((web / "graph.json").read_text())
     ctx = PlanContext(p, edges)
-    out_dir = ROOT / "data/build" / a.state
+    out_dir = BUILD_ROOT / a.state
     log_path = out_dir / f"ai_seed_{a.chamber}.log"
     logf = open(log_path, "a")  # noqa: SIM115 (kept open for the run)
 

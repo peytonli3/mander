@@ -3,10 +3,13 @@
 Personal, non-commercial redistricting simulator. Fully static site: all data is built offline per
 state, and the browser does the rest (metrics, swing, drawing, optimizing drawn maps).
 
-**States built:** North Carolina and New York (all chambers); Massachusetts and Pennsylvania (all
-chambers; U.S. House optimized maps in progress); Maine (U.S. House only: the precinct source is
-town-level there, which can't represent legislative districts that split cities). Every other state
-shows its statewide 2024 result on the national map.
+**States built:**
+- **Live site** (`web/public/data/`): 35 states with precincts and enacted maps. Optimized U.S. House maps for CT,
+  FL, MA, ME, MI, NC, NY, PA, WA and WI, and all three of North Carolina's chambers.
+- **Trial build** (`data/trial/`, opened with `?trial`): every state and DC, rebuilt with the newer pipeline. It has
+  optimized U.S. House maps for all 44 states with more than one district. It is meant to replace the live data.
+
+Methods are explained in [docs/methodology.md](docs/methodology.md), also shown on the site's methodology page.
 
 ## What the site does
 
@@ -15,16 +18,30 @@ shows its statewide 2024 result on the national map.
   their statewide totals.
 - **State view (View tab):** precinct results, and for each chamber the enacted plan, 1,000 random
   plans (ReCom ensembles, with percentile placement) and optimized plans: gerrymanders for either party
-  (by seat margin, compactness floor, and with or without keeping counties mostly whole), match seats
-  to the vote, highly competitive, and compact maps. Each setting can have up to 5 clearly different
-  near-optimal maps (the "1 of N" arrows). Metrics: seats, efficiency gap, mean-median, partisan bias,
-  competitive districts, seats across swings, Polsby-Popper compactness, county splits; a uniform
-  margin swing slider applies to everything shown.
+  (by seat margin, compactness floor, and with or without keeping counties mostly whole), the most compact
+  maps, and fair maps (Proportional, Highly competitive, Average random map, Vote-matched random map). The
+  two random-map settings aim for the seat-vote profile of the random plans. Vote-matched does so centered
+  on the actual vote, with the seat count matched to it. Each setting can have up to 5 clearly different
+  near-optimal maps (the "1 of N" arrows); fair settings keep only those close to the best's score. Gerrymander margins run from "Any" through +5 to +20 points,
+  plus "In reach": seats won or within 5 points, counted by win chance (75% in a 5-point better year,
+  25% today), so barely-won seats count less than safe ones; ties go to seats actually won. Ties within a
+  setting go to a tie-breaker that trades the safety of won seats against compactness. Compactness is the
+  harmonic mean of the districts' Polsby-Popper scores (the average inverse score), and the compactness levels
+  are fractions of the most compact map
+  found. Metrics: seats, efficiency gap, mean-median, partisan bias, competitive districts, expected
+  seats, compactness, county splits; a uniform margin swing slider applies to the map and seat counts.
+- **Other elections:** where available ("Votes shown"), another 2026 statewide race (e.g. NC and MA
+  U.S. Senate) colors the map and decides the district results and seat counts. Optimized and random
+  plans and the metrics table stay on the 2024 presidential results.
 - **Draw tab:** paint precincts into districts (brush size, whole counties, right-click to pick a
   district, `[` `]` to cycle, undo/redo), with live population, deviation, Harris share and contiguity
-  warnings. Start from the enacted plan, a random plan, any optimized map, or blank. "Optimize this
-  map" runs a search in the browser (Web Worker) from your drawing. Drawings are saved in the browser
-  automatically; share them as a link or a JSON file.
+  warnings. Start from the enacted plan, a random plan, any optimized map, or blank. "Balance & polish"
+  runs a search in the browser (Web Worker) from your drawing: it balances population first (giving up a seat only
+  as a fallback), then polishes compactness and removes small county splits. Drawings are saved in the browser
+  automatically; share them as a link or a JSON file. On the local dev server, "Submit to site" saves a
+  drawing to `data/submissions/<STATE>/` and adds it to the served maps where it beats or nearly matches
+  them, credited to the name given (shown with a notice on the map). A 30-second search from the
+  submitted map then follows in the background, only in the settings it comes close to winning.
 
 ## Data pipeline
 
@@ -73,21 +90,40 @@ least-compact-district term and a water-crossing term); see
 .venv/bin/python pipeline/optimize.py NC congress --quick --fresh --out /tmp/test     # quick test
 ```
 
-Every run pools with the plans already served, so a rerun never loses a better plan. Other options:
+Every run pools with the plans already served and with the archive of every map found
+(`data/archive/`), so a rerun never loses a better plan.
+
+The usual way to improve the maps is the scheduler, which picks settings that can still improve and runs
+short rounds of searches on them:
+
+```sh
+.venv/bin/python pipeline/scheduler.py NC congress --hours 2      # rounds on one chamber
+.venv/bin/python pipeline/scheduler.py --all --hours 8            # every optimized chamber in turn
+.venv/bin/python pipeline/scheduler.py NC congress --bootstrap    # a new chamber from start to end
+```
+
+**Trial mode:** with `MANDER_TRIAL=1`, every optimizer script reads and writes the trial folders (`data/trial/`,
+`data/trial_archive/`, `data/trial_submissions/`) instead of the live ones (see `pipeline/paths.py`). Other options:
 
 | option | does |
 |---|---|
-| `--tidy STEPS` | compactness tidy-up of the served gerrymanders (seats never drop) |
+| `--tidy STEPS` | compactness tidy-up of the served gerrymanders (seats never drop); `--margins` limits it |
+| `--tidy STEPS --tidy-compact` | re-polish the most compact maps (the compactness levels are set from them) |
+| `--coarsen UNITS` | search on merged precincts (about UNITS per district) before precinct-level polishing |
+| `--loose-tol`, `--hops`, `--weights` | experiments: staged population tolerance, basin hopping, extra terms |
 | `--merge DIR... --add-plans PLAN.json` | pool outputs and plans saved from the Draw tab |
 | `--only-submissions` | gerrymander sweeps starting from `data/submissions/<STATE>/<chamber>*.json` |
 | `--only-base` | rerun only the compact / competitive / proportional searches |
 | `refine.py --all-ranks --tidy-only` | polish every map, alternatives included, for compactness |
 
 Search budgets scale with the number of districts (`optimize.scale` in `pipeline/states.py`);
-single-district states are skipped. Metric definitions: [pipeline/metrics.py](pipeline/metrics.py),
+single-district states are skipped. State-specific input preparation that runs once per data update
+lives in `pipeline/prep/` (e.g. Alaska's precinct results). Extra elections for the viewer:
+`pipeline/elections.py XX sen2026` (see DATA_SOURCES.md). Metric definitions: [pipeline/metrics.py](pipeline/metrics.py),
 mirrored in `web/src/metrics.ts` (dev builds check that the two agree).
 
-Outputs go to `web/public/data/<STATE>/`; validation reports and logs go to `data/build/<STATE>/`.
+Outputs go to `web/public/data/<STATE>/` (trial: `data/trial/<STATE>/`); validation reports and logs go to
+`data/build/<STATE>/`.
 
 ## Adding a state
 

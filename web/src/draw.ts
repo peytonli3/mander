@@ -117,6 +117,53 @@ export class Drawing {
     return c.map((x) => x[0]);
   }
 
+  /** Auto-clean (within the current stroke, so one undo reverts both): every detached piece of a district of at most
+   *  `maxSize` precincts -- not the district's largest piece -- joins the neighboring district it borders most,
+   *  regardless of population. Returns the precincts changed. */
+  cleanSmallPieces(adj: Adjacency, maxSize = 2): number[] {
+    const n = this.assign.length;
+    const comp = new Int32Array(n).fill(-1);
+    const members: number[][] = [];
+    const dist: number[] = [];
+    for (let r = 0; r < n; r++) {
+      if (this.assign[r] === 0 || comp[r] >= 0) continue;
+      const id = members.length, d = this.assign[r], list = [r];
+      comp[r] = id;
+      for (let h = 0; h < list.length; h++) {
+        const u = list[h];
+        for (let k = adj.start[u]; k < adj.start[u + 1]; k++) {
+          const v = adj.nbr[k];
+          if (comp[v] < 0 && this.assign[v] === d) { comp[v] = id; list.push(v); }
+        }
+      }
+      members.push(list);
+      dist.push(d);
+    }
+    const largest = new Map<number, number>(); // district -> its largest piece (by precincts)
+    members.forEach((m, id) => {
+      const cur = largest.get(dist[id]);
+      if (cur === undefined || m.length > members[cur].length) largest.set(dist[id], id);
+    });
+    const changed: number[] = [];
+    members.forEach((m, id) => {
+      if (m.length > maxSize || largest.get(dist[id]) === id) return;
+      // a piece holding a precinct just painted into this district is the user's own doing (e.g. starting a new
+      // piece away from the district): leave it; only clean up leftovers the stroke cut off from their district
+      if (this.stroke && m.some((u) => this.stroke!.has(u) && this.assign[u] === dist[id])) return;
+      const touch = new Map<number, number>();
+      for (const u of m)
+        for (let k = adj.start[u]; k < adj.start[u + 1]; k++) {
+          const t = this.assign[adj.nbr[k]];
+          if (t && t !== dist[id]) touch.set(t, (touch.get(t) ?? 0) + 1);
+        }
+      let best = 0, bestN = 0;
+      for (const [t, c] of touch) if (c > bestN) { best = t; bestN = c; }
+      if (!best) return; // an island with no neighbor: leave it
+      for (const u of m) if (this.paint(u, best)) changed.push(u);
+    });
+    return changed;
+  }
+
   /** Number of connected pieces of each district (index 1..seats; 0 for an empty district). */
   pieces(adj: Adjacency): Int32Array {
     const n = this.assign.length;
@@ -208,4 +255,5 @@ export interface PlanFile {
   seats: number;
   n_precincts: number;
   assignment: number[]; // per precinct, in precincts.json order; 0 = unassigned
+  author?: string; // display name, for submissions
 }

@@ -40,3 +40,20 @@ export function legendGradientCss(): string {
 
 export const DEM = "#1b64be";
 export const REP = "#b8302d";
+
+/** The map's color for a two-party Democratic share (the same diverging scale, linearly interpolated). */
+export function shareColor(v: number): string {
+  if (!(v >= 0)) return NO_DATA;
+  const s = Math.min(STOPS[STOPS.length - 1][0], Math.max(STOPS[0][0], v));
+  for (let i = 1; i < STOPS.length; i++) {
+    const [s1, c1] = STOPS[i];
+    if (s <= s1) {
+      const [s0, c0] = STOPS[i - 1];
+      const t = (s - s0) / (s1 - s0 || 1);
+      const h = (c: string, k: number) => parseInt(c.slice(1 + 2 * k, 3 + 2 * k), 16);
+      const mix = [0, 1, 2].map((k) => Math.round(h(c0, k) + t * (h(c1, k) - h(c0, k))).toString(16).padStart(2, "0"));
+      return `#${mix.join("")}`;
+    }
+  }
+  return STOPS[STOPS.length - 1][1];
+}

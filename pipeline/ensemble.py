@@ -44,6 +44,7 @@ from metrics import PlanContext, metrics_json, plan_metrics, relabel_like  # noq
 from states import STATES  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
+from paths import ARCHIVE_ROOT, BUILD_ROOT, SUBMISSIONS_ROOT, WEB_ROOT  # noqa: E402,F401  (live or trial)
 
 
 # ---------------------------------------------------------------- metrics
@@ -163,7 +164,7 @@ def run(code, chamber, engine, chains, out_dir, n_plans=None):
     n_plans, thin = n_plans or ens["n_plans"], cfg["thin"]
     # round burn-in up to a multiple of thin (the Rust writer samples multiples of thin)
     burn_in = -(-cfg["burn_in"] // thin) * thin
-    web = ROOT / "web/public/data" / code
+    web = WEB_ROOT / code
     p, g = load_graph(web)
     n = p["n"]
     pop = np.array(p["pop"], dtype=float)
@@ -232,8 +233,9 @@ def run(code, chamber, engine, chains, out_dir, n_plans=None):
     }
     out_dir.mkdir(parents=True, exist_ok=True)
     # number districts like the most similar enacted district (labels only)
-    enacted = json.loads((web / "enacted.json").read_text())[chamber]["district"]
-    plans = relabel_like(plans, enacted, p["pop"], seats).astype(plans.dtype)
+    enacted = json.loads((web / "enacted.json").read_text()).get(chamber, {}).get("district")
+    if enacted is not None:  # (no enacted plan: numbering as drawn)
+        plans = relabel_like(plans, enacted, p["pop"], seats).astype(plans.dtype)
     with gzip.open(out_dir / f"ensemble_{chamber}.bin.gz", "wb", compresslevel=9) as f:
         f.write(plans.tobytes())
     (out_dir / f"ensemble_{chamber}_stats.json").write_text(json.dumps(stats, separators=(",", ":")))
@@ -244,7 +246,7 @@ def run(code, chamber, engine, chains, out_dir, n_plans=None):
 
 def restats(code, chamber, out_dir, relabel=False):
     """Recompute the per-plan metrics in an existing stats JSON from its saved plans."""
-    web = ROOT / "web/public/data" / code
+    web = WEB_ROOT / code
     p, edges = load_graph(web, with_edges=True)
     path = out_dir / f"ensemble_{chamber}_stats.json"
     stats = json.loads(path.read_text())
@@ -253,8 +255,9 @@ def restats(code, chamber, out_dir, relabel=False):
         plans = np.frombuffer(f.read(), dtype=dtype).reshape(stats["n_plans"], stats["n_precincts"])
     m = plan_metrics(plans, stats["seats"], PlanContext(p, edges))
     if relabel:
-        enacted = json.loads((web / "enacted.json").read_text())[chamber]["district"]
-        plans = relabel_like(plans, enacted, p["pop"], stats["seats"]).astype(dtype)
+        enacted = json.loads((web / "enacted.json").read_text()).get(chamber, {}).get("district")
+        if enacted is not None:
+            plans = relabel_like(plans, enacted, p["pop"], stats["seats"]).astype(dtype)
         with gzip.open(out_dir / f"ensemble_{chamber}.bin.gz", "wb", compresslevel=9) as f:
             f.write(plans.tobytes())
     stats.pop("pp_min", None)  # retired metric
@@ -281,7 +284,7 @@ if __name__ == "__main__":
     chambers = list(STATES[a.state]["chambers"]) if a.chamber == "all" else [a.chamber]
     for c in chambers:
         if a.restats:
-            restats(a.state, c, a.out or ROOT / "web/public/data" / a.state, a.relabel)
+            restats(a.state, c, a.out or WEB_ROOT / a.state, a.relabel)
             continue
         run(a.state, c, a.engine or ens.get("engine", "gerrychain"), a.chains or ens.get("chains", 1),
-            a.out or ROOT / "web/public/data" / a.state, a.n_plans)
+            a.out or WEB_ROOT / a.state, a.n_plans)

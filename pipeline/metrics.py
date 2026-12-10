@@ -9,16 +9,19 @@ Conventions -- every partisan metric is oriented so that > 0 favors Democrats:
                (clamped to [0, 1], as the viewer's swing slider does) so the statewide two-party
                vote is 50/50, then (Dem seat share - 0.5). Fraction of seats.
   competitive  #districts with 0.45 <= share_d <= 0.55
-  pp_mean      mean Polsby-Popper over districts.
+  pp_mean      compactness: harmonic mean of the districts' Polsby-Popper scores (see compactness). The key
+               keeps its old name.
                PP_d = 4*pi*area_d / perimeter_d^2, computed without dissolving geometry:
                area_d = sum of precinct areas; perimeter_d = shared lengths of graph edges that
                cross district lines + outer-boundary lengths of the district's precincts.
-  swing_seats  Dem seats averaged over uniform swings of -5..+5 points in 0.5-point steps (21 swings),
-               each applied per precinct and clamped to [0, 1] like the viewer's swing slider. Tie-breaker
-               for ordering plans with equal seats.
+  expected_seats  Dem expected seats: each district counted by its chance of a Democratic win,
+               Phi((share - 0.5) / EXPECTED_SPREAD) (0.2 points: a district at 50% counts half, one 0.2 points ahead about 0.84; as the
+               In reach setting's second level). Tie-breaker for ordering plans with equal seats.
   county_splits  sum over counties of (number of districts containing part of the county - 1)
   lean         sum_d share_d (tie-breaker when sorting plans)
 """
+
+import math
 
 import numpy as np
 from scipy.optimize import linear_sum_assignment
@@ -26,7 +29,19 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
 COMPETITIVE_LO, COMPETITIVE_HI = 0.45, 0.55
-SWINGS = np.round(np.arange(-0.05, 0.05 + 1e-9, 0.005), 4)
+
+
+def water_edge_mask(precincts, n_edges):
+    """Boolean mask of graph edges whose boundary runs through water (web/public/data/<STATE>/water_edges.json,
+    written by build_state.py); all False if the state has none."""
+    from pathlib import Path
+    from paths import WEB_ROOT  # (live or trial)
+    path = WEB_ROOT / precincts.get("state", "") / "water_edges.json"
+    mask = np.zeros(n_edges, dtype=bool)
+    if precincts.get("state") and path.exists():
+        idx = np.asarray(__import__("json").loads(path.read_text()), dtype=np.int64)
+        mask[idx[idx < n_edges]] = True
+    return mask
 
 
 class PlanContext:
@@ -43,13 +58,17 @@ class PlanContext:
         self.ea = e[:, 0].astype(np.int64)
         self.eb = e[:, 1].astype(np.int64)
         self.elen = e[:, 2]
+        # land edges: a shared boundary that is not through water (water-crossing count)
+        self.land = (self.elen > 0) & ~water_edge_mask(p, len(e))
+        # landmass of each precinct: its connected piece of land in the state (mainland, each island)
+        n = len(self.dem)
+        g = coo_matrix((np.ones(int(self.land.sum())), (self.ea[self.land], self.eb[self.land])), shape=(n, n))
+        self.landmass = connected_components(g, directed=False)[1]
         with np.errstate(invalid="ignore", divide="ignore"):
             share = np.where(self.tp > 0, self.dem / self.tp, 0.0)
         statewide = self.dem.sum() / self.tp.sum()
         # Dem votes per precinct after the uniform swing that makes the state 50/50
         self.dem50 = np.clip(share + (0.5 - statewide), 0, 1) * self.tp
-        # Dem votes per precinct under each uniform swing in SWINGS (rows)
-        self.dem_sw = np.clip(share[None, :] + SWINGS[:, None], 0, 1) * self.tp[None, :]
         counties = sorted(set(p["county"]))
         self.county = np.array([counties.index(c) for c in p["county"]], dtype=np.int64)
         self.n_counties = len(counties)
@@ -59,6 +78,14 @@ def district_shares(assign, seats, dem, tp):
     D = np.bincount(assign, weights=dem, minlength=seats + 1)[1:]
     V = np.bincount(assign, weights=tp, minlength=seats + 1)[1:]
     return D, V
+
+
+def compactness(pp):
+    """Compactness of a plan: the harmonic mean of its districts' Polsby-Popper scores, 1 / mean(1 / PP), i.e. the
+    average inverse Polsby-Popper score (Chikina et al. 2017; Duchin 2018) put back on the 0-1 scale. One very
+    irregular district pulls it down hard, so a good average can't hide it (as in the Rust objective)."""
+    pp = np.asarray(pp, dtype=float)
+    return float(1.0 / np.mean(1.0 / np.maximum(pp, 1e-12)))
 
 
 def polsby_popper(assign, seats, ctx):
@@ -79,7 +106,7 @@ def county_splits(assign, seats, ctx):
 
 def plan_metrics(plans, seats, ctx):
     """Zero-swing metrics for each row of `plans` (district labels 1..seats)."""
-    keys = ("dem_seats", "eg", "mean_median", "bias", "competitive", "swing_seats", "pp_mean", "county_splits", "lean")
+    keys = ("dem_seats", "eg", "mean_median", "bias", "competitive", "expected_seats", "pp_mean", "county_splits", "lean")
     out = {k: np.zeros(len(plans)) for k in keys}
     for k, row in enumerate(plans):
         a = np.asarray(row, dtype=np.int64)
@@ -96,12 +123,9 @@ def plan_metrics(plans, seats, ctx):
         out["mean_median"][k] = np.median(s) - s.mean()
         out["bias"][k] = (D50 / V > 0.5).sum() / seats - 0.5
         out["competitive"][k] = ((s >= COMPETITIVE_LO) & (s <= COMPETITIVE_HI)).sum()
-        out["pp_mean"][k] = pp.mean()
+        out["pp_mean"][k] = compactness(pp)
         out["county_splits"][k] = county_splits(a, seats, ctx)
-        sw = 0
-        for row in ctx.dem_sw:
-            sw += (np.bincount(a, weights=row, minlength=seats + 1)[1:] / V > 0.5).sum()
-        out["swing_seats"][k] = sw / len(ctx.dem_sw)
+        out["expected_seats"][k] = _win_chances(s, 0.5)
         out["lean"][k] = s.sum()
     return out
 
@@ -142,27 +166,220 @@ def plan_difference(a, b, pop, seats):
 
 
 def water_crossings(assign, seats, ctx):
-    """Minimum number of water crossings of a plan: sum over districts of (land pieces - 1), where pieces
-    are joined only through edges with a shared boundary (zero-length graph edges are water/synthetic)."""
+    """Detached pieces of a plan: over all districts, land pieces beyond each district's first -- parts joined only
+    across water (a river, a bay, a bridge or ferry link) count. Pieces join only over land (zero-length graph edges
+    are open-water or synthetic links; boundaries through owned water don't join). An island costs one piece to
+    whichever district holds it, the same in every plan, so it doesn't change which plan is preferred."""
     a = np.asarray(assign, dtype=np.int64)
-    m = (ctx.elen > 0) & (a[ctx.ea] == a[ctx.eb])
+    m = ctx.land & (a[ctx.ea] == a[ctx.eb])
     n = len(a)
     g = coo_matrix((np.ones(int(m.sum())), (ctx.ea[m], ctx.eb[m])), shape=(n, n))
-    return int(connected_components(g, directed=False)[0]) - seats
+    pieces = int(connected_components(g, directed=False)[0])
+    return pieces - len(set(a.tolist()))
+
+
+EXPECTED_SPREAD = 0.002  # width of the seat curve: 0.2 points of two-party share (districts park ~0.6 points past a line)
+REACH_SPREAD = 0.02  # In reach (margin < 0) keeps the wider 2-point curve (an uncertain better year)
+
+
+def quant_seats(x):
+    """Soft seat counts rounded to 0.05 seats, so compactness and the other tie-breakers still decide between maps
+    whose win chances barely differ (as in the Rust objective)."""
+    return round(round(x / 0.05) * 0.05, 6)
+
+
+def _norm_cdf(x):
+    """Standard normal CDF by the Abramowitz-Stegun 7.1.26 erf (|error| < 1.5e-7): the same formula as the Rust
+    objective and the site, so the three give identical scores."""
+    z = np.abs(x) / math.sqrt(2)
+    t = 1 / (1 + 0.3275911 * z)
+    erf = 1 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * np.exp(-z * z)
+    return np.where(x >= 0, 0.5 * (1 + erf), 0.5 * (1 - erf))
+
+
+def _win_chances(t, center, spread=EXPECTED_SPREAD):
+    z = (np.asarray(t, dtype=float) - center) / spread
+    return float(_norm_cdf(z).sum())
+
+
+def expected_count(t, margin):
+    """Expected seats (every setting but "Any", margin != 0): the sum of each district's win chance at the setting's
+    line, a normal curve centered on 50% + margin with a 2-point spread (+5..+20: a worse year; In reach: a 10-point
+    better year). What the site shows."""
+    return round(_win_chances(t, 0.5 + margin, REACH_SPREAD if margin < 0 else EXPECTED_SPREAD), 6)
+
+
+def reach_count(t, margin):
+    """Seat score (every setting but "Any"), as in the Rust objective: +5..+20: 0.95 x expected seats + 0.05 x
+    districts won today; In reach: 0.9 x better-year win chances + 0.075 x win chances today (both on the 2-point
+    curve) + 0.025 x districts won today."""
+    if margin < 0:  # In reach: 90% better-year win chances + 7.5% win chances today (2-point curve) + 2.5% won today
+        return (0.9 * _win_chances(t, 0.5 + margin, REACH_SPREAD) + 0.075 * _win_chances(t, 0.5, REACH_SPREAD)
+                + 0.025 * int((np.asarray(t, dtype=float) > 0.5).sum()))
+    return 0.95 * _win_chances(t, 0.5 + margin) + 0.05 * int((np.asarray(t, dtype=float) > 0.5).sum())
+
+
+def first_level(t, margin):
+    """First ranking level: "Any" (margin 0): seats won; every other setting: the seat score (reach_count; there are
+    no levels -- the ranking is the seat score plus the tie-breakers, see gerry_key)."""
+    if margin != 0:
+        return reach_count(t, margin)
+    return int((np.asarray(t) > 0.5).sum())
+
+
+def shown_wins(share, target, margin):
+    """Seat count shown and stored for a served gerrymander: "Any": seats won; every other setting: expected seats
+    (to 0.01)."""
+    t = np.asarray(share, dtype=float) if target == "dem" else 1 - np.asarray(share, dtype=float)
+    return round(expected_count(t, margin), 2) if margin != 0 else first_level(t, margin)
+
+
+def hard_wins(share, target, margin):
+    """Displayed seat count: districts won by more than the margin (also for -5, whose ranking is soft)."""
+    t = share if target == "dem" else 1 - share
+    return int((np.asarray(t) > 0.5 + margin).sum())
+
+
+def second_level(t, margin):
+    """Second ranking level of a gerrymander ("Any", margin 0): total seats actually won (the same as the first
+    there). None for the other settings: seats won would beat a better expected count (as in the Rust objective)."""
+    if margin != 0:
+        return 0
+    return int((np.asarray(t) > 0.5).sum())
+
+
+def seat_bound(votes, two_party, pop, seats, tol, margin):
+    """Most seats a party could win by more than `margin` from precinct votes alone (district shapes and contiguity
+    ignored): k districts can only be won if some set of precincts holding at least k x the smallest allowed
+    district population has the party's share above 0.5 + margin. The best such set takes precincts in order of
+    surplus per resident (party votes - threshold x two-party votes), so k is possible only if that prefix,
+    taken to the population where adding more no longer helps (within the allowed range), has a surplus >= 0.
+    Much tighter than spreading statewide votes evenly (which assumes lost districts are 100% the other party)."""
+    thr = 0.5 + margin
+    sur = np.asarray(votes, float) - thr * np.asarray(two_party, float)
+    pop = np.asarray(pop, float)
+    free = (pop <= 0)
+    base = float(sur[free & (sur > 0)].sum())  # unpopulated precincts with a surplus cost nothing
+    m = ~free
+    dens = sur[m] / pop[m]
+    order = np.argsort(-dens)
+    cp, cs = np.cumsum(pop[m][order]), np.cumsum(sur[m][order])
+    ideal = pop.sum() / seats
+    best = 0
+    for k in range(1, seats + 1):
+        lo, hi = k * ideal * (1 - tol), k * ideal * (1 + tol)
+        # surplus of the best prefix at population P (piecewise linear); it peaks where density turns negative
+        peak = float(cp[np.searchsorted(-dens[order], 0, side="left") - 1]) if (dens > 0).any() else 0.0
+        P = min(max(peak, lo), hi)
+        j = int(np.searchsorted(cp, P))
+        if j >= len(cp):
+            s = float(cs[-1])
+        else:
+            prev_p = float(cp[j - 1]) if j else 0.0
+            prev_s = float(cs[j - 1]) if j else 0.0
+            s = prev_s + (P - prev_p) * float(dens[order][j])
+        if s + base >= 0:
+            best = k
+    return best
+
+
+def _pool_ok(votes, two_party, pop, k, ideal, tol, thr):
+    """Can some set of precincts with population in [k x ideal x (1 - tol), k x ideal x (1 + tol)] have the party's
+    share >= thr? (the check in seat_bound, for one k)"""
+    sur = votes - thr * two_party
+    free = pop <= 0
+    base = float(sur[free & (sur > 0)].sum())
+    m = ~free
+    dens = sur[m] / pop[m]
+    order = np.argsort(-dens)
+    cp, cs = np.cumsum(pop[m][order]), np.cumsum(sur[m][order])
+    lo, hi = k * ideal * (1 - tol), k * ideal * (1 + tol)
+    peak = float(cp[np.searchsorted(-dens[order], 0, side="left") - 1]) if (dens > 0).any() else 0.0
+    P = min(max(peak, lo), hi)
+    j = int(np.searchsorted(cp, P))
+    if j >= len(cp):
+        s = float(cs[-1])
+    else:
+        s = (float(cs[j - 1]) if j else 0.0) + (P - (float(cp[j - 1]) if j else 0.0)) * float(dens[order][j])
+    return s + base >= 0
+
+
+def reach_bound(votes, two_party, pop, seats, tol, margin):
+    """Theoretical maximum of the expected-seat count (every setting but "Any"), to 0.01 seats. The j-th
+    most favorable district's share is at most the share of the top j districts together, which is at most S_j, the
+    best share any set of precincts of j districts' population can have (seat_bound's pooling, solved for the
+    share); the win-chance curve rises with the share, so the count is at most the sum over j of its value at S_j."""
+    votes, two_party, pop = (np.asarray(x, float) for x in (votes, two_party, pop))
+    ideal = pop.sum() / seats
+    total = 0.0
+    for k in range(1, seats + 1):
+        lo, hi = 0.0, 1.0
+        for _ in range(30):  # largest share a pool of k districts can reach
+            mid = (lo + hi) / 2
+            lo, hi = (mid, hi) if _pool_ok(votes, two_party, pop, k, ideal, tol, mid) else (lo, mid)
+        total += expected_count([lo], margin)
+    return round(total, 2)  # unrounded (to 0.01), as the site shows the In reach count
+
+
+def absolute_tidy(tw, max_pp, max_pp_all):
+    """Tie-breaker weights for gerry_key / the Rust objective, for one chamber: adds the compactness bar
+    ("pp_cap" = pp_cap_fraction x the most compact map's compactness `max_pp`), above which compactness counts at
+    pp_cap_slope of its weight. (Legacy "relative" configs also scale the compactness weights by max_pp.)"""
+    out = {k: v for k, v in tw.items() if k != "relative"}
+    if tw.get("relative"):
+        out["pp_mean"] = tw["pp_mean"] / max_pp
+        out["pp_min"] = tw["pp_min"] / max_pp
+        out["pp_all"] = tw.get("pp_all", 0.0) / max_pp_all
+    out["pp_cap"] = tw.get("pp_cap_fraction", 0.0) * max_pp
+    return out
+
+
+def tidy_from_meta(cfg, meta, plans, ctx):
+    """absolute_tidy for a served output: the most compact map's values from its metadata (all-district mean
+    computed from the plans if the metadata predates it)."""
+    seats = meta["seats"]
+    max_pp = max(meta["max_pp"], meta.get("max_pp_county", 0))
+    max_all = meta.get("max_pp_all")
+    if max_all is None:
+        best = None
+        for e, pl in zip(meta["plans"], plans):
+            if e["kind"] in ("compact", "compact_county") and not e.get("rank"):
+                pp = polsby_popper(np.asarray(pl, dtype=np.int64), seats, ctx)
+                if best is None or compactness(pp) > best[0]:
+                    best = (compactness(pp), float(pp.mean()))
+        max_all = best[1] if best else 1.0
+    return absolute_tidy(cfg["tidy_weights"], max_pp, max_all)
+
+
+def tidy_terms(pp, tidy, crossings, k):
+    """The tie-breaker terms every setting shares: compactness with smoothly diminishing returns, m (1 - e^(-c/m)) with
+    m = the bar "pp_cap" (as in Rust), and detached pieces ("water", capped). pp: Polsby-Popper per district."""
+    c = compactness(pp)
+    cap = tidy.get("pp_cap", 0.0)
+    value = tidy["pp_mean"] * (cap * (1 - math.exp(-c / cap)) if cap > 0 else c)
+    wcap = max(1, round(tidy.get("water_cap", 1.0) * k), tidy.get("water_cap_min", 0))  # as in the Rust objective
+    return value + tidy.get("water", 0.0) * (1 - min(crossings, wcap) / wcap)
 
 
 def gerry_key(share, target, margin, pp, tidy, crossings=0):
-    """Ranking key for a gerrymander: (seats won by more than `margin`, tidy value).
+    """Ranking key for a gerrymander: (seats won by more than `margin`, total seats won, tidy value, safety).
 
-    share: Dem two-party share per district; pp: Polsby-Popper per district; tidy: weights
-    {"safety", "pp_min", "pp_mean"}. Safety is the mean over won seats of sqrt(margin above the
+    share: Dem two-party share per district; pp: Polsby-Popper per district; tidy: absolute weights
+    {"safety", "pp_mean" (compactness), "water", "reach"}. Safety is the mean over won seats of sqrt(margin above the
     threshold / 10 points), capped at 1 (as in the Rust `mander` objective).
     """
     t = share if target == "dem" else 1 - share
     thr = 0.5 + margin
     won = t > thr
-    safety = float(np.sqrt(np.minimum((t[won] - thr) / 0.10, 1)).mean()) if won.any() else 0.0
-    value = tidy["safety"] * safety + tidy["pp_min"] * float(pp.min()) + tidy["pp_mean"] * float(pp.mean())
-    cap = max(1, round(tidy.get("water_cap", 1.0) * len(share)))  # fewer water crossings, as in the Rust objective
-    value += tidy.get("water", 0.0) * (1 - min(crossings, cap) / cap)
-    return int(won.sum()), value, safety
+    any_won = t > 0.5
+    # safety: every seat won, by its overall margin over 50% (capped at margin + 10 points), as in the Rust objective
+    per_seat = np.sqrt(np.minimum((t[any_won] - 0.5) / (margin + 0.10), 1))
+    safety = float(per_seat.mean()) if any_won.any() else 0.0  # returned for reference (e.g. "safer" alternatives)
+    # tie-breaker: safety summed over won seats (each seat counts the same in every state); In reach has none, its
+    # own term already rewards safer seats
+    value = (0.0 if margin != 0 else tidy["safety"] * float(per_seat.sum()))
+    value += tidy_terms(pp, tidy, crossings, len(share))
+    if margin != 0:  # a straight sum: seat score plus the tie-breakers (one exchange rate, no levels)
+        return round(reach_count(t, margin) + value, 9), 0, value, safety
+    # (seats won, total seats won, tie-breaker value, safety): compared in that order
+    return first_level(t, margin), second_level(t, margin), value, safety

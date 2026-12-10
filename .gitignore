@@ -1,8 +1,12 @@
-data/raw/
-data/build/
+data/
 .venv/
 __pycache__/
 node_modules/
 web/dist/
 .claude/
 .env
+web/public/data
+web/public/data-trial
+
+# personal notes (not published)
+TODO.md
