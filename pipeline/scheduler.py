@@ -706,6 +706,8 @@ def extend_start(R, nb, plan, seats, tol, margin, rng, seed):
 
 def try_job(job):
     """A scheduler try: optional crack, then optimize.run_job (push phase + short regular search)."""
+    if job.get("deadline") is not None and time.time() > job["deadline"]:
+        return job["id"], [], 0, "late"  # (a time-limited round: tries not started by its end don't run)
     cr = job.pop("crack", None)
     ext = job.pop("extend", None)
     note = ""
@@ -809,7 +811,7 @@ STEP_FACTOR = float(os.environ.get("MANDER_STEP_FACTOR", "1"))
 
 
 def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, credit=None, no_polish=False, deadline=None,
-               reach_boost=1.0, expected_boost=1.0, rolling=None, hard_deadline=None):
+               reach_boost=1.0, expected_boost=1.0, rolling=None, hard_deadline=None, soft_deadline=None):
     """One round (see the module doc). focus: only these setting keys; start_plan: every try starts from this plan
     (a submitted map; credit: its author, given to every map found from it). Returns (settings with a new best map,
     hashes of the tries' maps)."""
@@ -1095,6 +1097,11 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
         failed += note == "failed"
         for _, plan, _ in results:
             out.append((jid, plan))
+    if soft_deadline is not None:
+        # a time-limited round (submission follow-ups): at the time, each try stops after its current chunk and keeps
+        # the best map it has found; tries not started by then don't run
+        for j_ in jobs:
+            j_["deadline"] = soft_deadline
     if rolling is not None:
         # rolling rounds: this batch's tries join the ones still running in the shared pool; the batch ends once BATCH
         # tries have finished (any of them), so every thread stays busy. Ids get the batch number (unique across batches)
@@ -1413,7 +1420,8 @@ def followup(code, chamber, path, tries, rng, log):
     log(f"[{code} {chamber}] follow-up from {Path(path).name} ({target}): {len(keys)} settings")
     _, mine = round_once(code, chamber, tries, rng, log, focus=keys, start_plan=plan,
                          credit=j.get("author") or "a user", no_polish=True,
-                         hard_deadline=time.time() + 15 * 60)  # (at most 15 minutes: user, 2026-12-05)
+                         soft_deadline=time.time() + 30,  # (30 seconds of search: user, 2026-12-10)
+                         hard_deadline=time.time() + 15 * 60)  # (backstop: at most 15 minutes, user 2026-12-05)
     meta = json.loads((web / f"optimized_{chamber}.json").read_text())
     with gzip.open(web / f"optimized_{chamber}.bin.gz") as f:
         served = np.frombuffer(f.read(), dtype=np.uint8).reshape(len(meta["plans"]), p["n"])

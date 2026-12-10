@@ -406,6 +406,8 @@ def run_job(job):
                 stage_spent, stale = 0, 0
                 phase_start = None  # (the phase's first score: its gain so far, for min_gain_phase_rel)
                 while stage_spent < scap:
+                    if job.get("deadline") is not None and chunk_no > 0 and time.time() > job["deadline"]:
+                        break  # (a time-limited round, e.g. submission follow-ups: keep what was found so far)
                     n = min(job["chunk_steps"], scap - stage_spent)
                     seed = job["seed"] + job.get("seed_offset", 0) + chunk_no
                     t0 = time.time()
@@ -471,6 +473,8 @@ def run_job(job):
                 hard = {**objective, "soft_floor": False}
                 spent, stale = 0, 0
                 while spent < job["max_steps"]:
+                    if job.get("deadline") is not None and time.time() > job["deadline"]:
+                        break
                     n = min(job["chunk_steps"], job["max_steps"] - spent)
                     seed = job["seed"] + job.get("seed_offset", 0) + chunk_no
                     plan, start_score, score = run_chunk(job, gpath, plan, hard, n, seed, chunk_no)
