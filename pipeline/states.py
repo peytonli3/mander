@@ -83,8 +83,8 @@ STATES = {
             # of residents in a different district from every map already kept; at most `max` maps including the best
             # base_slack: how close the most compact maps' alternatives must be to their best -- mean PP within 2%
             # (county-following: same number of splits too). Fair maps (competitive, proportional, average and
-            # symmetric random map) have no closeness limit since 2026-12-09: up to `max` clearly different maps
-            # (competitive 0.5 and proportional 0.1 before)
+            # vote-matched random map): up to `max` clearly different maps within this gap of the best's score (user,
+            # 2026-12-10; no limit 2026-12-09 to 12-10)
             # quick run after a user submission: settings within these thresholds of the site's best (see
             # optimize.closest_settings): at most `seats` margin seats short, or tied with a tie-breaker gap <= `value`
             "submission_followup": {"seats": 1, "value": 0.05},
@@ -93,7 +93,8 @@ STATES = {
             # min_pp_ratio of the best map's (and the setting's floor)
             "alternatives": {"max": 5, "value_slack": 0.25, "min_difference": 0.15, "min_pp_ratio": 0.85,
                              "safer": {"max": 2, "min_pp_ratio": 0.3},
-                             "base_slack": {"compact": 0.02, "competitive": 0.5, "proportional": 0.1}},
+                             "base_slack": {"compact": 0.02, "competitive": 0.5, "proportional": 0.1,
+                                            "typical": 0.25, "symmetric": 0.25}},
             "min_improvement": 1e-4,
             "patience": 2,  # consecutive non-improving chunks before stopping
             "restarts": 4,  # independent runs per base map (best kept)

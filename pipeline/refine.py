@@ -100,9 +100,10 @@ def peninsulas(a, seats, target, margin, floor, cap, tol, tidy, data, seconds, r
             from metrics import tidy_terms
             if target[0] == "competitive":
                 return (competitive_value(share) + tidy_terms(pp, tidy, 0, seats),)
-            if target[0] == "typical":  # ("typical", target shares, weight)
+            if target[0] == "typical":  # ("typical", target shares, weight[, the meta entry with a seat term])
                 from optimize import typical_value
-                return (typical_value(share, {"target": target[1], "weight": target[2]}) + tidy_terms(pp, tidy, 0, seats),)
+                typ = target[3] if len(target) > 3 else {"target": target[1], "weight": target[2]}
+                return (typical_value(share, typ) + tidy_terms(pp, tidy, 0, seats),)
             _, statewide, swing_range, swing_step, _pp_w = target
             return (proportional_value(share, statewide, swing_range, swing_step) + tidy_terms(pp, tidy, 0, seats),)
         return gerry_key(share, target, margin, pp, tidy)[:3]
@@ -974,7 +975,7 @@ def main():
             if pk in ("typical", "symmetric"):  # (profile kinds: the sorted-share target in the meta, same score form)
                 if not meta.get(pk):
                     continue
-                tgt = ("typical", tuple(meta[pk]["target"]), meta[pk]["weight"])
+                tgt = ("typical", tuple(meta[pk]["target"]), meta[pk]["weight"], meta[pk])
             else:
                 tgt = ("competitive",) if e["kind"].startswith("competitive") else \
                     ("proportional", statewide, pc["swing_range"], pc["swing_step"], pc["pp_weight"])

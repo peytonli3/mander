@@ -69,10 +69,10 @@ index a634c0f..a0ddacd 100644
  }
 diff --git a/src/objectives/mander.rs b/src/objectives/mander.rs
 new file mode 100644
-index 0000000..357a06b
+index 0000000..347f670
 --- /dev/null
 +++ b/src/objectives/mander.rs
-@@ -0,0 +1,1131 @@
+@@ -0,0 +1,1147 @@
 +//! `mander` objective: goal-seeking redistricting scores for the `mander` simulator
 +//! (seats with a durability margin, competitiveness, proportionality, compactness),
 +//! with an optional Polsby-Popper floor and county-split penalty / cap.
@@ -208,6 +208,12 @@ index 0000000..357a06b
 +    pub soft_floor: bool,
 +    pub typical_target: &'static [f64],
 +    pub typical_weight: f64,
++    /// (2026-12-10, Vote-matched maps) optional seat term of the typical goal: minus typical_seat_weight x |expected
++    /// Dem seats - typical_seat_target|, expected over uniform swings sigma x T, T ~ Student t (4 df), sigma =
++    /// typical_seat_sigma (0 weight: off)
++    pub typical_seat_target: f64,
++    pub typical_seat_weight: f64,
++    pub typical_seat_sigma: f64,
 +}
 +
 +#[derive(Clone, Debug)]
@@ -306,6 +312,9 @@ index 0000000..357a06b
 +        typical_target: Box::leak(data.get("typical_target").and_then(|v| v.as_array())
 +            .map(|a| a.iter().map(|x| x.as_f64().unwrap()).collect::<Vec<f64>>()).unwrap_or_default().into_boxed_slice()),
 +        typical_weight: f("typical_weight", 1.0),
++        typical_seat_target: f("typical_seat_target", 0.0),
++        typical_seat_weight: f("typical_seat_weight", 0.0),
++        typical_seat_sigma: f("typical_seat_sigma", 0.05),
 +    })
 +}
 +
@@ -908,7 +917,14 @@ index 0000000..357a06b
 +            let mut sorted = shares.clone();
 +            sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
 +            let d2: f64 = sorted.iter().zip(p.typical_target.iter()).map(|(a, b)| (a - b) * (a - b)).sum();
-+            -p.typical_weight * d2
++            let mut v = -p.typical_weight * d2;
++            if p.typical_seat_weight > 0.0 {
++                // expected Dem seats: district j is won when the swing exceeds 0.5 - share, P = 1 - F_t4((0.5 - s)/sigma)
++                let cdf = |x: f64| { let q = 1.0 + x * x / 4.0; 0.5 + 0.375 * (x / q.sqrt()) * (1.0 - x * x / (12.0 * q)) };
++                let e: f64 = shares.iter().map(|&x| 1.0 - cdf((0.5 - x) / p.typical_seat_sigma)).sum();
++                v -= p.typical_seat_weight * (e - p.typical_seat_target).abs();
++            }
++            v
 +        }
 +    };
 +    let cap = (p.water_cap * k as f64).round().max(p.water_cap_min).max(1.0);
