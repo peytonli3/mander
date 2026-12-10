@@ -81,9 +81,10 @@ STATES = {
             # near-optimal alternatives kept per gerrymander setting (the viewer's "1 of N" arrows): same seats,
             # tidy value within value_slack of the best (0.25 for the fixed weights above), and at least min_difference
             # of residents in a different district from every map already kept; at most `max` maps including the best
-            # base_slack: how close other map kinds must be to their best -- compact: mean PP within 2%
-            # (county-following: same number of splits too); competitive: score within 0.5 (about half a
-            # fully competitive district); proportional: within 0.1 seats of mean gap
+            # base_slack: how close the most compact maps' alternatives must be to their best -- mean PP within 2%
+            # (county-following: same number of splits too). Fair maps (competitive, proportional, average and
+            # symmetric random map) have no closeness limit since 2026-12-09: up to `max` clearly different maps
+            # (competitive 0.5 and proportional 0.1 before)
             # quick run after a user submission: settings within these thresholds of the site's best (see
             # optimize.closest_settings): at most `seats` margin seats short, or tied with a tie-breaker gap <= `value`
             "submission_followup": {"seats": 1, "value": 0.05},

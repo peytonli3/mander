@@ -529,7 +529,16 @@ def add_existing(cands, folder, chamber, n, prov=None):
     return meta
 
 
-FAIR_KINDS = ("competitive", "competitive_county", "proportional", "proportional_county", "typical", "typical_county")
+FAIR_KINDS = ("competitive", "competitive_county", "proportional", "proportional_county", "typical", "typical_county",
+              "symmetric", "symmetric_county")
+# fair kinds scored by distance to a sorted-share profile (Average random map, Symmetric random map)
+PROFILE_KINDS = ("typical", "symmetric")
+
+
+def profile_base(kind):
+    """'typical' / 'symmetric' for the profile kinds (plain or county), else None."""
+    b = kind.replace("_county", "")
+    return b if b in PROFILE_KINDS else None
 
 
 def typical_target(code, chamber, seats, ctx, n_max=2000):
@@ -550,10 +559,56 @@ def typical_target(code, chamber, seats, ctx, n_max=2000):
     mu = S.mean(0)
     d2 = float(((S - mu) ** 2).sum(1).mean())
     _TYPICAL[key] = {"target": [round(float(x), 6) for x in mu], "weight": round(1.0 / max(d2, 1e-12), 4)}
+    # Balanced random map (internally "symmetric"; 2026-12-09, user's design):
+    # 1. symmetric: the mean profile averaged with its partisan mirror image around its mean m,
+    #    t_k = (mu_k + 2m - mu_{n+1-k}) / 2 -- the random maps' spread of safe and close seats without the lean
+    #    political geography gives them (half the seats at 50% of the vote under uniform swing)
+    # 2. balanced: spread around m by g, t'_k = m + g (t_k - m) (still symmetric, same mean), g chosen so the expected
+    #    seats over uniform swings (Student t, 4 df, scale swing_range: the Proportional score's weighting) are
+    #    E_sym + lambda x 1/2 x (proportional - E_sym), lambda = P(|swing| < |statewide - 50%|) under the same
+    #    weighting -- halfway to proportional seats far from an even vote, none at an even vote
+    # w = 1 / the random maps' average squared distance to the target (user's choice), so a typical random map scores -1
+    m = float(mu.mean())
+    t = 0.5 * (mu + (2 * m - mu[::-1]))
+    sigma = STATES[code]["optimize"]["proportional"]["swing_range"]
+    statewide = float(ctx.dem.sum() / ctx.tp.sum())
+
+    def exp_seats(prof):  # district k is won when the swing exceeds 0.5 - share
+        return float(sum(1 - _t4_cdf((0.5 - x) / sigma) for x in prof))
+
+    e_sym = exp_seats(t)
+    lam = 2 * _t4_cdf(abs(statewide - 0.5) / sigma) - 1
+    goal = e_sym + lam * 0.5 * (statewide * seats - e_sym)
+    g = 1.0
+    if abs(goal - e_sym) > 1e-9:
+        from scipy.optimize import brentq
+        try:
+            g = brentq(lambda gg: exp_seats(m + gg * (t - m)) - goal, 0.05, 20.0, xtol=1e-6)
+        except ValueError:
+            g = 1.0  # (no stretch reaches the goal: plain symmetric)
+    tb = m + g * (t - m)
+    d2s = float(((S - tb) ** 2).sum(1).mean())
+    _SYMMETRIC[key] = {"target": [round(float(x), 6) for x in tb], "weight": round(1.0 / max(d2s, 1e-12), 4),
+                       "stretch": round(float(g), 4), "lambda": round(float(lam), 4),
+                       "expected_seats": {"symmetric": round(e_sym, 3), "goal": round(goal, 3),
+                                          "proportional": round(statewide * seats, 3)}}
     return _TYPICAL[key]
 
 
+def symmetric_target(code, chamber, seats, ctx, n_max=2000):
+    """The "Balanced random map" target (kind "symmetric"; see typical_target); None if the chamber has no random maps."""
+    if typical_target(code, chamber, seats, ctx, n_max) is None:
+        return None
+    return _SYMMETRIC[(code, chamber)]
+
+
+def profile_targets(code, chamber, seats, ctx):
+    """{'typical': target or None, 'symmetric': target or None}."""
+    return {"typical": typical_target(code, chamber, seats, ctx), "symmetric": symmetric_target(code, chamber, seats, ctx)}
+
+
 _TYPICAL = {}
+_SYMMETRIC = {}
 
 
 def typical_value(s, typ):
@@ -562,10 +617,11 @@ def typical_value(s, typ):
 
 
 def fair_value(kind, s, statewide, pc, typ=None):
-    """A fair map's own score (the tie-breakers come on top): competitive, proportional or typical."""
+    """A fair map's own score (the tie-breakers come on top): competitive, proportional, or a profile kind (typical,
+    symmetric: `typ` is that kind's target)."""
     if kind.startswith("competitive"):
         return competitive_value(s)
-    if kind.startswith("typical"):
+    if profile_base(kind):
         return typical_value(s, typ)
     return proportional_value(s, statewide, pc["swing_range"], pc["swing_step"])
 
@@ -574,7 +630,7 @@ def fair_goal(kind, pc, typ=None):
     """The Rust objective's goal fields for a fair kind."""
     if kind.startswith("competitive"):
         return {"goal": "competitive", "band": [0.45, 0.55]}
-    if kind.startswith("typical"):
+    if profile_base(kind):  # (Symmetric reuses the engine's typical goal with its own target)
         return {"goal": "typical", "typical_target": typ["target"], "typical_weight": typ["weight"]}
     return {"goal": "proportional", "swing_range": pc["swing_range"], "swing_step": pc["swing_step"]}
 
@@ -585,7 +641,7 @@ def fair_fraction(pc, kind):
     if kind.startswith("proportional") and os.environ.get("MANDER_PROP_FRACTION"):  # (tests: "none" = no level)
         v = os.environ["MANDER_PROP_FRACTION"]
         return None if v == "none" else float(v)
-    if kind.startswith("typical"):
+    if profile_base(kind):
         return pc.get("typical_pp_fraction", pc["pp_fraction"])
     return pc["pp_fraction"] if kind.startswith("proportional") else pc.get("competitive_pp_fraction", pc["pp_fraction"])
 
@@ -928,10 +984,12 @@ def assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov=None
     pc = cfg["proportional"]
     statewide = ctx.dem.sum() / ctx.tp.sum()
     fair_floor = {}
-    typ = typical_target(code, chamber, seats, ctx)
+    profs = profile_targets(code, chamber, seats, ctx)
+    typ = profs["typical"]
     for kind in FAIR_KINDS:
         pool_k = cands.get(kind, [])
-        if kind.startswith("typical") and typ is None:
+        tgt_k = profs.get(profile_base(kind) or "")
+        if profile_base(kind) and tgt_k is None:
             chosen[kind] = []
             continue
         county = kind.endswith("_county")
@@ -944,13 +1002,15 @@ def assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov=None
         keys = []
         for j, pl in enumerate(pool_k):
             s_ = shares(pl)
-            core = fair_value(kind, s_, statewide, pc, typ)
+            core = fair_value(kind, s_, statewide, pc, tgt_k)
             tie = tidy_terms(polsby_popper(np.asarray(pl, dtype=np.int64), seats, ctx), tw_abs,
                              water_crossings(pl, seats, ctx), seats)
             bad = mk["pp_mean"][j] + 1e-9 < fair_floor[kind] or (county and mk["county_splits"][j] > split_cap)
             keys.append(core + tie - (1000 if bad else 0))
-        slack = base_slack.get(kind.replace("_county", ""), 0.0)
-        chosen[kind] = choose(pool_k, keys, lambda k, b, sl=slack: k >= b - sl and k > -500, list(mk["pp_mean"]))
+        # up to alternatives "max" (5) maps per fair setting with no closeness limit on the fair score (user,
+        # 2026-12-09): the best clearly different maps (>= min_difference of residents moved, >= min_pp_ratio as
+        # compact), each at the setting's compactness level and county-split cap
+        chosen[kind] = choose(pool_k, keys, lambda k, b: k > -500, list(mk["pp_mean"]))
     pool = cands["gerry"] + [best["compact"], best["compact_county"]] + [chosen[kd][0][0] for kd in FAIR_KINDS if chosen[kd]]
     pm = plan_metrics(pool, seats, ctx)
     share_all = [np.bincount(pl, weights=ctx.dem, minlength=seats + 1)[1:] /
@@ -1090,6 +1150,7 @@ def assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov=None
         "county_split_cap": split_cap, "proportional_target_seats": prop[1].get("target_seats"),
         # Typical maps' target: the random maps' mean sorted Dem shares, and the per-state weight
         **({"typical": typ} if typ else {}),
+        **({"symmetric": profs["symmetric"]} if profs["symmetric"] else {}),
         "vote_bound": {  # most seats each party could win at each margin from precinct votes alone (seat_bound;
             # In reach: the bound of its win-chance count, reach_bound)
             t: {str(mg): (reach_bound(v, ctx.tp, p["pop"], seats, tol, mg) if mg != 0
@@ -1615,7 +1676,7 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
     shared = {"pp_weight": tw_fair["pp_mean"], "pp_cap": tw_fair["pp_cap"], "water_weight": tw_fair.get("water", 0.0),
               "water_cap": tw_fair.get("water_cap", 1.0), "water_cap_min": tw_fair.get("water_cap_min", 0)}
     prop_floor = round(base_pp + pc["pp_fraction"] * (max_pp - base_pp), 4)
-    typ_run = typical_target(code, chamber, seats, ctx)
+    profs_run = profile_targets(code, chamber, seats, ctx)
     only_fair = [k for k in os.environ.get("MANDER_FAIR_ONLY", "").split(",") if k]  # (tests: only these fair kinds)
     for kf, kind in enumerate(FAIR_KINDS):
         if reuse_base:
@@ -1625,7 +1686,8 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
         county = kind.endswith("_county")
         ff = fair_fraction(pc, kind)
         floor = 0.0 if ff is None else round(base_pp + ff * ((max_pp_county if county else max_pp) - base_pp), 4)
-        if kind.startswith("typical") and typ_run is None:
+        typ_run = profs_run.get(profile_base(kind) or "")
+        if profile_base(kind) and typ_run is None:
             continue  # (no random maps yet)
         goal = fair_goal(kind, pc, typ_run)
         obj = {"objective": "mander", **goal, "pp_floor": floor, **shared}
@@ -1637,7 +1699,7 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
             # county -- the county compact map for half, the best random maps for the other half. No enacted plan.
             # (Typical has no targeted first move yet: random first moves)
             obj.update(soft_floor=True)
-            if not kind.startswith("typical"):
+            if not profile_base(kind):
                 obj.update(target_first="competitive" if kind.startswith("competitive") else "proportional")
             vals = []
             for pl in ens:
@@ -1685,8 +1747,8 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
                 "kind": kind, "id": jid, "steps": fair_steps.get(jid), "pp": float(mm["pp_mean"][0]),
                 "splits": int(mm["county_splits"][0]), "floor": fl, "split_cap": split_cap if county else None,
                 "feasible": bool(mm["pp_mean"][0] + 1e-9 >= fl and (not county or mm["county_splits"][0] <= split_cap)),
-                "value": float(fair_value(kind, s_, dem_share, pc, typ_run)),
-                "key": float(fair_value(kind, s_, dem_share, pc, typ_run)
+                "value": float(fair_value(kind, s_, dem_share, pc, profs_run.get(profile_base(kind) or ""))),
+                "key": float(fair_value(kind, s_, dem_share, pc, profs_run.get(profile_base(kind) or ""))
                              + tidy_terms(polsby_popper(plan, seats, ctx), tw_fair, water_crossings(plan, seats, ctx), seats))})
         Path(os.environ["MANDER_BASE_TEST"]).write_text(json.dumps(summary, indent=1))
         if os.environ.get("MANDER_BASE_TEST_SAVE"):

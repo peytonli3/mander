@@ -9,7 +9,7 @@ import type { Optimized } from "./optimized";
 
 export interface NatSetting {
   plan: "enacted" | "optimized";
-  kind: "gerrymander" | "proportional" | "competitive" | "typical" | "compact";
+  kind: "gerrymander" | "proportional" | "competitive" | "typical" | "symmetric" | "compact";
   target: "dem" | "rep";
   margin: number;
   county: boolean;

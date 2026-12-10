@@ -964,16 +964,17 @@ def main():
             jobs.append((i, plans[i], None, 0.0, 0.0, cap, seats, tol, seconds, weights, tw, 1000 + i, data,
                          "equalize" if a.tidy_only == "equalize" else True))
             continue
-        if e["kind"].replace("_county", "") in ("competitive", "proportional", "typical") and not a.margins and \
+        if e["kind"].replace("_county", "") in ("competitive", "proportional", "typical", "symmetric") and not a.margins and \
                 (not e.get("rank") or a.all_ranks):
             # competitive and proportional maps (plain and county-following) get the peninsula swaps too, scored by
             # their own score plus the shared tie-breakers, kept at their compactness level and the county-split cap
             statewide = float(ctx.dem.sum() / ctx.tp.sum())
             pc = st["optimize"]["proportional"]
-            if e["kind"].startswith("typical"):
-                if not meta.get("typical"):
+            pk = e["kind"].replace("_county", "")
+            if pk in ("typical", "symmetric"):  # (profile kinds: the sorted-share target in the meta, same score form)
+                if not meta.get(pk):
                     continue
-                tgt = ("typical", tuple(meta["typical"]["target"]), meta["typical"]["weight"])
+                tgt = ("typical", tuple(meta[pk]["target"]), meta[pk]["weight"])
             else:
                 tgt = ("competitive",) if e["kind"].startswith("competitive") else \
                     ("proportional", statewide, pc["swing_range"], pc["swing_step"], pc["pp_weight"])

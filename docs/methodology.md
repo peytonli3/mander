@@ -117,7 +117,53 @@ page; tooltips on the site stay short and point here.
   unit, so w is set per state: 1 ÷ the random maps' own average squared distance, so an average random map scores
   −1 and a perfect match 0. Each state thus gets its own bell-shaped spread of safe and close seats. The target and
   w are stored in the output's metadata (`typical`). "Divided according to votes" stays the evenly spaced,
-  proportional one.
+  proportional one. The score is close to the Duke group's "Gerrymandering Index" (Bangia, Herschlag, Mattingly
+  et al., used for North Carolina and Wisconsin): the same squared distance from the ensemble's mean sorted shares,
+  without the square root.
+- **Balanced random map** (internally "symmetric"; since 2026-12-09; also ≥ 40%, also with a county-following
+  version): the random maps' spread of safe and close seats, made even-handed and moved part of the way toward
+  proportional seats in states far from an even vote. It is built in two steps.
+  1. **Symmetric.**
+     - **Why:** random maps often favor one party at an even vote, because that party's voters are packed in cities
+       (Chen & Rodden 2013, "Unintentional Gerrymandering").
+     - **The standard:** under uniform swing, the sorted shares are the seats–votes curve. The standard partisan-bias
+       test (King & Browning 1987; Gelman & King 1994; Katz, King & Rosenblatt 2020) asks that each party get the same
+       seats with the same share of the vote.
+     - **The mirror image:** the same profile seen from the other party, reflected around the average district share
+       m (which no map can change), is 2m − μ in reverse order.
+     - **The symmetric profile:** the Average random map target μ averaged with its mirror,
+       t_k = ½·[μ_k + (2m − μ_{n+1−k})]. It keeps m, gives half the seats at 50% of the vote, and keeps the random
+       maps' general shape.
+  2. **Balanced.**
+     - **Why:** at the actual vote, the symmetric profile keeps the random maps' "winner's bonus": seats follow
+       votes about 2–3 times as steeply as proportional. Lopsided states give the leading party far more than its
+       share (California about 40 of 52 Democratic seats at 60% of the vote).
+     - **The spread:** the profile is spread out around m, t′_k = m + g·(t_k − m). It stays symmetric with the same
+       average share, and the seats–votes curve gets flatter.
+     - **Choosing g:** so that the expected Democratic seats over uniform swings (weighted as in Proportional to
+       votes: Student t, 4 degrees of freedom, 5-point scale) are the symmetric profile's plus λ × ½ × (proportional
+       seats − the symmetric profile's).
+     - **λ** is the probability that a swing under the same weighting is smaller than the state's distance from 50%.
+       A state far from an even vote moves halfway to proportional seats. A state near an even vote barely moves,
+       because there the symmetric profile is already close to proportional, and spreading would only cost
+       competitive districts.
+     - **The values:** g, λ and the expected seats are stored in the metadata (`symmetric`).
+  - **Score:** minus w × the squared distance between the map's sorted shares and t′, plus the same tie-breakers. w
+    is 1 ÷ the random maps' average squared distance to t′, so a typical random map scores −1 here too.
+  - **Status:** our own construction. The ensemble comparison and the partisan-bias mirror are standard. The halfway
+    move toward proportional and its margin weighting are value choices: a compromise between the random maps'
+    competitive seats and seats that track votes.
+    - It is like the efficiency gap's ideal (seat margin = 2 × vote margin) in being symmetric and flatter than
+      random maps. Unlike it, the slope follows each state's own random maps, and a state near an even vote is left
+      alone.
+    - Ensemble authors treat the neutral ensemble as the baseline as it is (Duchin, "Gerrymandering metrics: how to
+      measure? What's the baseline?"), so departing from it is a choice. So is the Proportional map.
+- **Alternatives for fair maps** (since 2026-12-09): each fair setting (Proportional, Highly competitive, Average and
+  Balanced random map, plain and county) keeps up to 5 maps: the best, then the next best that are clearly
+  different (at least 15% of residents in another district from every map kept) and nearly as compact (at least 85%
+  of the best's average compactness), with no limit on how much lower their fair score is. Before then an
+  alternative had to be within 0.5 (competitive) or 0.1 seats (proportional) of the best, and Average random map had
+  none.
 - **The most compact map known** is the best of: our own compact searches, weighted Voronoi maps (below), the
   BDistricting plan for the chamber (bdistricting.com, Brian Olson; CC BY-SA 3.0), and every other map found,
   all polished for compactness.

@@ -447,6 +447,7 @@ function natControls(): string {
       ${opt("gerry_dem", "Gerrymander for Democrats", kindVal === "gerry_dem")}
       ${opt("proportional", "Proportional to votes", kindVal === "proportional")}
       ${opt("typical", "Average random map", kindVal === "typical")}
+      ${opt("symmetric", "Balanced random map", kindVal === "symmetric")}
       ${opt("competitive", "Highly competitive", kindVal === "competitive")}
       ${opt("compact", "Most compact", kindVal === "compact")}
     </select>
@@ -1275,6 +1276,12 @@ function describeOpt(e: OptEntry): string {
       return "district margins shaped like this state's random maps: the sorted district shares as close as possible " +
         "(least squared distance) to the random maps' average sorted shares, so the spread of safe and close seats " +
         `is what a neutral map usually gives, with compactness of at least ${(e.pp_floor ?? 0).toFixed(3)} required`;
+    case "symmetric":
+      return "district margins shaped like this state's random maps, made even-handed and moved toward proportional " +
+        "seats: the random maps' average sorted shares averaged with their mirror image (the same map seen from the " +
+        "other party, so 50% of the vote gets half the seats), then spread out just enough that expected seats move " +
+        "halfway to proportional in states far from an even vote (not at all at an even vote); the sorted district " +
+        `shares as close as possible to that, with compactness of at least ${(e.pp_floor ?? 0).toFixed(3)} required`;
     case "compact":
       return "the most compact plan found";
     case "compact_county":
@@ -1479,9 +1486,9 @@ function renderOptimizedControls(show: boolean) {
       const t = k === "gerry_rep" ? "rep" : "dem";
       b.disabled = !meta.plans.some((e) => e.kind === "gerrymander" && e.target === t);
       b.title = b.disabled ? `No map was found for ${t === "rep" ? "Republicans" : "Democrats"} here, not even one coming close to a seat` : "";
-    } else if (k === "typical") {  // (states optimized before Typical maps existed: none yet)
-      b.disabled = !meta.plans.some((e) => (e.kind as string).startsWith("typical"));
-      b.title = b.disabled ? "No average random map for this state yet" : "";
+    } else if (k === "typical" || k === "symmetric") {  // (states optimized before these maps existed: none yet)
+      b.disabled = !meta.plans.some((e) => (e.kind as string).startsWith(k));
+      b.title = b.disabled ? `No ${k === "typical" ? "average" : "balanced"} random map for this state yet` : "";
     }
   }
   const gerry = c.kind === "gerrymander";
