@@ -2,13 +2,19 @@
 districts (dissolved from precincts) for every state that has been built.
 
     .venv/bin/python pipeline/build_us.py
+    .venv/bin/python pipeline/build_us.py --add-2020   (only add the 2020 fields to the existing states.geojson)
+    .venv/bin/python pipeline/build_us.py --add-vap    (only add the voting-age population fields to it)
 
 Inputs (downloaded once into data/raw/US/, ~210 KB):
   cb_2024_us_state_20m.zip   Census cartographic boundary file (states, 1:20M)
   2024presgeresults.xlsx     FEC "Official 2024 Presidential General Election Results" by state
+  federalelections2020.xlsx  FEC "Federal Elections 2020", table 2 (electoral and popular vote by state)
 Outputs (web/public/data/US/):
   states.geojson   one feature per state + DC: abbr, name, fips, dem, rep, total, electoral votes
-                   (total and each candidate's), built (precinct data available)
+                   (total and each candidate's), built (precinct data available); the same for 2020 as
+                   dem20, rep20, total20, ev20, ev_dem20, ev_rep20 (2020's own electoral votes, 2010 census);
+                   voting-age population by group (vap, white, hisp, black, asian, native, pacific: Census 2020
+                   P.L. 94-171, summed from each state's demographics.json) for the racial data view
   house.geojson    enacted U.S. House districts of built states: state, district, dem, rep, total
 """
 
@@ -28,6 +34,7 @@ OUT = WEB / "US"
 SOURCES = {
     "cb_2024_us_state_20m.zip": "https://www2.census.gov/geo/tiger/GENZ2024/shp/cb_2024_us_state_20m.zip",
     "2024presgeresults.xlsx": "https://www.fec.gov/resources/cms-content/documents/2024presgeresults.xlsx",
+    "federalelections2020.xlsx": "https://www.fec.gov/resources/cms-content/documents/federalelections2020.xlsx",
 }
 SIMPLIFY_DEG = 0.004  # ~400 m: plenty for a national/neighbor overview
 NS = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
@@ -69,6 +76,67 @@ def fec_results(path=None):
     return out
 
 
+def fec_results_2020(path=None):
+    """{abbr: {dem20, rep20, total20, ev20, ev_dem20, ev_rep20}} from the FEC's Federal Elections 2020, table 2
+    (sheet 3: state, electoral votes Biden / Trump, popular vote Biden / Trump / others / total). Electoral votes
+    are 2020's own (2010 census apportionment), Maine and Nebraska as cast."""
+    z = zipfile.ZipFile(path or RAW / "federalelections2020.xlsx")
+    strings = ["".join(t.itertext()) for t in ET.fromstring(z.read("xl/sharedStrings.xml")).findall("m:si", NS)]
+    out = {}
+    for r in ET.fromstring(z.read("xl/worksheets/sheet3.xml")).iter(f"{{{NS['m']}}}row"):
+        v = {}
+        for c in r.findall("m:c", NS):
+            x = c.find("m:v", NS)
+            col = "".join(ch for ch in c.get("r") if ch.isalpha())
+            v[col] = None if x is None else (strings[int(x.text)] if c.get("t") == "s" else x.text)
+        a = (v.get("A") or "").strip().rstrip("*")  # (Maine and Nebraska: "ME*", "NE*")
+        if len(a) == 2 and a.isupper() and v.get("D"):
+            n = lambda k: int(float(v.get(k) or 0))  # noqa: E731
+            out[a] = {"dem20": n("D"), "rep20": n("E"), "total20": n("G"), "ev20": n("B") + n("C"),
+                      "ev_dem20": n("B"), "ev_rep20": n("C")}
+    assert len(out) == 51, len(out)
+    assert sum(v["ev20"] for v in out.values()) == 538
+    assert sum(v["ev_dem20"] for v in out.values()) == 306, "2020: Biden 306 electoral votes"
+    return out
+
+
+def add_2020():
+    """Add the 2020 fields to the existing states.geojson (shapes and every other field unchanged)."""
+    path = OUT / "states.geojson"
+    fc = json.loads(path.read_text())
+    r20 = fec_results_2020()
+    for f in fc["features"]:
+        f["properties"].update(r20[f["properties"]["abbr"]])
+    path.write_text(json.dumps(fc, separators=(",", ":")))
+    print(f"added 2020 results to {path}")
+
+
+VAP_KEYS = ("vap", "white", "hisp", "black", "asian", "native", "pacific")
+
+
+def state_vap(code):
+    """{vap, white, ...} statewide, summed from the state's demographics.json ({} where it has none)."""
+    f = WEB / code / "demographics.json"
+    if not f.exists():
+        return {}
+    d = json.loads(f.read_text())
+    return {k: int(sum(d[k])) for k in VAP_KEYS}
+
+
+def add_vap():
+    """Add each state's voting-age population by group to the existing states.geojson (nothing else changes)."""
+    path = OUT / "states.geojson"
+    fc = json.loads(path.read_text())
+    missing = []
+    for f in fc["features"]:
+        v = state_vap(f["properties"]["abbr"])
+        if not v:
+            missing.append(f["properties"]["abbr"])
+        f["properties"].update(v)
+    path.write_text(json.dumps(fc, separators=(",", ":")))
+    print(f"added voting-age population to {path}; no demographics.json for: {missing or 'none'}")
+
+
 def house_districts(code):
     """Enacted U.S. House districts of a built state, dissolved from its precinct tiles."""
     p = json.loads((WEB / code / "precincts.json").read_text())
@@ -89,9 +157,45 @@ def house_districts(code):
     return d
 
 
+def state_outline(code):
+    """A state's outline from its own precinct shapes (user, 2026-12-14: so neighboring states line up with the open
+    state's precincts), closed and simplified like the House districts."""
+    g = gpd.read_file(ROOT / "data/build" / code / "tiles_precincts.geojsonl")
+    u = g.geometry.make_valid().buffer(0).union_all()
+    return u.buffer(0.0003).buffer(-0.0003).simplify(0.0003, preserve_topology=True)
+
+
+def add_outlines():
+    """Each built state's outline from its precincts (cached in data/build/state_outlines.geojson), served as map
+    tiles: data/US/states.pmtiles, layer "states", feature id = state FIPS, property abbr (user, 2026-12-14: tiles,
+    so the detail loads only where and when needed; one file of every outline was 16 MB). states.geojson keeps the
+    Census shapes and every number; the map draws the states from the tiles."""
+    import shutil
+    import subprocess
+    cache = ROOT / "data/build/state_outlines.geojson"
+    fc = json.loads(cache.read_text()) if cache.exists() else {"type": "FeatureCollection", "features": []}
+    have = {f["properties"]["abbr"] for f in fc["features"]}
+    for f in json.loads((OUT / "states.geojson").read_text())["features"]:
+        code = f["properties"]["abbr"]
+        if code in have:
+            continue
+        built = (ROOT / "data/build" / code / "tiles_precincts.geojsonl").exists()
+        geom = json.loads(gpd.GeoSeries([state_outline(code)]).to_json())["features"][0]["geometry"] if built \
+            else f["geometry"]  # (no build: the Census shape)
+        fc["features"].append({"type": "Feature", "properties": {"abbr": code, "fips": f["id"]}, "geometry": geom})
+        print(f"{code}: outline {'from precincts' if built else '(Census)'}", flush=True)
+    cache.write_text(json.dumps(fc))
+    tip = shutil.which("tippecanoe") or str(Path.home() / ".local/bin/tippecanoe")
+    subprocess.run([tip, "-o", str(OUT / "states.pmtiles"), "--force", "-l", "states", "-Z", "0", "-z", "12",
+                    "--use-attribute-for-id=fips", "--detect-shared-borders", "--no-feature-limit",
+                    "--no-tile-size-limit", "--no-tiny-polygon-reduction", "--quiet", str(cache)], check=True)
+    print(f"wrote {OUT / 'states.pmtiles'} ({(OUT / 'states.pmtiles').stat().st_size / 1e6:.1f} MB)")
+
+
 def main():
     fetch()
     res = fec_results()
+    r20 = fec_results_2020()
     st = gpd.read_file(f"zip://{RAW / 'cb_2024_us_state_20m.zip'}").to_crs(4326)
     st = st[st["STUSPS"].isin(res.keys())].copy()
     built = sorted(c.name for c in WEB.iterdir() if (c / "precincts.json").exists())
@@ -99,12 +203,13 @@ def main():
     feats = []
     for _, r in st.sort_values("STUSPS").iterrows():
         fips = int(r["STATEFP"])
-        props = {"abbr": r["STUSPS"], "name": r["NAME"], "fips": fips, **res[r["STUSPS"]],
+        props = {"abbr": r["STUSPS"], "name": r["NAME"], "fips": fips, **res[r["STUSPS"]], **r20[r["STUSPS"]], **state_vap(r["STUSPS"]),
                  "built": r["STUSPS"] in built}
         feats.append({"type": "Feature", "id": fips, "properties": props,
                       "geometry": json.loads(gpd.GeoSeries([r.geometry]).to_json())["features"][0]["geometry"]})
     OUT.mkdir(parents=True, exist_ok=True)
     write(OUT / "states.geojson", {"type": "FeatureCollection", "features": feats})
+    add_outlines()
     parts = [d for d in (house_districts(c) for c in built) if d is not None]
     hfeats = []
     for d in parts:
@@ -132,4 +237,13 @@ def write(path, obj):
 
 
 if __name__ == "__main__":
-    main()
+    import sys
+    if "--outlines" in sys.argv[1:]:
+        add_outlines()
+    elif "--add-2020" in sys.argv[1:] or "--add-vap" in sys.argv[1:]:
+        if "--add-2020" in sys.argv[1:]:
+            add_2020()
+        if "--add-vap" in sys.argv[1:]:
+            add_vap()
+    else:
+        main()

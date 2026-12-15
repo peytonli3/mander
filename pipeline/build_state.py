@@ -1328,6 +1328,52 @@ def _add_link(edges, index, p, q, geom, geoms, kinds, kind):
     return True
 
 
+def water_crossings(over, geoms, tree, connected):
+    """Road crossings over open water: `over` are the road pieces over open water (LineStrings, metres), `geoms` the
+    units' shapes and `tree` their STRtree. The pieces form a small network (segment ends within 1 cm are one point);
+    a crossing is the shortest path through it from a road end within 5 m of one unit to a road end at another unit
+    that isn't `connected(p, q)` yet, at least 30 m long and fairly direct (at most 1.6 x the straight distance + 50 m,
+    so a road wandering along a shore doesn't count). Returns [(p, q, line)], the shortest per pair and network piece.
+    (Shared by the build and pipeline/add_bridges.py, 2026-12-10.)"""
+    import networkx as nx
+    chains = shapely.get_parts(shapely.line_merge(shapely.union_all(over))) if len(over) else []
+    G = nx.Graph()
+    key = lambda c: (round(float(c[0]), 2), round(float(c[1]), 2))  # noqa: E731
+    for c in chains:
+        xy = shapely.get_coordinates(c)
+        for a_, b_ in zip(xy[:-1], xy[1:]):
+            ka, kb = key(a_), key(b_)
+            if ka != kb:
+                G.add_edge(ka, kb, w=float(np.hypot(*(b_ - a_))))
+    unit_at = {}
+    for nd in G.nodes:
+        if G.degree(nd) == 1:  # a road end
+            pt = shapely.Point(nd)
+            hit = tree.query(pt, predicate="dwithin", distance=5.0)
+            if len(hit):
+                unit_at[nd] = int(hit[np.argmin(shapely.distance(geoms[hit], pt))])
+    cands = []
+    for comp in nx.connected_components(G):
+        ends = [nd for nd in comp if nd in unit_at]
+        best = {}
+        for i, na in enumerate(ends):
+            dist, path = nx.single_source_dijkstra(G, na, weight="w")
+            for nb in ends[i + 1:]:
+                p, q = unit_at[na], unit_at[nb]
+                if p == q or nb not in dist:
+                    continue
+                straight = float(np.hypot(na[0] - nb[0], na[1] - nb[1]))
+                if dist[nb] < 30.0 or dist[nb] > 1.6 * straight + 50.0:
+                    continue  # too short, or a road wandering along a shore
+                if connected(p, q):
+                    continue
+                k = (min(p, q), max(p, q))
+                if k not in best or dist[nb] < best[k][0]:
+                    best[k] = (dist[nb], shapely.LineString(path[nb]))
+        cands += [(p, q, line) for (p, q), (_, line) in best.items()]
+    return cands
+
+
 def add_bridges(prec, edges, roads, geoms_out, kinds, log):
     """Bridges and tunnels over open water: each road (TIGER, any class) is cut where it leaves every precinct's land
     and owned water; a piece that runs fairly directly from one precinct to another that isn't already its neighbor
@@ -1361,28 +1407,12 @@ def add_bridges(prec, edges, roads, geoms_out, kinds, log):
             if len(near):
                 seg = shapely.difference(seg, shapely.union_all(shapely.buffer(geoms[near], 1.0)))
             over += [pc for pc in shapely.get_parts(seg) if pc.geom_type == "LineString" and not pc.is_empty]
-    # the road files split a bridge into several segments, some ending mid-span: join the over-water parts into
-    # continuous chains first
-    chains = shapely.get_parts(shapely.line_merge(shapely.union_all(over))) if over else []
-    cands = []
-    for piece in chains:
-        if True:
-            if piece.length < 30.0:
-                continue
-            (x0, y0), (x1, y1) = shapely.get_coordinates(piece)[[0, -1]]
-            ends = []
-            for x, y in ((x0, y0), (x1, y1)):
-                pt = shapely.Point(x, y)
-                hit = tree.query(pt, predicate="dwithin", distance=5.0)
-                ends.append(int(hit[np.argmin(shapely.distance(geoms[hit], pt))]) if len(hit) else -1)
-            p, q = ends
-            straight = float(np.hypot(x1 - x0, y1 - y0))
-            if p < 0 or q < 0 or p == q or piece.length > 1.6 * straight + 50.0:
-                continue  # a dead end in the water, a loop, or a road wandering along a shore
-            k = index.get((min(p, q), max(p, q)))
-            if k is not None and k not in kinds:
-                continue  # already neighbors
-            cands.append((p, q, piece))
+    # the road files split a bridge into several segments, some ending mid-span, and several roads can meet over the
+    # water (decks, directions, ramps): a crossing is a path through the over-water pieces between two road ends
+    def connected(p, q):
+        k = index.get((min(p, q), max(p, q)))
+        return k is not None and k not in kinds  # already neighbors (a link found earlier can still be replaced)
+    cands = water_crossings(over, geoms, tree, connected)
     if not cands:
         log("bridges and tunnels: none over open water")
         return edges
@@ -1746,6 +1776,11 @@ def read_baf(path, member=None):
     df["block"] = df.block.str.strip()
     df["district"] = df.district.str.strip()
     df = df[~df.district.str.fullmatch(r"Z+")]
+    if df.district.str.fullmatch(r"\d*[1-9]\d*[A-Z]").any():
+        # nested halves (Minnesota House: "01A", "01B", ..., "67B"): numbered in order, 1A -> 1, 1B -> 2, 2A -> 3, ...
+        codes = sorted(df.district.unique(), key=lambda c: (int(re.match(r"\d+", c).group()), c))
+        df["district"] = df.district.map({c: i + 1 for i, c in enumerate(codes)})
+        return df.reset_index(drop=True)
     # numeric district codes, possibly with a letter prefix (Massachusetts Senate: "D01".."D40")
     # letter codes (Alaska Senate: "00A".."00T") become 1..26
     num = df.district.str.extract(r"(\d+)$", expand=False)

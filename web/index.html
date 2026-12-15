@@ -49,6 +49,7 @@
                 <button type="button" role="radio" data-margin="0.05">+10</button>
                 <button type="button" role="radio" data-margin="0.075">+15</button>
                 <button type="button" role="radio" data-margin="0.1">+20</button>
+                <button type="button" role="radio" data-margin="9" hidden title="Trial: the best chance of holding the majority and the supermajority">Power</button>
               </div>
             </div>
             <div id="county-controls">
@@ -97,9 +98,9 @@
             aria-label="About auto-clean" data-tip="After each stroke, a detached piece of one or two precincts joins the neighboring district it borders most (population balance is not considered). Undo reverts it with the stroke."></span></label>
           <h2 class="sub-h">Color by</h2>
           <div class="seg small" id="draw-color">
-            <button type="button" role="radio" data-color="district">District</button>
-            <button type="button" role="radio" data-color="partisan">Harris share by district</button>
-            <button type="button" role="radio" data-color="precinct">By precinct</button>
+            <button type="button" role="radio" data-color="district" title="Each district in its own color">Districts</button>
+            <button type="button" role="radio" data-color="partisan" title="Each district colored by its total for what &quot;Shown&quot; picks (votes or a group&#39;s share)">District totals</button>
+            <button type="button" role="radio" data-color="precinct" title="Each precinct colored by what &quot;Shown&quot; picks">Precinct totals</button>
           </div>
           <div class="seg small draw-actions">
             <button type="button" id="undo">Undo</button>
@@ -107,6 +108,7 @@
             <button type="button" id="share-link">Copy link</button>
             <button type="button" id="save-json">Save file</button>
             <button type="button" id="load-json">Load file</button>
+            <button type="button" id="export-plan" aria-haspopup="dialog">Export</button>
             <button type="button" id="submit-plan" hidden>Submit to site</button>
             <input type="file" id="load-file" accept=".json,application/json" hidden />
           </div>
@@ -147,6 +149,11 @@
           <div id="summary"></div>
         </section>
 
+        <section id="districts-section" hidden>
+          <h2><span>Districts</span></h2>
+          <div id="district-list"></div>
+        </section>
+
 
         <section id="hist-bottom" hidden></section>
 
@@ -158,9 +165,9 @@
         <div id="float-body">
           <div id="election-section" hidden>
             <h2>
-              <span><label for="election">Votes shown</label>
-                <span class="info" tabindex="0" role="button" aria-label="About the votes shown"
-                  data-tip="Which election colors the map, hovers and seat counts. The metrics, random plans and optimized maps always use the 2024 presidential result."></span></span>
+              <span><label for="election">Shown</label>
+                <span class="info" tabindex="0" role="button" aria-label="About what is shown"
+                  data-tip="Which election colors the map, hovers and seat counts; a group&#39;s share of the voting-age population (Census 2020) to color the map by; or the 2020 → 2024 swing (the shift in margin; votes and seats stay 2024). The metrics, random plans and optimized maps always use the 2024 presidential result, and the optimizer ignores race."></span></span>
             </h2>
             <select id="election" aria-label="Election shown"></select>
           </div>
@@ -188,5 +195,12 @@
       </div>
     </div>
     <script type="module" src="/src/main.ts"></script>
-  </body>
+    <div id="export-dialog" class="modal-backdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="export-title">
+      <h2 id="export-title">Export plan</h2>
+      <div id="export-menu" class="export-menu"></div>
+      <div class="modal-actions"><button type="button" id="export-cancel">Cancel</button></div>
+    </div>
+  </div>
+</body>
 </html>

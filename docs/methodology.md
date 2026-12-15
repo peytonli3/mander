@@ -8,6 +8,14 @@ page; tooltips on the site stay short and point here.
 - **Votes:** 2024 presidential results by precinct (Harris and Trump; other candidates count only in vote totals).
   Partisan figures use the two-party share, Harris ÷ (Harris + Trump). Other elections (e.g. 2026 U.S. Senate) are
   data views only: they recolor the map but never change which maps are found or chosen.
+  *2026-12-14:* the 2024 votes in every state but California, DC and Louisiana (no file) switched to the Redistricting
+  Data Hub's block-level results (each precinct's official count split over its blocks by voting-age population minus
+  prisoners), added to the unit holding each block. Shapes are unchanged. Statewide totals now match the FEC count
+  within 0.08% in every state (South Dakota's previous votes were 20% short). Random-map statistics were recomputed and
+  every saved map re-scored on the new votes; no new search was run. Where re-scoring changed a shown map's seats, the
+  cause was either the votes (the same map now wins one more or one fewer seat: 13 live settings, all U.S. House) or a
+  different map on file now scoring best under the current rules (NC Senate and House, UT and WA U.S. House).
+  Details per state: DATA_SOURCES.md.
 - **Population:** 2020 Census, by block.
 - **Precincts:** each precinct is rebuilt from the Census blocks inside it, so precincts tile the land exactly.
   Blocks that are partly water keep only their land (water from the USGS National Hydrography Dataset: lakes, ponds, reservoirs, rivers, bays, estuaries and the sea; marshes and tidal flats count as land, as in the Census). *(Rules below as of the 2026-12-01
@@ -31,6 +39,18 @@ page; tooltips on the site stay short and point here.
   go to a neighboring precinct in that district (no people move). A precinct with residents on both sides of an
   enacted line is split along it, into units with exact populations and votes shared by population, so every
   enacted district is drawn exactly as enacted. No special connections are made for enacted plans, and they are not adjusted: a piece of an enacted district cut off from the rest under this site's rules (an island across a lake) stays cut off, and the district counts as not contiguous here.
+  *2026-12-14 (trial statehouse maps, all 36 states):* split units redone with the leftover-part rule (a part with
+  residents stays with its residents' district; an empty part goes to the district it overlaps most, or to the
+  touching unit of that district with the longest border; zero-area parts dropped). Three faults in how pieces were
+  joined to their neighbors were fixed after the user saw gaps and short stray district lines in Illinois: a split
+  unit's old neighbor links were re-pointed only among the pieces cut in the same run (pieces cut again for a second
+  chamber kept links to units they no longer touched); borders between new pieces and their neighbors had no drawn
+  line (gaps up to 17 km); and only the latest chamber's cuts were redrawn. Now every link is re-pointed among every
+  generation of pieces (or, where the part holding the border moved to another unit, to its unit's longest real
+  border), every touching pair around a cut gets a line, and all cuts are redrawn. A line drawn across water whose units were cut since is re-pointed to the pieces along it, or dropped when no piece is across the water any more. Each state is checked: every line
+  on its two units' shared border, every touching pair around a cut drawn, no link between units that don't touch.
+  Units and populations came out identical in every state, so the statehouse random maps were kept. The wrong links
+  had also counted some non-touching units as neighbors for the random maps and the optimizer.
 - Sources per state: `DATA_SOURCES.md`.
 
 ## The rules every map follows
@@ -109,35 +129,32 @@ page; tooltips on the site stay short and point here.
   never stop counting, so no district can be parked just outside a fixed range (the earlier score looked only at
   ±6 points, in 1-point steps, and the searches put districts at about 44% to dodge it). It is computed exactly:
   seats change only where a district crosses 50%, so the area between those points has a closed form.
-- **Average random map** (internally "typical"; since 2026-12-05; also ≥ 40%, also with a county-following version): district margins shaped like
-  the state's random maps. Sort each map's districts by Democratic share; the target is the random maps' average
-  sorted shares (the average most-Republican district, the average second-most, and so on). The score is minus
-  w × the squared distance between the map's sorted shares and that target (equivalently, the map whose margins are
-  closest on average to every random map's), plus the same tie-breakers. A squared share distance has no seat-like
-  unit, so w is set per state: 1 ÷ the random maps' own average squared distance, so an average random map scores
-  −1 and a perfect match 0. Each state thus gets its own bell-shaped spread of safe and close seats. The target and
-  w are stored in the output's metadata (`typical`). "Divided according to votes" stays the evenly spaced,
-  proportional one. The score is close to the Duke group's "Gerrymandering Index" (Bangia, Herschlag, Mattingly
-  et al., used for North Carolina and Wisconsin): the same squared distance from the ensemble's mean sorted shares,
-  without the square root.
-- **Vote-matched random map** (internally "symmetric"; since 2026-12-10, replacing the Balanced random map of
-  2026-12-09; also ≥ 40%, also with a county-following version): the random maps' spread of safe and close seats,
-  placed so that seats match votes at the 2024 result. The target is built in four steps.
-  1. **Base profile:** the Average random map target μ made symmetric, t_k = ½·[μ_k + (2m − μ_{n+1−k})], where m is
-     the random maps' average district share, which no map can change. This removes the lean that political
-     geography gives random maps (Chen & Rodden 2013, "Unintentional Gerrymandering").
-  2. **Tipping share t\*:** the value of t at fractional rank n·(1 − V), with V the statewide two-party vote, so
-     that n·V districts lie above it (proportional seats).
-  3. **Placement:** t\* is put at 50%.
-     - The majority's districts are stretched around it, x = 50% + b·(t − t\*).
-     - The minority's districts are compressed by the same factor, x = 50% + (t − t\*)/b.
-     - b is solved so the average stays m.
-     - The effect: the majority is packed, and the minority wins its seats more narrowly.
-     - A rigid minority side (only the majority stretched) was considered. It keeps the minority's seats safer but
-       packs the majority harder (New York to 94%).
-  4. **Hard bounds:** the target is clipped, after b is solved, to the most extreme districts any map could have.
-     Those are one district's population filled with the most Republican precincts, and one filled with the most
-     Democratic precincts (the last precinct in part, contiguity ignored).
+- **Highly competitive, with balanced seats** (since 2026-12-12): each district with a two-party share of 45–55% earns
+  credit: full credit within 1 point of margin of a tie (49.5–50.5%), falling linearly to half at the edge of the
+  range, so the search doesn't chase exact ties. Minus 1 × |the map's Democratic seats − the Symmetric
+  random map's target seats|, both counted at the 2024 vote with the site's seat curve (0.2 points: a district at 50%
+  counts half), so a seat off target costs as much as one fully competitive district (two at the edge of the range) and close districts
+  split between the parties. (Weight 1 after trying 0.5 and 2 the same day. First set at weight 0.5 with seats counted across uniform swings as for
+  the Symmetric random map: near-ties then all leaned one way, e.g. Wisconsin 7 of 8 Democratic at the 2024 vote
+  against a target of 4. Most competitive is the one fair setting scored at the 2024 vote alone.) Before 2026-12-12 there was no seat term and credit peaked only
+  at exactly 50%: which party won the close seats was left to chance, and the best maps' seats looked like
+  gerrymanders in several states (Pennsylvania 2 of 17 Democratic, North Carolina 11 of 14).
+- **Average random map** (internally "typical"; 2026-12-05 to 2026-12-12, dropped by the user's choice: it gave the
+  same seats as the Symmetric random map in 36 of 44 states). Its target, the random maps' average sorted district
+  shares, is still computed (`typical` in the metadata), and the Symmetric target is built from it: sort each map's
+  districts by Democratic share; the target is the random maps' average sorted shares. The Random plans view shows
+  the typical percentages directly. The scoring form (minus w × the squared distance to a sorted-share target, w set
+  so an average random map scores −1) is close to the Duke group's "Gerrymandering Index" (Bangia, Herschlag,
+  Mattingly et al.) without the square root, and lives on in the Symmetric random map.
+- **Symmetric random map** (internally "symmetric"; since 2026-12-11, replacing the Vote-matched random map of
+  2026-12-10 and the Balanced random map of 2026-12-09; also ≥ 40%, also with a county-following version): the
+  random maps' spread of safe and close seats, made symmetric between the parties.
+  - **Target:** the Average random map target μ made symmetric, t_k = ½·[μ_k + (2m − μ_{n+1−k})], where m is the
+    random maps' average district share, which no map can change. This removes the lean that political geography
+    gives random maps (Chen & Rodden 2013, "Unintentional Gerrymandering"), so either party would win the same
+    seats from the same share of the vote. The target is clipped to the most extreme districts any map could have:
+    one district's population filled with the most Republican precincts, and one filled with the most Democratic
+    precincts (the last precinct in part, contiguity ignored).
   - **Score:** two terms, plus the same tie-breakers.
     - **Shape:** minus w × the squared distance between the map's sorted shares and the target. w is 1 ÷ the
       random maps' average squared distance to the target, so a typical random map scores −1.
@@ -146,25 +163,34 @@ page; tooltips on the site stay short and point here.
       scale). A 1-seat gap therefore costs as much as a typical random map's whole-shape distance.
     - **Why both:** the shape term alone can't tell a district at 49% from one at 51%. Tennessee's map matched the
       target's shape but won 1 seat instead of 3.
-    - The target, t\*, b, the bounds, the expected seats and the seat weight are stored in the metadata (`symmetric`).
-  - **What it gives up:**
-    - It is anchored at the actual vote, not at 50–50, so it is not symmetric. The minority gets more than half the
-      seats at an even vote (Ohio Democrats about 9 of 15), a hypothetical election in lopsided states.
-    - The minority's seats are narrow, so they swing quickly both ways.
-    - The majority's safest districts are packed.
-  - **Status:** our own construction. It combines a proportionality anchor (as in Ohio's constitution) with the
-    shape of the neutral ensemble.
-    - The literature's partisan-bias standard (King & Browning 1987; Gelman & King 1994; Katz, King & Rosenblatt
-      2020) anchors at 50–50 instead. Anchoring there keeps the random maps' winner's bonus in lopsided states
-      (California about 40 of 52 Democratic seats at 60% of the vote, against 31 proportional).
-    - Ensemble authors (Duchin, "Gerrymandering metrics: how to measure? What's the baseline?") treat the neutral
-      ensemble as the baseline as it is.
+    - The target, the bounds, the expected seats and the seat weight are stored in the metadata (`symmetric`).
+  - **Standard:** partisan symmetry (King & Browning 1987; Gelman & King 1994; Katz, King & Rosenblatt 2020),
+    applied to the neutral ensemble's shape.
+  - **What it gives up:** lopsided states keep the random maps' winner's bonus (California about 40 of 52
+    Democratic seats at 60% of the vote, against 31 proportional; Massachusetts 9 of 9 at 63%). Both parties get it
+    where they are strong, so it roughly cancels nationally: summed over all states, the targets give about 210
+    Democratic seats at the 2024 vote (49.25% two-party), 219 at a uniform swing to 50–50, and 245 at a swing the
+    size of 2020's.
+  - **Replaced rules:**
+    - Vote-matched (2026-12-10): the same shape, placed so seats matched votes at the 2024 result (the tipping
+      district at 50%, the majority's districts stretched, the minority's compressed toward 50%). Summed nationally
+      it leaned to Democrats (227 seats at 50–50) and was steep (257 at a 2020-sized swing), because the minority's
+      seats sat near 50%.
+    - Balanced (2026-12-09): symmetric at 50–50, moved halfway to proportional by statewide margin.
+  - **Alternatives tested (North Carolina, 2026-12-11), not adopted:**
+    - *Most overlap with the random maps* (residents kept together or apart as most random maps do): the 1,000
+      random maps span only 91.8–93.1%, compact gerrymanders pass (a Democratic 8-seat map at the 84th percentile,
+      a Republican 3-seat map at the 68th), and the best maps found give 4 to 6 seats.
+    - *Partisan dislocation* (Eubank & Rodden 2020; each precinct's district share against its average over the
+      random maps): flags most gerrymanders, compact ones included, but some county-following Democratic 8-seat
+      maps pass (up to the 80th percentile, also scored per party), and the least-dislocated random maps give 4 to 7
+      seats. Small moves in close districts decide seats but barely change the average.
 - **Every map competes for every fair setting** (since 2026-12-10): each fair setting picks from all maps on file
   that meet its compactness level (and county-split cap), whatever setting they were found for. A gerrymander
   search for a given margin, for example, often finds the best Highly competitive or Proportional map. Each fair
   setting's searches also start from the one or two maps on file that score best for it, besides random plans.
-- **Alternatives for fair maps:** each fair setting (Proportional, Highly competitive, Average and Vote-matched
-  random map, plain and county) keeps up to 5 maps: the best, then the next best that are clearly different (at
+- **Alternatives for fair maps:** each fair setting (Proportional, Highly competitive, Symmetric random map,
+  plain and county) keeps up to 5 maps: the best, then the next best that are clearly different (at
   least 15% of residents in another district from every map kept), nearly as compact (at least 85% of the best's
   average compactness), and close in fair score. The score gap allowed below the best is 0.5 for Highly
   competitive, 0.1 for Proportional, and 0.25 for both random-map settings (on their scale an average random map
@@ -273,6 +299,33 @@ check (`pipeline/parity.py`) confirms all three give the same scores.
   weighted Voronoi starts, then scheduler rounds (mostly from random plans at first), a full polish and population
   equalizing.
 
+## Power gerrymanders (trial: NC Senate and House)
+
+*2026-12-14 (user):* a state legislature gerrymander aims at power, not a seat count: a +15 majority that almost
+surely holds is worth more than a supermajority by half a point. In trial, chambers with a supermajority set
+(states.py; NC: the veto override, 3/5) get a "Power" seat setting beside In reach .. +20, for each party, county
+setting and compactness level.
+
+- **Score:** 1 x P(majority) + 0.5 x P(supermajority) + 0.5 x P(blocking the other party's supermajority). NC Senate
+  (50): 26 / 30 / 21 seats; NC House (120): 61 / 72 / 49 (blocking = seats - supermajority + 1).
+- **Chances** over two layers: a statewide swing (Student's t, 4 df, scale 0.05 share = 10 margin points, the site's
+  expected-seat curve; 64 equally likely points) and, on top, each district's own shift, independent and normal with
+  sd 0.055 share = 11 margin points (user's choice; Gelman & King 1990, JASA, state legislative districts in OH, CT
+  and WI: about 0.19-0.22 on the logit scale from one election to the next). A district at +15 then holds with
+  about 90% chance.
+- **Search:** the Rust mander objective's goal "power" approximates the seats held as normal (continuity correction)
+  at each swing point; selection uses the same formula, so the choice matches what the search climbed, and the site
+  shows exact chances (Poisson-binomial). Each party x county setting runs one search per start, sweeping the
+  compactness levels: the served gerrymanders at no compactness level (one per seat setting) plus the party's most
+  favorable random plans (ignoring counties) or the county-following compact map (county mode). Every map on file
+  competes.
+- **Ranking, like +5..+20** (user, 2026-12-14): the score in seat units (x the chamber's seats) plus the tie-breakers
+  every setting shares (compactness, detached pieces), one straight sum. Times seats, one extra safe seat is worth
+  about 1-6 on NC's maps in both chambers (R maps 0.9-2.3, D maps 1.8-5.7), so compactness trades against safety at
+  about the seat settings' rate, the same in a small chamber as a large one. Each chosen map gets the same final
+  tidy-up as the seat settings (the power score in place of the seat score), and alternatives follow the same rule.
+- **U.S. House** keeps the seat settings unchanged (user).
+
 ## Submitted maps
 
 - Maps drawn on the site can be submitted. A map is kept if it becomes the site's map (best or alternative) in some
@@ -319,9 +372,53 @@ check (`pipeline/parity.py`) confirms all three give the same scores.
 
 ## Other elections on the map
 
-- Results are mapped from their own precincts to the site's through Census blocks, by population. Votes reported
+- Results are mapped from their own precincts to the site's through Census blocks, by population (the 2020
+  presidential results come already split over blocks by the Redistricting Data Hub, by voting-age population
+  without prisons). Votes reported
   only for a county or an early-voting site are shared over its precincts with a uniform shift that keeps the
   reported totals exact.
+- The national screen can show 2020 instead of 2024: statewide totals and the Electoral College use 2020's own
+  results and electoral votes; districts, precincts and counties use the 2020 results on each state's precincts.
+  Every map stays the same and is still chosen on 2024.
+- **Swing map 2020 → 2024** ("Shown" menu, states with 2020 results and the national screen): each district, county
+  or precinct colored by its shift in two-party margin from 2020 to 2024 (Democratic minus Republican, points;
+  full red or blue at 15 points or more, gray at none). Hovers add the shift; votes, seats and metrics stay 2024,
+  and the uniform swing slider is hidden. Precincts with few votes are shown as they are, so small ones can
+  look extreme. On the national screen, the House districts of states without precinct data have no 2020 results
+  and show gray (at-large states use their statewide shift).
+- **Closest races** (national screen, House view): the closest seats of the maps shown, at the election shown and the
+  swing set (2024 votes on the swing map): up to 10 a side with a two-party share between 45% and 55%, ordered from
+  the Democrats' safest of them to the Republicans' safest. The tipping point is the seat that gives a party its
+  majority (218th of 435 by Democratic share), marked in the list and named above it with its margin.
+- **State shapes** (2026-12-14): every state is drawn from the outline of its own precincts (merged, gaps closed and simplified at 0.0003°, ~30 m), served as map tiles (data/US/states.pmtiles), so neighboring states line up with the open state's precincts; the Census 1:20,000,000 shapes are no longer drawn.
+- **Export** (Draw tab, 2026-12-14): block assignment CSV (every 2020 block by its interior point's unit), precinct CSV, and GeoJSON, shapefile and KML of the districts merged from the units' shapes (simplified to about 10 m).
+- **Metrics table** (user, 2026-12-14): the majority-minority, "Seats, near-ties split" and "Partisan bias at 50%" rows removed (efficiency gap and mean–median kept as the fairness measures); the optimized column is headed by its setting alone ("R gerrymander").
+- **Gerrymander seat line** (2026-12-14, display only; the ranking is unchanged): +5..+20 now read "9 D seats won by
+  10+ points", counting whole districts with at least that margin (one won by 9.9 is left out); In reach reads
+  "10.98 D seats expected in a 10-point better year". Both replaced "seats past the line in a N-point worse/better
+  year".
+- **Districts list** (state view, 2026-12-13): the left panel lists every district of the map shown (enacted, random,
+  optimized or the user's drawing) in numerical order with its two-party margin at the race and swing shown, black text
+  on white with the margin in bold party blue or red (user's choice over map-color shading); on the swing map, each
+  district's 2020 → 2024 shift, colored the same way. Districts with no votes
+  yet show a dash. Hovering a row lights the district on the map (no popup). Legislative chambers scroll in a
+  fixed-height box. The state subtitle now names the race shown ("2020 presidential results"); it had read 2024 for
+  every race.
+- With a race after 2024 shown (North Carolina's 2026 Senate race), district hovers inside the state add the shift in
+  margin from the 2024 presidential race to it ("Shift President 2024 → Senate 2026").
+
+## Racial data (display only)
+
+- The map can be colored by a group's share of the voting-age population (Census 2020), and hovers list each group over 5% of
+  the voting-age population, largest first (the group the map is colored by always first, in bold). Non-Hispanic white can be
+  picked for the coloring too. The national screen offers the same coloring and hovers for states, districts, counties
+  and precincts. The metrics table counts majority-minority districts for each map: districts where one minority group is
+  over half the voting-age population (with the count per group), and districts where the non-white population (everyone but non-Hispanic whites)
+  is, with percentiles among the random plans.
+- People reporting a minority race and white count in that minority, the Justice Department's rule for Voting Rights
+  Act work. Voting-age population, not citizen voting-age population.
+- None of the maps use it: the optimizer, the random plans and the ranking ignore race. The counts describe a map;
+  they say nothing about what the Voting Rights Act requires in a state.
 
 ## Display only
 

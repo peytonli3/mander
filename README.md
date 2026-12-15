@@ -19,9 +19,9 @@ Methods are explained in [docs/methodology.md](docs/methodology.md), also shown 
 - **State view (View tab):** precinct results, and for each chamber the enacted plan, 1,000 random
   plans (ReCom ensembles, with percentile placement) and optimized plans: gerrymanders for either party
   (by seat margin, compactness floor, and with or without keeping counties mostly whole), the most compact
-  maps, and fair maps (Proportional, Highly competitive, Average random map, Vote-matched random map). The
-  two random-map settings aim for the seat-vote profile of the random plans. Vote-matched does so centered
-  on the actual vote, with the seat count matched to it. Each setting can have up to 5 clearly different
+  maps, and fair maps (Proportional, Highly competitive, Symmetric random map). Symmetric aims for the random plans' seat-vote
+  profile made symmetric between the parties, so both get the same winner's bonus; Highly competitive also aims
+  for its seat count. Each setting can have up to 5 clearly different
   near-optimal maps (the "1 of N" arrows); fair settings keep only those close to the best's score. Gerrymander margins run from "Any" through +5 to +20 points,
   plus "In reach": seats won or within 5 points, counted by win chance (75% in a 5-point better year,
   25% today), so barely-won seats count less than safe ones; ties go to seats actually won. Ties within a
@@ -35,7 +35,9 @@ Methods are explained in [docs/methodology.md](docs/methodology.md), also shown 
   plans and the metrics table stay on the 2024 presidential results.
 - **Draw tab:** paint precincts into districts (brush size, whole counties, right-click to pick a
   district, `[` `]` to cycle, undo/redo), with live population, deviation, Harris share and contiguity
-  warnings. Start from the enacted plan, a random plan, any optimized map, or blank. "Balance & polish"
+  warnings. Color by Districts (each its own color), District totals or Precinct totals; the last two follow the "Shown"
+  choice (any election on file, or a group's share of the voting-age population), as does the district table.
+  Start from the enacted plan, a random plan, any optimized map, or blank. "Balance & polish"
   runs a search in the browser (Web Worker) from your drawing: it balances population first (giving up a seat only
   as a fallback), then polishes compactness and removes small county splits. Drawings are saved in the browser
   automatically; share them as a link or a JSON file. On the local dev server, "Submit to site" saves a

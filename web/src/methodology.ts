@@ -1,5 +1,6 @@
-// Methodology page: renders docs/methodology.md (the single source for how maps are built and ranked).
-import md from "../../docs/methodology.md?raw";
+// Methodology page: renders docs/how-it-works.md, the explanation for visitors (docs/methodology.md is the full
+// record with history and is not served).
+import md from "../../docs/how-it-works.md?raw";
 import "./doc.css";
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");

@@ -74,12 +74,12 @@ def seed_plan(g, seats, ideal, tol, rng, label):
     from gerrychain import Graph
     from gerrychain.partition import recursive_tree_part
     graph = Graph.from_networkx(g)
-    for attempt in range(50):
+    for attempt in range(10):  # (user, 2026-12-14: 10 tries; no chain that ever succeeded needed more than 7)
         try:
             return recursive_tree_part(graph, range(1, seats + 1), ideal, "pop", tol, rng=rng)
         except RuntimeError:
             print(f"[{label}] seed attempt {attempt} failed; retrying", flush=True)
-    raise SystemExit(f"[{label}] could not build a seed plan")
+    return None  # the chain is dropped; the run keeps the chains that started (user, 2026-12-14)
 
 
 # ---------------------------------------------------------------- engines (one chain each)
@@ -98,6 +98,9 @@ def chain_gerrychain(job):
     rng = random.Random(seed)
     ideal = sum(d["pop"] for _, d in g.nodes(data=True)) / seats
     start = seed_plan(g, seats, ideal, tol, rng, label)
+    if start is None:
+        print(f"[{label}] chain {k} dropped: no seed plan in 10 attempts", flush=True)
+        return k, None
     graph = Graph.from_networkx(g)
     part = Partition(graph, start, {"population": Tally("pop", alias="population")})
     bipart = partial(bipartition_tree, allow_pair_reselection=True, max_attempts=2000, warn_attempts=10**9)
@@ -130,6 +133,9 @@ def chain_rust(job):
     total_pop = sum(d["pop"] for _, d in g.nodes(data=True))
     ideal = total_pop / seats
     start = seed_plan(g, seats, ideal, tol, rng, label)
+    if start is None:
+        print(f"[{label}] chain {k} dropped: no seed plan in 10 attempts", flush=True)
+        return k, None
     h = g.copy()
     nx.set_node_attributes(h, {i: int(start[i]) for i in h}, "seed")
     gpath, opath = Path(tmp) / f"graph_{k}.json", Path(tmp) / f"out_{k}.txt"
@@ -188,8 +194,16 @@ def run(code, chamber, engine, chains, out_dir, n_plans=None):
         with mp.get_context("fork").Pool(min(chains, os.cpu_count() or 1)) as pool:
             results = dict(pool.imap_unordered(fn, jobs))
     minutes = (time.time() - t0) / 60
-    plans = np.concatenate([results[k] for k in range(chains)])
-    chain_id = np.repeat(np.arange(chains), per_chain)
+    # a chain that never got a seed plan is dropped; the finished chains are kept (fewer plans, renumbered chains)
+    dropped = [k for k in range(chains) if results[k] is None]
+    kept = [k for k in range(chains) if results[k] is not None]
+    if not kept:
+        raise SystemExit(f"[{label}] no chain could build a seed plan")
+    if dropped:
+        print(f"[{label}] {len(dropped)} of {chains} chains dropped (no seed plan): {dropped}", flush=True)
+    plans = np.concatenate([results[k] for k in kept])
+    chain_id = np.repeat(np.arange(len(kept)), [per_chain[k] for k in kept])
+    chains_requested, chains, n_plans = chains, len(kept), len(plans)
     assert plans.shape == (n_plans, n) and (plans > 0).all()
 
     _, edges = load_graph(web, with_edges=True)
@@ -215,6 +229,7 @@ def run(code, chamber, engine, chains, out_dir, n_plans=None):
         "method": ("GerryChain ReCom" if engine == "gerrychain" else "RustReCom district-pairs-mst")
                   + " (contiguity + population tolerance only)",
         "chains": chains,
+        **({"chains_dropped": chains_requested - chains} if chains_requested != chains else {}),
         "seed": cfg["seed"],
         "burn_in": burn_in,
         "thin": thin,

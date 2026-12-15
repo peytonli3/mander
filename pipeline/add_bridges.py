@@ -3,7 +3,7 @@ already built, without rebuilding it.
 
     MANDER_BUILD_OUT=data/trial .venv/bin/python pipeline/add_bridges.py SC [--dry-run]
 
-Reads every TIGER road file in data/raw/<ST>/roads and applies the build's own bridge rule (build_state.add_bridges):
+Reads every TIGER road file in data/raw/<ST>/roads and applies the build's own bridge rule (build_state.water_crossings):
 the parts of roads over open water (in a built state: outside every precinct shape, since the shapes hold their owned
 water) whose two ends touch two different units that aren't connected yet, running fairly directly (length at most
 1.6 x the straight distance + 50 m, at least 30 m); crossings at one place (decks, directions, ramps) count once, the
@@ -20,7 +20,7 @@ import numpy as np
 import shapely
 
 sys.path.insert(0, str(Path(__file__).parent))
-from build_state import ROOT  # noqa: E402
+from build_state import ROOT, water_crossings  # noqa: E402
 from states import STATES  # noqa: E402
 
 
@@ -30,7 +30,10 @@ def main(code, dry=False):
     P = json.loads((out / "precincts.json").read_text())
     edges = json.loads((out / "graph.json").read_text())
     links = json.loads((out / "links.json").read_text()) if (out / "links.json").exists() else {}  # (older builds: none)
-    t = gpd.read_file(out / "tiles_precincts.geojsonl").set_index("pid").sort_index().to_crs(st["crs"])
+    tiles = out / "tiles_precincts.geojsonl"
+    if not tiles.exists():  # (live layout: the shapes are build files, in data/build/<ST>)
+        tiles = ROOT / "data/build" / code / "tiles_precincts.geojsonl"
+    t = gpd.read_file(tiles).set_index("pid").sort_index().to_crs(st["crs"])
     geoms = t.geometry.values
     tree = shapely.STRtree(geoms)
     have = {(min(a, b), max(a, b)) for a, b, _ in edges}
@@ -44,46 +47,7 @@ def main(code, dry=False):
     off = roads[~shapely.contains(land, roads)]
     over = [pc for g in off for pc in shapely.get_parts(shapely.difference(g, land))
             if pc.geom_type == "LineString" and not pc.is_empty]
-    chains = shapely.get_parts(shapely.line_merge(shapely.union_all(over))) if over else []
-    # the over-water pieces as a small network (their segments; ends within 1 cm are one point): a crossing is a path
-    # through it from a road end at one unit to a road end at another (several roads can meet mid-span -- decks,
-    # directions, joined halves -- which stops a plain line merge)
-    import networkx as nx
-    G = nx.Graph()
-    key = lambda c: (round(float(c[0]), 2), round(float(c[1]), 2))  # noqa: E731
-    for c in chains:
-        xy = shapely.get_coordinates(c)
-        for a_, b_ in zip(xy[:-1], xy[1:]):
-            ka, kb = key(a_), key(b_)
-            if ka != kb:
-                G.add_edge(ka, kb, w=float(np.hypot(*(b_ - a_))))
-    unit_at = {}
-    for nd in G.nodes:
-        if G.degree(nd) == 1:  # a road end
-            pt = shapely.Point(nd)
-            hit = tree.query(pt, predicate="dwithin", distance=5.0)
-            if len(hit):
-                unit_at[nd] = int(hit[np.argmin(shapely.distance(geoms[hit], pt))])
-    cands = []
-    for comp in nx.connected_components(G):
-        ends = [nd for nd in comp if nd in unit_at]
-        best = {}
-        for i, na in enumerate(ends):
-            dist, path = nx.single_source_dijkstra(G, na, weight="w")
-            for nb in ends[i + 1:]:
-                p, q = unit_at[na], unit_at[nb]
-                if p == q or nb not in dist:
-                    continue
-                straight = float(np.hypot(na[0] - nb[0], na[1] - nb[1]))
-                if dist[nb] < 30.0 or dist[nb] > 1.6 * straight + 50.0:
-                    continue  # too short, or a road wandering along a shore
-                if (min(p, q), max(p, q)) in have:
-                    continue  # already connected
-                k = (min(p, q), max(p, q))
-                if k not in best or dist[nb] < best[k][0]:
-                    best[k] = (dist[nb], shapely.LineString(path[nb]))
-        for (p, q), (_, line) in best.items():
-            cands.append((p, q, line))
+    cands = water_crossings(over, geoms, tree, lambda p, q: (min(p, q), max(p, q)) in have)
     if not cands:
         print(f"[{code}] no missing bridges")
         return

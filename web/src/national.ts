@@ -2,7 +2,8 @@
 // one universal setting (enacted, or an optimized kind with party, margin, compactness level and county mode).
 import type { Map as MLMap, AddLayerObject } from "maplibre-gl";
 import { dataUrl, getJSON, swingShares } from "./data";
-import { shareColorExpression } from "./colors";
+import { encodeShift, marginShift, shareColorExpression, swingColorExpression } from "./colors";
+import { type Demographics, type Group, demoRow, groupColorExpression, groupCount, loadDemographics } from "./demographics";
 import { findPlans, floorLevels, forgetOptimized, loadOptimized, optAssignment } from "./optimized";
 import { winProb } from "./metrics";
 import type { Optimized } from "./optimized";
@@ -18,6 +19,16 @@ export interface NatSetting {
 export const DEFAULT_NAT: NatSetting = { plan: "enacted", kind: "gerrymander", target: "rep", margin: 0, county: false, level: 0 };
 
 export type NatView = "house" | "precincts" | "counties";
+/** One House seat of the shown maps: its state, district number (0: at large) and two-party Democratic share. */
+export interface SeatRow { abbr: string; d: number; share: number }
+/** The presidential results the national view shows (user, 2026-12-10): 2024 (precincts.json, what every map is
+ *  scored on) or 2020 (each state's election_pres2020.json, display only). */
+export type NatYear = 2024 | 2020;
+let year: NatYear = 2024;
+let group: Group | null = null; // a group's share of the voting-age population colors the map (as inside a state)
+// the 2020 -> 2024 swing map (user, 2026-12-12): colored by each area's shift in margin; votes and seats stay 2024
+let swingMap = false;
+const fillColor = () => (swingMap ? swingColorExpression("v") : group ? groupColorExpression("v") : shareColorExpression("v")) as never;
 export const COARSE_ZOOM = 6; // below it: whole districts / counties; from it: precincts
 // the hovered district or county shows lighter (the basemap shows through), as states do when hovered
 // (0.82: as inside a state)
@@ -47,6 +58,10 @@ interface StateNat {
   coarse?: boolean; // whole-district / county shapes drawn below COARSE_ZOOM
   sw?: Float64Array; // precinct shares after the swing swAt (cached)
   swAt?: number;
+  v24: { dem: number[]; rep: number[] }; // 2024 votes (dem/rep above hold the shown year's)
+  v20?: { dem: number[]; rep: number[] } | null; // 2020 votes once read (null: the state has none, e.g. D.C.)
+  noYear?: boolean; // the shown year has no precinct results here: the state keeps its statewide fill
+  demo: Demographics | null; // voting-age population by group (display only)
 }
 
 const states = new Map<string, StateNat>();
@@ -56,11 +71,12 @@ async function load(abbr: string): Promise<StateNat | null> {
   const p = await getJSON<{ n: number; dem: number[]; rep: number[]; n_tile_edges?: number; county: string[];
     county_names?: Record<string, string>; geoid: string[]; unit_label?: string }>(dataUrl(abbr, "precincts.json")).catch(() => null);
   if (!p) return null;
-  const [graph, lake, enacted, opt] = await Promise.all([
+  const [graph, lake, enacted, opt, demo] = await Promise.all([
     getJSON<[number, number, number][]>(dataUrl(abbr, "graph.json")),
     getJSON<{ offset: number; pairs: [number, number][] }>(dataUrl(abbr, "lake_borders.json")).catch(() => ({ offset: 0, pairs: [] })),
     getJSON<Record<string, { seats: number; district: number[] | null }>>(dataUrl(abbr, "enacted.json")).catch(() => ({} as Record<string, { seats: number; district: number[] | null }>)),
     loadOptimized(abbr, "congress").catch(() => null),
+    loadDemographics(abbr),
   ]);
   // (no House chamber: an at-large state, one district -- except D.C., which has no voting seat: precincts only)
   const ch = enacted.congress ?? { seats: abbr === "DC" ? 0 : 1, district: null };
@@ -69,11 +85,22 @@ async function load(abbr: string): Promise<StateNat | null> {
   const ids: number[] = [];
   for (let i = 0; i < nTile; i++) { pairs.push([graph[i][0], graph[i][1]]); ids.push(i); }
   lake.pairs.forEach(([a, b], k) => { pairs.push([a, b]); ids.push(lake.offset + k); });
-  return { abbr, n: p.n, dem: p.dem, rep: p.rep, county: p.county, countyNames: p.county_names ?? {}, geoid: p.geoid,
+  return { abbr, n: p.n, dem: p.dem, rep: p.rep, v24: { dem: p.dem, rep: p.rep }, county: p.county, countyNames: p.county_names ?? {}, geoid: p.geoid,
     unit: p.unit_label ?? "precinct", nTile, pairs, ids, enacted: ch.district, opt, assign: null, note: "",
     seats: ch.seats, cut: new Uint8Array(pairs.length),
     coarseIndex: await getJSON<Record<string, string>>(dataUrl(abbr, "coarse/index.json")).catch(() => null),
-    countyIds: new Map() };
+    countyIds: new Map(), demo };
+}
+
+/** Point a state's votes at the shown year (reading its 2020 results the first time). */
+async function useYear(st: StateNat): Promise<void> {
+  if ((year === 2020 || swingMap) && st.v20 === undefined) {
+    const e = await getJSON<{ dem: number[]; rep: number[] }>(dataUrl(st.abbr, "election_pres2020.json")).catch(() => null);
+    st.v20 = e && e.dem.length === st.n ? { dem: e.dem, rep: e.rep } : null;
+  }
+  const v = year === 2020 ? st.v20 ?? null : st.v24;
+  st.noYear = !v || (swingMap && !st.v20);
+  if (v && st.dem !== v.dem) { st.dem = v.dem; st.rep = v.rep; st.sw = undefined; }
 }
 
 /** The plan a setting picks in one state: compactness kept first; a margin with no map falls back to the next lower
@@ -107,6 +134,31 @@ export class National {
   private shown = false;
   constructor(map: MLMap) { this.map = map; }
 
+  /** Color by a group's share of the voting-age population (null: by votes); recolors what is shown. */
+  setGroup(g: Group | null, swing: number) {
+    group = g;
+    for (const a of states.keys()) {
+      for (const id of [`nat-${a}-fill`, `natc-${a}-fill`]) if (this.map.getLayer(id)) this.map.setPaintProperty(id, "fill-color", fillColor());
+    }
+    this.recolor(swing);
+  }
+
+  /** Hover rows (two-column grid): the voting-age population by group of what a precinct belongs to in this view. */
+  demoRows(abbr: string, pid: number): string {
+    const st = states.get(abbr);
+    if (!st?.demo || pid >= st.n) return "";
+    const g = this.group(st, pid);
+    const ids: number[] = [];
+    for (let i = 0; i < st.n; i++) if (this.group(st, i) === g) ids.push(i);
+    return demoRow(st.demo, ids, group);
+  }
+
+  /** Show 2024 or 2020 results; takes effect at the next show(). */
+  setYear(y: NatYear) { year = y; }
+  /** The 2020 -> 2024 swing map on or off; takes effect at the next show(). */
+  setSwingMap(on: boolean) { swingMap = on; }
+  get year(): NatYear { return year; }
+
   private addLayers(abbr: string) {
     const src = `nat-${abbr}`;
     if (this.map.getSource(src)) return;
@@ -116,7 +168,7 @@ export class National {
     const layers: AddLayerObject[] = [
       { id: `${src}-fill`, type: "fill", source: src, "source-layer": "precincts",
         // (opaque, with antialiased edges: no white specks between precincts, no darker seams)
-        paint: { "fill-color": shareColorExpression("v") as never, "fill-opacity": 0, "fill-opacity-transition": { duration: 0 } } },
+        paint: { "fill-color": fillColor(), "fill-opacity": 0, "fill-opacity-transition": { duration: 0 } } },
       // precinct lines, faint and only when zoomed in, as inside a state
       { id: `${src}-plines`, type: "line", source: src, "source-layer": "precincts",
         paint: { "line-color": "#ffffff", "line-width": 0.5,
@@ -164,8 +216,11 @@ export class National {
         if (token !== this.token) return;
       }
       if (st) st.fresh = token;
-      // (D.C.: precincts only -- in the House and Counties views it keeps its statewide fill)
-      if (!st || (view !== "precincts" && st.seats === 0)) { tick(); return; }
+      if (st) await useYear(st);
+      if (token !== this.token) return;
+      // (D.C.: precincts only -- in the House and Counties views it keeps its statewide fill; a year without precinct
+      // results for the state: statewide fill too)
+      if (!st || (view !== "precincts" && st.seats === 0) || st.noYear) { tick(); return; }
       this.addLayers(a);
       for (const id of [`nat-${a}-fill`, `nat-${a}-plines`, `nat-${a}-lines`, `nat-${a}-outline`]) this.map.setLayoutProperty(id, "visibility", "visible");
       this.visible.add(a);
@@ -210,7 +265,7 @@ export class National {
       this.map.addSource(src, { type: "geojson", data: fc as never });
       const firstSymbol = this.map.getStyle().layers.find((l) => l.type === "symbol")?.id;
       this.map.addLayer({ id: `${src}-fill`, type: "fill", source: src, maxzoom: COARSE_ZOOM,
-        paint: { "fill-color": shareColorExpression("v") as never, "fill-opacity": LIT_OPACITY } }, firstSymbol);
+        paint: { "fill-color": fillColor(), "fill-opacity": LIT_OPACITY } }, firstSymbol);
       this.map.addLayer({ id: `${src}-line`, type: "line", source: src, maxzoom: COARSE_ZOOM,
         paint: { "line-color": "#111111", "line-opacity": 0.85,
           "line-width": ["case", ["boolean", ["feature-state", "lit"], false], 2.6, 0.7] as never } }, firstSymbol);
@@ -229,7 +284,7 @@ export class National {
   private stateLines() {
     const id = "nat-state-lines";
     if (!this.map.getLayer(id) && this.map.getSource("us")) {
-      this.map.addLayer({ id, type: "line", source: "us", maxzoom: COARSE_ZOOM, layout: { "line-join": "round" },
+      this.map.addLayer({ id, type: "line", source: "us", "source-layer": "states", maxzoom: COARSE_ZOOM, layout: { "line-join": "round" },
         paint: { "line-color": "#1f1f1f", "line-width": ["case", ["boolean", ["feature-state", "natlit"], false], 2.6, 1] as never } });
     }
     if (!this.map.getLayer(id)) return;
@@ -308,6 +363,19 @@ export class National {
     return st.sw;
   }
 
+  /** A group's voting-age population (D) and all voting-age population (T) summed by district, county or precinct
+   *  (in place of votes when the map is colored by a group). */
+  private groupSums(st: StateNat, g: Group, d: Demographics): { D: Map<number | string, number>; T: Map<number | string, number> } {
+    const D = new Map<number | string, number>(), T = new Map<number | string, number>();
+    for (let i = 0; i < st.n; i++) {
+      if (!(d.vap[i] > 0)) continue;
+      const k = this.group(st, i);
+      D.set(k, (D.get(k) ?? 0) + groupCount(d, g, i));
+      T.set(k, (T.get(k) ?? 0) + d.vap[i]);
+    }
+    return { D, T };
+  }
+
   /** Swung Democratic votes and two-party votes summed by group (district, county or precinct). */
   private sums(st: StateNat, swing: number): { D: Map<number | string, number>; T: Map<number | string, number> } {
     const sh = this.swung(st, swing);
@@ -324,7 +392,9 @@ export class National {
 
   private recolorState(st: StateNat, swing: number) {
     const src = `nat-${st.abbr}`;
-    const { D, T } = this.sums(st, swing);
+    for (const id of [`${src}-fill`, `natc-${st.abbr}-fill`]) if (this.map.getLayer(id)) this.map.setPaintProperty(id, "fill-color", fillColor());
+    if (swingMap && st.v20) { this.recolorSwing(st); return; }
+    const { D, T } = group && st.demo ? this.groupSums(st, group, st.demo) : this.sums(st, swing);
     let sd = 0, st_ = 0;
     for (const [g, t] of T) { sd += D.get(g)!; st_ += t; }
     const whole = st_ > 0 ? sd / st_ : -1;
@@ -342,14 +412,55 @@ export class National {
     }
   }
 
+  /** 2020 and 2024 votes summed by group (district, county or precinct). */
+  private yearSums(st: StateNat): Map<number | string, [number, number, number, number]> {
+    const out = new Map<number | string, [number, number, number, number]>();
+    for (let i = 0; i < st.n; i++) {
+      const g = this.group(st, i);
+      let a = out.get(g);
+      if (!a) out.set(g, a = [0, 0, 0, 0]);
+      a[0] += st.v20!.dem[i]; a[1] += st.v20!.rep[i]; a[2] += st.v24.dem[i]; a[3] += st.v24.rep[i];
+    }
+    return out;
+  }
+
+  /** The swing map: each district, county or precinct colored by its 2020 -> 2024 shift in margin. */
+  private recolorSwing(st: StateNat) {
+    const src = `nat-${st.abbr}`;
+    const sums = this.yearSums(st);
+    const val = new Map<number | string, number>();
+    const all = [0, 0, 0, 0];
+    for (const [g, a] of sums) { val.set(g, encodeShift(marginShift(a[0], a[1], a[2], a[3]))); a.forEach((x, k) => { all[k] += x; }); }
+    const whole = encodeShift(marginShift(all[0], all[1], all[2], all[3]));
+    for (let i = 0; i < st.n; i++) {
+      const v = this.view === "house" && !st.assign ? whole : val.get(this.group(st, i)) ?? -1;
+      this.map.setFeatureState({ source: src, sourceLayer: "precincts", id: i }, { v });
+    }
+    if (st.coarse && this.map.getSource(`natc-${st.abbr}`)) {
+      for (const [g, v] of val) {
+        const id = this.view === "counties" ? st.countyIds.get(String(g)) : Number(g);
+        if (id !== undefined) this.map.setFeatureState({ source: `natc-${st.abbr}`, id }, { v });
+      }
+    }
+  }
+
+  /** The 2020 and 2024 votes of what a precinct belongs to in the current view (swing map hovers); null without 2020. */
+  yearVotes(abbr: string, pid: number): { d20: number; r20: number; d24: number; r24: number } | null {
+    const st = states.get(abbr);
+    if (!st || !st.v20 || pid >= st.n || (this.view === "house" && !st.assign)) return null;
+    const a = this.yearSums(st).get(this.group(st, pid));
+    return a ? { d20: a[0], r20: a[1], d24: a[2], r24: a[3] } : null;
+  }
+
   /** Democratic and total seats of the shown plans after the swing, and states shown with a fallback. */
-  seats(swing: number): { dem: number; total: number; notes: string[]; expDem: number; shares: number[] } {
+  seats(swing: number): { dem: number; total: number; notes: string[]; expDem: number; shares: number[]; rows: SeatRow[] } {
     let dem = 0, total = 0, expDem = 0;
     const shares: number[] = [];
+    const rows: SeatRow[] = [];
     const notes: string[] = [];
     for (const st of states.values()) {
       if (st.note) notes.push(`${st.abbr}: ${st.note}`);
-      if (!st.assign) continue;
+      if (!st.assign || st.noYear) continue;
       const sh = this.swung(st, swing);
       const d = new Float64Array(st.seats + 1), t = new Float64Array(st.seats + 1);
       for (let i = 0; i < st.n; i++) {
@@ -363,12 +474,13 @@ export class National {
         if (v > 0.5) dem++;
         expDem += winProb(v);
         shares.push(v);
+        rows.push({ abbr: st.abbr, d: st.seats < 2 ? 0 : k, share: v });
       }
     }
-    return { dem, total, notes, expDem, shares };
+    return { dem, total, notes, expDem, shares, rows };
   }
 
-  /** What a precinct belongs to in the current view: its votes (2024) and its two-party share after the swing. */
+  /** What a precinct belongs to in the current view: its votes (the shown year) and its two-party share after the swing. */
   info(abbr: string, pid: number, swing: number): { kind: NatView; d: number; name: string; dem: number; rep: number; share: number; seats: number; note: string; unit: string } | null {
     const st = states.get(abbr);
     if (!st || pid >= st.n || (this.view === "house" && !st.assign)) return null;
@@ -391,7 +503,7 @@ export class National {
       if (this.litState.fills) {
         for (const id of [`nat-${a}-fill`, `natc-${a}-fill`]) if (this.map.getLayer(id)) this.map.setPaintProperty(id, "fill-opacity", LIT_OPACITY);
       }
-      if (this.map.getSource("us")) this.map.setFeatureState({ source: "us", id: this.litState.fid }, { natlit: false });
+      if (this.map.getSource("us")) this.map.setFeatureState({ source: "us", sourceLayer: "states", id: this.litState.fid }, { natlit: false });
       this.litState = null;
     }
     if (!abbr || !this.visible.has(abbr)) return;
@@ -401,11 +513,22 @@ export class National {
     if (fills) {
       for (const id of [`nat-${abbr}-fill`, `natc-${abbr}-fill`]) if (this.map.getLayer(id)) this.map.setPaintProperty(id, "fill-opacity", 0.5);
     }
-    if (fid >= 0 && this.map.getSource("us")) this.map.setFeatureState({ source: "us", id: fid }, { natlit: true });
+    if (fid >= 0 && this.map.getSource("us")) this.map.setFeatureState({ source: "us", sourceLayer: "states", id: fid }, { natlit: true });
     this.litState = { abbr, fid, fills };
   }
 
   private lit: { abbr: string; g: number | string; ks: number[]; ps: number[]; cid?: number } | null = null;
+  /** Emphasize district d of a shown state (closest-races list hover); false if the state isn't drawn here. */
+  highlightDistrict(abbr: string, d: number): boolean {
+    const st = states.get(abbr);
+    if (!st?.assign || !this.visible.has(abbr)) return false;
+    let pid = -1;
+    for (let i = 0; i < st.n; i++) if (d === 0 || st.assign[i] === d) { pid = i; break; }
+    if (pid < 0) return false;
+    this.highlight(abbr, pid);
+    return true;
+  }
+
   /** Emphasize the borders of one district or county (abbr, precinct inside it); null clears. */
   highlight(abbr: string | null, pid = 0) {
     const st = abbr ? states.get(abbr) : null;

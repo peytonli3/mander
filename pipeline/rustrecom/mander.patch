@@ -69,10 +69,10 @@ index a634c0f..a0ddacd 100644
  }
 diff --git a/src/objectives/mander.rs b/src/objectives/mander.rs
 new file mode 100644
-index 0000000..347f670
+index 0000000..9628bf9
 --- /dev/null
 +++ b/src/objectives/mander.rs
-@@ -0,0 +1,1147 @@
+@@ -0,0 +1,1215 @@
 +//! `mander` objective: goal-seeking redistricting scores for the `mander` simulator
 +//! (seats with a durability margin, competitiveness, proportionality, compactness),
 +//! with an optional Polsby-Popper floor and county-split penalty / cap.
@@ -156,6 +156,10 @@ index 0000000..347f670
 +    /// (2026-12-05) district shares shaped like the random maps': minus typical_weight x the squared distance
 +    /// between the sorted Dem shares and typical_target (the random maps' mean sorted shares)
 +    Typical,
++    /// (2026-12-14, statehouse gerrymanders) chances of holding a chamber's thresholds: w_maj P(majority) +
++    /// w_super P(supermajority) + w_block P(opponent kept below a supermajority), over statewide swings (the
++    /// power_swings points, equally likely) and an independent per-district shift (normal, power_sd)
++    Power,
 +}
 +
 +#[derive(Clone, Copy, Debug)]
@@ -180,6 +184,9 @@ index 0000000..347f670
 +    pub band_lo: f64,
 +    pub band_hi: f64,
 +    pub edge_weight: f64,
++    /// competitive goal (2026-12-12): districts within this distance of 50% (share; 0.005 = a 1-point margin) all
++    /// earn full credit, so the search doesn't chase exact ties; the linear fall-off to edge_weight starts there
++    pub flat_band: f64,
 +    pub target_seats: i64,
 +    pub swing_range: f64,
 +    pub swing_step: f64,
@@ -214,6 +221,13 @@ index 0000000..347f670
 +    pub typical_seat_target: f64,
 +    pub typical_seat_weight: f64,
 +    pub typical_seat_sigma: f64,
++    /// power goal: seats needed for [majority, supermajority, blocking], weights, statewide swing points (share,
++    /// in the target party's favor), per-district standard deviation (share), weight of expected seats / k
++    pub power_seats: [f64; 3],
++    pub power_weights: [f64; 3],
++    pub power_swings: &'static [f64],
++    pub power_sd: f64,
++    pub power_tie: f64,
 +}
 +
 +#[derive(Clone, Debug)]
@@ -256,6 +270,7 @@ index 0000000..347f670
 +        "proportional" => ManderGoal::Proportional,
 +        "compact" => ManderGoal::Compact,
 +        "typical" => ManderGoal::Typical,
++        "power" => ManderGoal::Power,
 +        other => panic!("Unknown mander goal '{}'", other),
 +    };
 +    let band = data.get("band").and_then(|v| v.as_array());
@@ -284,6 +299,7 @@ index 0000000..347f670
 +        band_lo,
 +        band_hi,
 +        edge_weight: f("edge_weight", 0.5),
++        flat_band: f("flat_band", 0.0),
 +        target_seats: data.get("target_seats").and_then(|v| v.as_i64()).unwrap_or(0),
 +        swing_range: f("swing_range", 0.0),
 +        swing_step: f("swing_step", 0.01),
@@ -315,6 +331,20 @@ index 0000000..347f670
 +        typical_seat_target: f("typical_seat_target", 0.0),
 +        typical_seat_weight: f("typical_seat_weight", 0.0),
 +        typical_seat_sigma: f("typical_seat_sigma", 0.05),
++        power_seats: {
++            let a = data.get("power_seats").and_then(|v| v.as_array()).cloned().unwrap_or_default();
++            let g = |i: usize| a.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0);
++            [g(0), g(1), g(2)]
++        },
++        power_weights: {
++            let a = data.get("power_weights").and_then(|v| v.as_array()).cloned().unwrap_or_default();
++            let g = |i: usize| a.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0);
++            [g(0), g(1), g(2)]
++        },
++        power_swings: Box::leak(data.get("power_swings").and_then(|v| v.as_array())
++            .map(|a| a.iter().map(|x| x.as_f64().unwrap()).collect::<Vec<f64>>()).unwrap_or_else(|| vec![0.0]).into_boxed_slice()),
++        power_sd: f("power_sd", 0.055),
++        power_tie: f("power_tie", 0.0),
 +    })
 +}
 +
@@ -863,15 +893,24 @@ index 0000000..347f670
 +            let mut value = 0.0;
 +            let mut nearest = f64::INFINITY;
 +            let half = ((p.band_hi - 0.5).max(0.5 - p.band_lo)).max(1e-9);
++            let flat = p.flat_band.min(half * 0.999).max(0.0);
 +            for &s in &shares {
 +                if s >= p.band_lo && s <= p.band_hi {
-+                    value += 1.0 - (1.0 - p.edge_weight) * ((s - 0.5).abs() / half).min(1.0);
++                    value += 1.0 - (1.0 - p.edge_weight) * (((s - 0.5).abs() - flat).max(0.0) / (half - flat)).min(1.0);
 +                } else {
 +                    nearest = nearest.min(if s < p.band_lo { p.band_lo - s } else { s - p.band_hi });
 +                }
 +            }
 +            let frac = if nearest.is_finite() { 1.0 - (nearest / 0.5).min(1.0) } else { 1.0 };
-+            value + 0.25 * frac
++            let mut v = value + 0.25 * frac;
++            if p.typical_seat_weight > 0.0 {
++                // (2026-12-12) the seat term of the typical goal, also for competitive maps: minus weight x |expected
++                // Dem seats - target| (the Symmetric random map's target), expected over uniform swings
++                let cdf = |x: f64| { let q = 1.0 + x * x / 4.0; 0.5 + 0.375 * (x / q.sqrt()) * (1.0 - x * x / (12.0 * q)) };
++                let e: f64 = shares.iter().map(|&x| 1.0 - cdf((0.5 - x) / p.typical_seat_sigma)).sum();
++                v -= p.typical_seat_weight * (e - p.typical_seat_target).abs();
++            }
++            v
 +        }
 +        ManderGoal::Proportional if p.swing_range > 0.0 && p.swing_step <= 0.0 => {
 +            // (2026-12-04) minus the area between Dem seats and k x clip(statewide + s, 0, 1) over every uniform
@@ -913,6 +952,7 @@ index 0000000..347f670
 +            }
 +        }
 +        ManderGoal::Compact => pp_mean,
++        ManderGoal::Power => power_value(p, &shares).0,
 +        ManderGoal::Typical => {
 +            let mut sorted = shares.clone();
 +            sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
@@ -1106,6 +1146,34 @@ index 0000000..347f670
 +/// In reach (margin < 0) keeps the wider 2-point seat curve: a better year is uncertain, so a district a point or
 +/// two short of the line still counts for part of a seat.
 +const REACH_SPREAD: f64 = 0.02;
++
++/// Power goal: (score, expected seats). For each statewide swing point s, district i holds with chance
++/// Phi((t_i - 0.5 + s) / power_sd) (t: the target party's share); the number held is approximated as normal (mean and
++/// variance of the independent district outcomes, continuity correction) to get P(at least k held) per threshold.
++pub(crate) fn power_value(p: &ManderParams, shares: &[f64]) -> (f64, f64) {
++    let t: Vec<f64> = shares.iter().map(|&s| if p.target_rep { 1.0 - s } else { s }).collect();
++    let k = t.len() as f64;
++    let n = p.power_swings.len().max(1) as f64;
++    let mut prob = [0.0f64; 3];
++    let mut exp_seats = 0.0;
++    for &sw in p.power_swings.iter() {
++        let (mut mu, mut var) = (0.0, 0.0);
++        for &x in &t {
++            let q = norm_cdf((x - 0.5 + sw) / p.power_sd);
++            mu += q;
++            var += q * (1.0 - q);
++        }
++        exp_seats += mu;
++        let sd = var.sqrt().max(1e-9);
++        for j in 0..3 {
++            if p.power_weights[j] != 0.0 && p.power_seats[j] > 0.0 {
++                prob[j] += norm_cdf((mu - (p.power_seats[j] - 0.5)) / sd);
++            }
++        }
++    }
++    let score: f64 = (0..3).map(|j| p.power_weights[j] * prob[j] / n).sum::<f64>() + p.power_tie * exp_seats / n / k.max(1.0);
++    (score, exp_seats / n)
++}
 +
 +fn norm_cdf(x: f64) -> f64 {
 +    let z = x.abs() / std::f64::consts::SQRT_2;

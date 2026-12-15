@@ -13,6 +13,8 @@ export interface EnsembleStats {
   burn_in: number;
   thin: number;
   dem_seats: number[];
+  mm_single?: number[]; // majority-minority districts per plan (racial data, display only; pipeline/demographics.py)
+  mm_coalition?: number[];
   eg: number[];
   mean_median: number[];
   bias: number[];
@@ -99,7 +101,8 @@ export function histogramSvg(stats: EnsembleStats, marks: HistogramMarks, width 
   const counts = new Map<number, number>();
   for (const s of stats.dem_seats) counts.set(s, (counts.get(s) ?? 0) + 1);
   const xs = [...counts.keys(), ...(marks.enacted !== undefined ? [marks.enacted] : []), ...(marks.shown !== undefined ? [marks.shown] : []),
-    ...(marks.vote !== undefined ? [Math.floor(marks.vote), Math.ceil(marks.vote)] : [])];
+    // (the vote line: only the seat column it is drawn in, never an empty neighbor it doesn't reach -- user, 2026-12-13)
+    ...(marks.vote !== undefined ? [Math.round(marks.vote)] : [])];
   const lo = Math.min(...xs), hi = Math.max(...xs);
   const nBins = hi - lo + 1;
   const maxC = Math.max(...counts.values());

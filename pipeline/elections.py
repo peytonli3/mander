@@ -22,6 +22,9 @@ import numpy as np
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
+import sys  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from paths import BUILD_ROOT, WEB_ROOT  # noqa: E402  (live, or trial with MANDER_TRIAL=1)
 
 
 def largest_remainder(x, total):
@@ -61,7 +64,7 @@ def block_units(code):
     b = gpd.read_file(f"zip://{ROOT / 'data/raw' / code / 'blocks.zip'}", columns=["GEOID20", "POP20"], engine="pyogrio")
     pts = gpd.GeoDataFrame({"GEOID20": b.GEOID20, "pop": b.POP20.astype(float)},
                            geometry=b.to_crs(5070).geometry.representative_point(), crs=5070)
-    build = ROOT / "data/build" / code
+    build = BUILD_ROOT / code
     shapes = build / "precincts_4326.geojsonl" if (build / "precincts_4326.geojsonl").exists() else \
         build / "tiles_precincts.geojsonl"  # the map's own precinct shapes (land only), with pid
     units = gpd.read_file(shapes, engine="pyogrio").to_crs(5070)
@@ -101,11 +104,13 @@ def to_blocks(blocks, prec, votes, key):
 
 
 def write(code, eid, meta, per_block, n):
-    web = ROOT / "web/public/data" / code
+    web = WEB_ROOT / code
     agg = per_block.groupby("pid")[["dem", "rep", "total"]].sum().reindex(range(n), fill_value=0.0)
     data = {"id": eid, **meta}
     for c in ("dem", "rep", "total"):
         data[c] = [int(x) for x in largest_remainder(agg[c].values, round(agg[c].sum()))]
+    if not sum(data["dem"]) + sum(data["rep"]):  # (no results for this state in the source: write nothing)
+        raise SystemExit(f"{code} {eid}: no votes found in the source for this state; nothing written")
     (web / f"election_{eid}.json").write_text(json.dumps(data, separators=(",", ":")))
     idx_path = web / "elections.json"
     idx = json.loads(idx_path.read_text()) if idx_path.exists() else []
@@ -336,6 +341,37 @@ def vest_pres2020(code):
     return votes, prec[["key", "geometry"]], "key", meta
 
 
+def rdh_pres2020(code):
+    """2020 presidential results from the Redistricting Data Hub (used with permission; RDH for every state's 2020
+    results, user 2026-12-10): "<State> 2020 General Election Results Disaggregated to the 2020 Block" -- VEST's
+    certified-total precinct results, split by RDH over each precinct's 2020 blocks by voting-age population minus
+    prison population (their README). Saved by data/build/rdh_pres2020_get.py as
+    data/raw/<STATE>/rdh/<st>_2020_gen_2020_blocks.zip. Blocks join the map's precincts by GEOID20 (each block's
+    precinct: elections.block_units), so no shapes are matched here. Returns per-unit votes (results already on the
+    map's precincts)."""
+    import pyogrio
+    files = sorted((ROOT / "data/raw" / code / "rdh").glob("*_2020_gen_2020_blocks*.zip"))
+    if not files:
+        raise SystemExit(f"{code} pres2020: no RDH 2020 block file in data/raw/{code}/rdh/")
+    df = pyogrio.read_dataframe(f"zip://{files[0]}", read_geometry=False)
+    pre = [c for c in df.columns if c.startswith("G20PRE")]
+    if "G20PREDBID" not in pre or "G20PRERTRU" not in pre:
+        raise SystemExit(f"{code} pres2020: {files[0].name} has no G20PREDBID / G20PRERTRU")
+    bu = block_units(code)[["GEOID20", "pid"]]
+    j = df[["GEOID20"] + pre].merge(bu, on="GEOID20", how="left")
+    lost = j.pid.isna()
+    if lost.any():  # (blocks not in our block file: none expected, both are Census 2020 blocks)
+        print(f"warning: {int(lost.sum())} RDH blocks not among the state's blocks "
+              f"({int(j.loc[lost, 'G20PREDBID'].sum() + j.loc[lost, 'G20PRERTRU'].sum()):,} two-party votes left out)")
+        j = j[~lost]
+    per = pd.DataFrame({"pid": j.pid.astype(int), "dem": j.G20PREDBID.astype(float), "rep": j.G20PRERTRU.astype(float),
+                        "total": j[pre].astype(float).sum(axis=1)})
+    meta = {"label": "President 2020", "dem_name": "Biden", "rep_name": "Trump",
+            "note": "Redistricting Data Hub, 2020 General Election Results Disaggregated to the 2020 Block (VEST)",
+            "source": "https://redistrictingdatahub.org/"}
+    return per, meta
+
+
 LOADERS = {("NC", "sen2026"): nc_sen2026, ("MA", "sen2026"): ma_sen2026, ("ME", "sen2026"): me_sen2026}
 
 
@@ -344,9 +380,9 @@ def main():
     ap.add_argument("state")
     ap.add_argument("election", help="e.g. sen2026")
     a = ap.parse_args()
-    out = (vest_pres2020(a.state) if a.state in VEST_2020 else pres2020(a.state)) if a.election == "pres2020" \
+    out = rdh_pres2020(a.state) if a.election == "pres2020" \
         else LOADERS[(a.state, a.election)]()
-    n = json.loads((ROOT / "web/public/data" / a.state / "precincts.json").read_text())["n"]
+    n = json.loads((WEB_ROOT / a.state / "precincts.json").read_text())["n"]
     if len(out) == 2:  # results already on the map's precincts
         write(a.state, a.election, out[1], out[0], n)
         return

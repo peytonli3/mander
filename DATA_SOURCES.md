@@ -267,6 +267,77 @@ Election Precinct-Level Results and Boundaries" instead (pipeline/prep/prep_rdh_
 `precincts_nyt.geojson.gz`). RDH's totals match the official (FEC) counts exactly: NJ 2,220,713 / 1,968,215,
 OK 499,599 / 1,036,213, VT 235,791 / 119,395. votes_total counts every presidential candidate.
 
+### 2024 presidential votes from RDH block-level results (all states but CA, DC, LA; 2026-12-14)
+
+Every state's 2024 presidential votes now come from the Redistricting Data Hub's "<State> 2024 General Election
+Results Disaggregated to the 2020 Block" (CSV, `data/raw/<ST>/rdh/<st>_2024_gen_2020_blocks_csv.zip`, downloaded by
+`data/build/rdh_pres2024_get.py`). RDH splits each precinct's official results over its 2020 blocks by voting-age
+population minus prison population (`VAP_MOD`), in whole votes. `pipeline/rdh_votes2024.py` adds each block's votes to
+the map unit holding the block's interior point (the same lookup as the 2020 votes), so no shapes change: precinct and
+town shapes still come from the sources above (NYT, or RDH precincts for NJ, OK, VT). Columns: `G24PREDHAR` (Harris),
+`G24PRERTRU` (Trump); the total counts every `G24PRE*` candidate. Wisconsin's file names them `PREDEM24`, `PREREP24`
+and `PRE…24` (its README). Quirks: Alabama's file drops the leading 0 of the block ID (padded back to 15 digits);
+some blocks have every vote cell blank (no votes; counted as 0). No state had RDH blocks missing from our blocks.
+The previous votes are kept in `data/build/<ST>/before_rdh2024/precincts.json` (trial: `data/trial/<ST>/…`).
+
+California, DC and Louisiana have no such RDH file and keep their previous precinct votes (sources as built).
+
+Statewide check against the FEC's certified results, and change from the previous votes (from
+`data/build/_logs/rdh2024_switch.log`). South Dakota's previous votes were about 20% short of the official count;
+RDH's match it.
+
+| State | Harris | Trump | vs FEC (H / T) | vs previous votes (H / T) | blank blocks | votes changing unit |
+|---|---|---|---|---|---|---|
+| AK | 140,026 | 184,458 | +0.00% / +0.00% | +0.00% / +0.00% | 0 | 2,269 |
+| AL | 772,412 | 1,462,617 | +0.00% / +0.00% | +0.01% / +0.07% | 18 | 29,635 |
+| AR | 396,906 | 759,242 | +0.00% / +0.00% | +0.05% / +0.09% | 0 | 18,680 |
+| AZ | 1,582,860 | 1,770,242 | +0.00% / +0.00% | +0.00% / +0.00% | 13 | 6,777 |
+| CO | 1,728,159 | 1,377,441 | +0.00% / +0.00% | +0.03% / +0.03% | 2 | 12,422 |
+| CT | 992,053 | 736,918 | +0.00% / +0.00% | +0.00% / +0.00% | 13 | 74,258 |
+| DE | 289,758 | 214,351 | +0.00% / +0.00% | +0.29% / +0.04% | 0 | 601 |
+| FL | 4,683,038 | 6,110,127 | +0.00% / +0.00% | +0.03% / +0.04% | 565 | 49,682 |
+| GA | 2,548,016 | 2,663,121 | -0.00% / +0.00% | +0.00% / +0.00% | 1 | 38,976 |
+| HI | 313,044 | 193,661 | +0.00% / +0.00% | +0.00% / +0.00% | 308 | 192 |
+| IA | 707,278 | 927,019 | +0.00% / +0.00% | +0.00% / +0.00% | 0 | 5,308 |
+| ID | 274,972 | 605,246 | +0.00% / +0.00% | +0.02% / +0.05% | 14 | 15,519 |
+| IL | 3,062,867 | 2,449,071 | +0.00% / -0.00% | +0.04% / +0.02% | 45 | 36,221 |
+| IN | 1,163,655 | 1,720,301 | +0.00% / -0.00% | +0.05% / +0.01% | 0 | 9,158 |
+| KS | 544,853 | 758,802 | +0.00% / +0.00% | -0.02% / -0.05% | 1 | 4,759 |
+| KY | 704,043 | 1,337,491 | +0.00% / -0.00% | +0.00% / +0.00% | 22 | 31,279 |
+| MA | 2,126,518 | 1,251,303 | +0.00% / +0.00% | +0.00% / +0.00% | 232 | 3,891 |
+| MD | 1,902,572 | 1,035,547 | -0.00% / -0.00% | -0.00% / -0.00% | 288 | 27,933 |
+| ME | 435,644 | 377,977 | -0.00% / +0.00% | -0.00% / +0.00% | 1 | 10,364 |
+| MI | 2,736,437 | 2,816,345 | -0.00% / -0.01% | -0.00% / -0.01% | 230 | 30,712 |
+| MN | 1,656,979 | 1,519,032 | +0.00% / +0.00% | +0.00% / +0.00% | 23 | 27,567 |
+| MO | 1,200,599 | 1,751,989 | +0.00% / +0.00% | +0.00% / +0.00% | 3 | 103,791 |
+| MS | 466,667 | 747,744 | -0.00% / +0.00% | +0.06% / +0.04% | 0 | 5,853 |
+| MT | 231,906 | 352,079 | +0.00% / +0.00% | +0.00% / +0.00% | 13 | 1,871 |
+| NC | 2,713,609 | 2,896,942 | -0.07% / -0.05% | +0.03% / +0.01% | 0 | 1,444 |
+| ND | 112,327 | 246,505 | +0.00% / +0.00% | +0.00% / +0.00% | 22 | 7,217 |
+| NE | 369,995 | 564,816 | +0.00% / +0.00% | +0.18% / +0.34% | 0 | 15,119 |
+| NH | 418,488 | 395,523 | +0.00% / +0.00% | +0.00% / +0.00% | 6 | 1,817 |
+| NJ | 2,220,713 | 1,968,215 | +0.00% / +0.00% | +0.00% / +0.00% | 0 | 7,322 |
+| NM | 478,755 | 423,381 | -0.01% / -0.00% | -0.01% / -0.00% | 0 | 602 |
+| NV | 705,028 | 750,923 | -0.02% / -0.04% | +0.11% / +0.15% | 1 | 5,052 |
+| NY | 4,619,553 | 3,579,514 | +0.01% / +0.02% | +0.00% / +0.00% | 13 | 46,613 |
+| OH | 2,533,699 | 3,180,115 | +0.00% / -0.00% | +0.00% / -0.00% | 69 | 18,230 |
+| OK | 499,599 | 1,036,213 | +0.00% / +0.00% | +0.00% / +0.00% | 0 | 546 |
+| OR | 1,240,600 | 919,480 | +0.00% / +0.00% | +0.00% / +0.00% | 0 | 17,226 |
+| PA | 3,423,042 | 3,543,308 | +0.00% / +0.00% | +0.13% / +0.08% | 0 | 37,799 |
+| RI | 285,132 | 214,398 | -0.01% / -0.00% | -0.01% / -0.00% | 74 | 8,338 |
+| SC | 1,028,447 | 1,483,750 | -0.00% / +0.00% | +0.26% / +0.24% | 0 | 8,381 |
+| SD | 146,811 | 271,938 | -0.03% / -0.05% | +20.18% / +20.22% | 0 | 42,504 |
+| TN | 1,056,261 | 1,966,866 | -0.00% / +0.00% | -0.00% / +0.00% | 0 | 11,664 |
+| TX | 4,835,134 | 6,393,403 | -0.00% / -0.00% | +0.00% / +0.00% | 0 | 10,436 |
+| UT | 562,223 | 883,082 | -0.06% / -0.08% | +0.07% / +0.01% | 0 | 16,533 |
+| VA | 2,333,778 | 2,074,097 | +0.00% / +0.00% | -0.07% / -0.05% | 53 | 8,835 |
+| VT | 235,791 | 119,395 | +0.00% / +0.00% | +0.00% / +0.00% | 2 | 865 |
+| WA | 2,245,849 | 1,530,923 | +0.00% / +0.00% | +0.11% / +0.18% | 848 | 21,269 |
+| WI | 1,668,229 | 1,697,626 | +0.00% / +0.00% | +0.00% / +0.00% | 166 | 10,319 |
+| WV | 214,309 | 533,556 | +0.00% / +0.00% | +0.00% / +0.00% | 1 | 7,746 |
+| WY | 69,527 | 192,633 | +0.00% / +0.00% | +0.00% / +0.00% | 0 | 1,180 |
+
+
 ## States not yet built: plans in force for 2026 (research 2026-11-29)
 
 Planning notes for the states after Washington, alphabetically. Each state still gets its contiguity law and
@@ -347,9 +418,35 @@ Sources: [NCSL mid-decade tracker](https://www.ncsl.org/redistricting-and-census
 [Alabama Governor, Senate special primary](https://governor.alabama.gov/newsroom/2026/05/governor-ivey-celebrates-another-court-victory-in-states-redistricting-battle-calls-special-primary-election-for-alabama-drawn-state-senate-map/),
 [Mississippi Today, 2025 remedial maps](https://mississippitoday.org/2025/05/09/federal-court-approves-mississippi-legislative-redistricting-special-elections-will-proceed/).
 
+## Racial data (display only)
+
+Voting-age population by race and Hispanic origin per precinct, for the "Shown" map coloring, hovers and the
+majority-minority row of the metrics table. Never used by the optimizer, the random plans or map selection.
+
+- **Source:** U.S. Census Bureau, 2020 Census Redistricting Data (P.L. 94-171), legacy-format summary file per state,
+  `https://www2.census.gov/programs-surveys/decennial/2020/data/01-Redistricting_File--PL_94-171/<State_Name>/<st>2020.pl.zip`,
+  saved as `data/raw/<STATE>/pl94171.zip` (downloaded 2026-12-10). U.S. government work.
+- **Table P4** (Hispanic or Latino, and not Hispanic or Latino by race, 18 and over), segment 2 (fields after the five
+  header fields and table P3's 71 cells), joined to the geographic header by LOGRECNO, block summary level 750.
+- **Groups:** Hispanic (any race); non-Hispanic white alone; and non-Hispanic Black, Asian, American Indian / Alaska
+  Native, and Native Hawaiian / Pacific Islander, each counted as the race alone plus the race reported with white
+  (the Justice Department's rule, OMB Bulletin 00-02). Other multiracial combinations are in no single group but
+  count toward "non-white" (voting-age population minus non-Hispanic white alone).
+- **Blocks to precincts:** each block goes to the precinct holding its interior point, the same step the 2020 election
+  results use (`elections.block_units`). Built by `pipeline/demographics.py <STATE>`, which writes
+  `web/public/data/<STATE>/demographics.json` and adds the random plans' majority-minority counts (`mm_*`) to
+  `ensemble_<chamber>_stats.json`.
+- **National screen:** each state's statewide totals by group (`vap`, `white`, `hisp`, `black`, `asian`, `native`,
+  `pacific`) are summed from its `demographics.json` into `US/states.geojson` by `pipeline/build_us.py --add-vap`
+  (2026-12-10); the national districts, counties and precincts use each state's own `demographics.json`.
+- **Checks:** the blocks add up to the Census state row and the precincts add up to the same totals exactly, for every
+  group; a state that doesn't match stops with an error.
+- **Limits:** voting-age population, not citizen voting-age population (the measure courts use for Hispanic and Asian
+  districts, available only as survey estimates by block group).
+
 ## Extra elections (data views only)
 
-Shown with the viewer's "Votes shown" selector; the optimizer, ensembles and metrics table always use the 2024
+Shown with the viewer's "Shown" selector; the optimizer, ensembles and metrics table always use the 2024
 presidential results. Built by `pipeline/elections.py <STATE> <id>`, which writes
 `web/public/data/<STATE>/election_<id>.json` and lists the race in `elections.json`.
 
@@ -360,43 +457,90 @@ presidential results. Built by `pipeline/elections.py <STATE> <id>`, which write
 | ME | U.S. Senate 2026 (Jackson–Collins) | Maine Secretary of State, "US Senate - FINAL.xlsx" (town tabulation, saved by hand to `data/raw/ME/2026/us_senate_2026.xlsx`; the site refuses automated downloads) | First-choice votes (the race ended in round one). The map's units are AP reporting units (towns with the townships that vote in them), so each row joins the unit of its lead town ("Ashland/T11 R4 WELS" → Ashland) by name within its county; 17 townships, plantations and tribal voting districts that AP files under another code are paired by hand (`me_sen2026`). Towns split by district lines share their votes over their parts by 2024 votes. Overseas ballots (4,823, statewide only) and two rows with no unit (T22 MD, Moxie Gore: 12 votes) are allocated statewide. Totals match the state's (Jackson 379,629, Collins 338,596). |
 
 
-### President 2020 (all built states)
+### President 2020 (all states)
 
-Built by `pipeline/elections.py <STATE> pres2020`; shown as "President 2020" (Biden–Trump).
+Built by `pipeline/elections.py <STATE> pres2020` (`rdh_pres2020`); shown as "President 2020" (Biden–Trump).
 
-- **Main source:** The New York Times (The Upshot), 2020 precinct-level presidential results,
-  https://github.com/TheUpshot/presidential-precinct-map-2020, national file
-  `precincts-with-results.geojson.gz` (https://int.nyt.com/newsgraphics/elections/map-data/2020/national/), saved as
-  `data/raw/US/nyt_precincts_2020.geojson.gz`. MIT license (credit: The Upshot). Their precinct shapes are mostly
-  generated from voter-file points, so votes go through Census blocks (each source precinct's votes spread over the
-  blocks whose center lies in it, by population, then summed into the map's precincts). Maine and Connecticut are by
-  town. Per the NYT notes, about 0.01% of rows couldn't be joined to a shape, and counties reporting absentee ballots
-  only countywide are left out.
-- **Fallback where the NYT data is missing or incomplete:** Voting and Election Science Team (VEST), 2020
-  Precinct-Level Election Results, Harvard Dataverse, https://doi.org/10.7910/DVN/K7760H (CC BY 4.0), files
-  `ak_2020.zip` and `mi_2020.zip` saved in `data/raw/US/vest2020/`. VEST places votes reported for a district or
-  county as a whole into precincts, so its totals match the certified results.
-  - Alaska: the NYT doesn't map it (absentee, early and questioned ballots are reported by House district).
-  - Michigan: the NYT flags its data as incomplete.
-- **Small precincts holding no block center** (49 in New York City): their votes go to the nearest map precinct.
-- **Maine:** the NYT town file is 8,046 votes short of the certified count (most likely statewide overseas
-  ballots); the difference (Biden 5,406, Trump 2,294, others 346) is spread over the towns with one uniform shift
-  so the statewide totals match the Maine Secretary of State's certified results (Biden 435,072, Trump 360,737,
-  819,461 votes).
+- **Source, every state (user's choice, 2026-12-10):** the Redistricting Data Hub (used with permission),
+  "<State> 2020 General Election Results Disaggregated to the 2020 Block": VEST's 2020 precinct results (votes
+  reported only for a county or district are placed into precincts, so totals match the certified results), split
+  by RDH over each precinct's Census 2020 blocks in proportion to voting-age population minus prison population
+  (P0040001 − P0050003; blocks assigned to precincts with maup, checked against the L2 voter file; see the file's
+  README). Downloaded through RDH's API by `data/build/rdh_pres2020_get.py` into
+  `data/raw/<STATE>/rdh/<st>_2020_gen_2020_blocks.zip`. RDH's precinct-shape files ("Precinct and Election Results
+  (Extended)") exist for only 11 states, so the block files are the one RDH source for every state.
+- Blocks join the map's precincts by GEOID20 (each block's precinct: the one holding its interior point,
+  `elections.block_units`), so no shapes are matched on our side.
+- **Check:** statewide totals against the FEC's official 2020 results (`data/raw/US/federalelections2020.xlsx`,
+  https://www.fec.gov/resources/cms-content/documents/federalelections2020.xlsx, table 2), with
+  `data/build/check_pres2020.py` (2026-12-10 run): every state's Biden and Trump totals are within 0.06% of the FEC
+  (none flagged over 0.5%); "all votes" differs more where the FEC counts write-ins the precinct files leave out
+  (Utah +1.23%). D.C. has no RDH file and no 2020 precinct view.
 
-| state | source | Biden / Trump vs certified |
-|---|---|---|
-| AK | VEST | exact |
-| HI | NYT | exact |
-| MA | NYT | exact (Biden −1) |
-| ME | NYT + statewide allocation | exact |
-| MI | VEST | +6 / +12 |
-| PA | NYT | +57 / −31 |
-| WA | NYT | −173 / −130 |
-| CT | NYT | −151 / exact |
-| NY | NYT | about −4,700 / −3,400 (0.09%) |
-| WI | NYT | about −2,000 / −2,300 (0.13%) |
-| NC | NYT | about −3,800 / −4,500 (0.15%) |
+| State | Biden vs FEC | Trump vs FEC | All votes vs FEC | Biden two-party (map / FEC) |
+|---|---|---|---|---|
+| AK | +0.00% | +0.00% | -0.55% | 44.74 / 44.74 |
+| AL | +0.00% | -0.00% | -0.00% | 37.09 / 37.09 |
+| AR | +0.00% | +0.00% | -0.00% | 35.79 / 35.79 |
+| AZ | -0.00% | +0.00% | -0.06% | 50.16 / 50.16 |
+| CA | -0.00% | -0.00% | -0.02% | 64.91 / 64.91 |
+| CO | +0.00% | +0.00% | -0.00% | 56.94 / 56.94 |
+| CT | +0.00% | +0.00% | -0.00% | 60.19 / 60.20 |
+| DC | +0.00% | +0.00% | +0.00% | 94.47 / 94.47 |
+| DE | -0.00% | +0.00% | -0.07% | 59.63 / 59.63 |
+| FL | +0.00% | -0.00% | +0.21% | 48.31 / 48.31 |
+| GA | +0.04% | -0.00% | -0.03% | 50.13 / 50.12 |
+| HI | +0.00% | -0.00% | -0.00% | 65.03 / 65.03 |
+| IA | -0.00% | -0.00% | -0.01% | 45.82 / 45.82 |
+| ID | -0.00% | +0.00% | -0.08% | 34.12 / 34.12 |
+| IL | +0.00% | -0.00% | -0.01% | 58.66 / 58.66 |
+| IN | -0.00% | -0.00% | -0.06% | 41.80 / 41.80 |
+| KS | +0.00% | +0.00% | -0.12% | 42.51 / 42.51 |
+| KY | +0.00% | +0.00% | -0.06% | 36.80 / 36.80 |
+| LA | +0.00% | +0.00% | -0.00% | 40.54 / 40.54 |
+| MA | +0.00% | +0.00% | +0.00% | 67.12 / 67.12 |
+| MD | +0.00% | +0.00% | +0.00% | 67.03 / 67.03 |
+| ME | -0.00% | +0.01% | -0.01% | 54.67 / 54.67 |
+| MI | +0.00% | +0.00% | -0.02% | 51.41 / 51.41 |
+| MN | +0.00% | -0.00% | -0.00% | 53.64 / 53.64 |
+| MO | -0.00% | -0.00% | -0.03% | 42.16 / 42.16 |
+| MS | -0.00% | +0.00% | -0.00% | 41.61 / 41.62 |
+| MT | -0.00% | +0.00% | -0.01% | 41.60 / 41.60 |
+| NC | +0.00% | -0.00% | -0.00% | 49.32 / 49.32 |
+| ND | -0.00% | +0.00% | -0.00% | 32.79 / 32.79 |
+| NE | +0.00% | -0.00% | -0.49% | 40.22 / 40.22 |
+| NH | +0.00% | +0.00% | -0.29% | 53.75 / 53.75 |
+| NJ | -0.00% | -0.00% | -0.00% | 58.07 / 58.07 |
+| NM | +0.00% | -0.00% | -0.00% | 55.52 / 55.52 |
+| NV | +0.00% | +0.00% | +0.00% | 51.22 / 51.22 |
+| NY | -0.00% | -0.00% | +0.18% | 61.73 / 61.73 |
+| OH | -0.00% | -0.00% | -0.03% | 45.92 / 45.92 |
+| OK | +0.00% | -0.00% | -0.00% | 33.06 / 33.06 |
+| OR | +0.00% | -0.00% | -0.00% | 58.31 / 58.31 |
+| PA | +0.06% | +0.02% | -0.27% | 50.60 / 50.59 |
+| RI | -0.00% | +0.00% | -0.00% | 60.60 / 60.60 |
+| SC | +0.00% | +0.00% | -0.00% | 44.07 / 44.07 |
+| SD | +0.00% | -0.00% | -0.00% | 36.57 / 36.57 |
+| TN | +0.00% | +0.00% | -0.03% | 38.17 / 38.17 |
+| TX | +0.00% | +0.00% | +0.05% | 47.17 / 47.17 |
+| UT | +0.00% | +0.00% | +1.23% | 39.31 / 39.31 |
+| VA | +0.00% | -0.00% | -0.00% | 55.15 / 55.15 |
+| VT | +0.00% | +0.00% | -0.00% | 68.30 / 68.30 |
+| WA | +0.00% | +0.00% | +0.00% | 59.93 / 59.93 |
+| WI | +0.00% | +0.00% | +0.00% | 50.32 / 50.32 |
+| WV | +0.00% | +0.00% | -0.01% | 30.20 / 30.20 |
+| WY | +0.00% | -0.00% | +0.00% | 27.52 / 27.52 |
+
+- **Replaced:** earlier builds (NC, FL, and a first all-state pass on 2026-12-10) used The New York Times' Upshot
+  2020 file (MIT license) with VEST's own files for Alaska and Michigan. The NYT file has no precincts for Alabama,
+  Louisiana or Virginia and leaves out countywide absentee votes in some states; its raw file stays in
+  `data/raw/US/nyt_precincts_2020.geojson.gz`.
+
+**National screen, 2020 option** (user, 2026-12-10): the statewide fills, national popular vote and Electoral
+College use the FEC's 2020 table 2 (`build_us.py --add-2020` adds `dem20`, `rep20`, `total20`, `ev20`, `ev_dem20`,
+`ev_rep20` to `US/states.geojson`; Maine and Nebraska are written "ME*", "NE*" there). Electoral votes are 2020's own
+(2010 census), so no swing gives 306–232 as cast. The House, Precincts and Counties views use each state's
+`election_pres2020.json`; House seats per state stay today's.
 
 Not yet available (checked 2026-11-29):
 - **Pennsylvania governor 2026 (Shapiro–Garrity):** no statewide precinct file; the Department of State publishes

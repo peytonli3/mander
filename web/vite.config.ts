@@ -136,6 +136,6 @@ function submitPlan(): Plugin {
 export default defineConfig({
   base: "./",
   plugins: [submitPlan()],
-  server: { fs: { allow: [ROOT] } }, // the methodology page reads docs/methodology.md
+  server: { fs: { allow: [ROOT] } }, // the methodology page reads docs/how-it-works.md
   build: { rollupOptions: { input: { main: resolve(ROOT, "web/index.html"), methodology: resolve(ROOT, "web/methodology.html") } } },
 });

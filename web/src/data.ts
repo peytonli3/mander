@@ -73,11 +73,11 @@ export async function getJSON<T>(url: string): Promise<T> {
   return r.json() as Promise<T>;
 }
 
-// The trial build (data/trial, served as data-trial/) is the default since 2026-12-09; "?old" in the page URL loads the
-// previous maps (web/public/data), kept for now. ("?trial" still works and changes nothing.)
-export const TRIAL = !new URLSearchParams(location.search).has("old");
-/** The query prefix that keeps the current data set in links: "old&" for the previous maps, "" for the default. */
-export const DATA_QS = TRIAL ? "" : "old&";
+// The site's data is web/public/data (the trial build became the live data on 2026-12-10). "?trial" loads a trial
+// build from data-trial/ (a link to data/trial, made only for local trial work; not part of the site).
+export const TRIAL = new URLSearchParams(location.search).has("trial");
+/** The query prefix that keeps the current data set in links: "trial&" for a trial build, "" for the site's data. */
+export const DATA_QS = TRIAL ? "trial&" : "";
 
 export function dataUrl(code: string, file: string): string {
   return new URL(`${TRIAL && code !== "US" ? "data-trial" : "data"}/${code}/${file}`, document.baseURI).href;

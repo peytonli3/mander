@@ -99,7 +99,7 @@ def peninsulas(a, seats, target, margin, floor, cap, tol, tidy, data, seconds, r
             from optimize import competitive_value, proportional_value
             from metrics import tidy_terms
             if target[0] == "competitive":
-                return (competitive_value(share) + tidy_terms(pp, tidy, 0, seats),)
+                return (competitive_value(share, target[1] if len(target) > 1 else None) + tidy_terms(pp, tidy, 0, seats),)
             if target[0] == "typical":  # ("typical", target shares, weight[, the meta entry with a seat term])
                 from optimize import typical_value
                 typ = target[3] if len(target) > 3 else {"target": target[1], "weight": target[2]}
@@ -977,7 +977,7 @@ def main():
                     continue
                 tgt = ("typical", tuple(meta[pk]["target"]), meta[pk]["weight"], meta[pk])
             else:
-                tgt = ("competitive",) if e["kind"].startswith("competitive") else \
+                tgt = ("competitive", meta.get("symmetric")) if e["kind"].startswith("competitive") else \
                     ("proportional", statewide, pc["swing_range"], pc["swing_step"], pc["pp_weight"])
             cap = meta.get("county_split_cap", -1) if e["kind"].endswith("_county") else -1
             jobs.append((i, plans[i], tgt, 0.0, e.get("pp_floor", 0.0), cap,

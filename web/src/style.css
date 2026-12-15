@@ -171,6 +171,7 @@ footer a { color: inherit; }
 
 /* ---- drawing mode */
 .tabs { margin-top: 10px; }
+#mode-tabs[hidden] { display: none; } /* (.seg sets display: flex, which beat the hidden attribute: the tabs showed on the national screen) */
 .tabs button { flex: 1 1 0; }
 .tabs button[aria-selected="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
 #panel.drawing #view-buttons button[data-view="precincts"], #panel.drawing #view-buttons button[data-view="counties"] { display: none; }
@@ -240,6 +241,7 @@ footer a { color: inherit; }
 .nat-controls { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
 .nat-controls select { font: inherit; font-size: 13px; padding: 3px 4px; }
 .nat-county { font-size: 13px; display: flex; align-items: center; gap: 4px; }
+.nat-basis { flex-basis: 100%; font-size: 12px; }
 
 #loadbar { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 5; background: rgba(255,255,255,0.95);
   border-radius: 6px; padding: 6px 10px; box-shadow: 0 1px 4px rgba(0,0,0,0.2); font-size: 12px; display: flex; align-items: center; gap: 8px; }
@@ -276,3 +278,38 @@ footer a { color: inherit; }
 #hist text, #hist line { pointer-events: none; }
 #float-body #swing-label { white-space: nowrap; }
 #hist svg text.mark-label.legend { font-weight: 400; fill: var(--ink-2); }
+
+.tt-sub { grid-column: 1 / -1; margin-top: 4px; color: var(--ink-3); font-size: 11.5px; }
+/* national "Closest races" list */
+.close-races { margin-top: 14px; }
+.close-races h3 { font-size: 13px; margin: 0 0 4px; display: flex; align-items: center; gap: 4px; }
+.close-tip { font-size: 12px; margin-bottom: 6px; }
+.close-row { display: flex; justify-content: space-between; width: 100%; border: 0; border-bottom: 1px solid #fff;
+  padding: 4px 8px; font: inherit; font-size: 13px; color: #1f1f1f; cursor: pointer; text-align: left; }
+.close-row:hover { outline: 2px solid #1f1f1f; outline-offset: -2px; }
+.tip-tag { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; background: #1f1f1f;
+  color: #fff; border-radius: 3px; padding: 0 4px; margin-left: 4px; }
+.close-divider { font-size: 12px; font-weight: 700; text-align: center; padding: 5px 0; border-top: 2px solid #1f1f1f;
+  border-bottom: 2px solid #1f1f1f; margin: 2px 0; }
+
+/* State view: every district of the map shown (user, 2026-12-13) */
+.district-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 4px; }
+.district-list.long { max-height: 320px; overflow-y: auto; padding: 2px; }
+.dist-row { display: flex; justify-content: space-between; padding: 3px 8px; font-size: 13px; color: #1f1f1f;
+  background: #fff; border: 1px solid #c8c8c8; border-radius: 3px; cursor: default; }
+.dist-row:hover { outline: 2px solid #1f1f1f; outline-offset: -2px; }
+
+/* Draw tab: export dialog (user, 2026-12-14): a box in the middle of the screen */
+.modal-backdrop { position: fixed; inset: 0; z-index: 100; background: rgba(0, 0, 0, 0.35); display: flex;
+  align-items: center; justify-content: center; }
+.modal-backdrop[hidden] { display: none; }
+.modal { background: var(--surface); border-radius: 8px; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.25); padding: 16px;
+  width: min(420px, calc(100vw - 32px)); }
+.modal h2 { margin: 0 0 10px; font-size: 16px; }
+.export-menu { display: flex; flex-direction: column; gap: 6px; }
+.export-menu button { font: inherit; text-align: left; padding: 8px 10px; border: 1px solid var(--line);
+  background: var(--surface); border-radius: 6px; cursor: pointer; }
+.export-menu button:hover { background: var(--surface-2); }
+.modal-actions { display: flex; justify-content: flex-end; margin-top: 12px; }
+.modal-actions button { font: inherit; padding: 6px 12px; border: 1px solid var(--line); background: var(--surface);
+  border-radius: 6px; cursor: pointer; }

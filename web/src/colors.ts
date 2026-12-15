@@ -57,3 +57,34 @@ export function shareColor(v: number): string {
   }
   return STOPS[STOPS.length - 1][1];
 }
+
+/** Swing maps (user, 2026-12-12): the shift in two-party margin from 2020 to 2024, in points; the scale's full red
+ *  and blue at ±15 points (user's choice), gray at no shift. Stored as a feature-state in 0..1 (0.5 = no shift;
+ *  negative = no data). */
+export const SWING_MAX = 15;
+export const SWING_STOPS: [number, string][] = [
+  [0, "#7c1616"], [0.1, "#b8302d"], [0.2, "#e65a52"], [0.3, "#f6a097"], [0.4, "#fdd3cf"],
+  [0.5, "#efefef"],
+  [0.6, "#cce3fd"], [0.7, "#84b9f3"], [0.8, "#338ced"], [0.9, "#1b64be"], [1, "#0e3d7e"],
+];
+
+export function swingColorExpression(stateKey: string): unknown {
+  const v = ["coalesce", ["feature-state", stateKey], -1];
+  return ["case", ["<", v, 0], NO_DATA, ["interpolate", ["linear"], v, ...SWING_STOPS.flatMap(([s, c]) => [s, c])]];
+}
+
+export function swingLegendCss(): string {
+  return `linear-gradient(to right, ${SWING_STOPS.map(([s, c]) => `${c} ${(s * 100).toFixed(0)}%`).join(", ")})`;
+}
+
+/** The change in two-party margin (Democratic minus Republican, points) from the older votes to the newer; NaN
+ *  without votes in either. */
+export function marginShift(dOld: number, rOld: number, dNew: number, rNew: number): number {
+  if (!(dOld + rOld > 0) || !(dNew + rNew > 0)) return NaN;
+  return ((dNew - rNew) / (dNew + rNew) - (dOld - rOld) / (dOld + rOld)) * 100;
+}
+
+/** A margin shift as the swing maps' feature-state value (-1: no data). */
+export function encodeShift(dm: number): number {
+  return Number.isNaN(dm) ? -1 : Math.min(1, Math.max(0, 0.5 + dm / (2 * SWING_MAX)));
+}

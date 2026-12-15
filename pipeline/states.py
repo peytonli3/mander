@@ -83,7 +83,7 @@ STATES = {
             # of residents in a different district from every map already kept; at most `max` maps including the best
             # base_slack: how close the most compact maps' alternatives must be to their best -- mean PP within 2%
             # (county-following: same number of splits too). Fair maps (competitive, proportional, average and
-            # vote-matched random map): up to `max` clearly different maps within this gap of the best's score (user,
+            # symmetric random map): up to `max` clearly different maps within this gap of the best's score (user,
             # 2026-12-10; no limit 2026-12-09 to 12-10)
             # quick run after a user submission: settings within these thresholds of the site's best (see
             # optimize.closest_settings): at most `seats` margin seats short, or tied with a tie-breaker gap <= `value`
@@ -143,6 +143,8 @@ STATES = {
             },
             "senate": {
                 "label": "NC Senate",
+                # power gerrymanders (trial): the supermajority is the veto override, 3/5 (NC Const. art. II, sec. 22)
+                "supermajority": 0.6,
                 "seats": 50,
                 "plan": "SL 2023-146 (SB 758, Realign NC Senate Districts 2023)",
                 "enacted": "2023-10-25",
@@ -153,6 +155,8 @@ STATES = {
             },
             "house": {
                 "label": "NC House",
+                # power gerrymanders (trial): the supermajority is the veto override, 3/5 (NC Const. art. II, sec. 22)
+                "supermajority": 0.6,
                 "seats": 120,
                 "plan": "SL 2023-149 (HB 898, House Redistricting Plan 2023)",
                 "enacted": "2023-10-25",
@@ -352,10 +356,16 @@ def use_local_plan(code, chamber, path, source, member=None):
     c["baf"], c["baf_member"], c["source"] = f"local:{path}", member, source
 
 
-def _ens(seats, seed):
-    """Congressional ensemble settings scaled by district count (as tuned for NC, NY, ME, MA, PA)."""
+def _ens(seats, seed, **leg):
+    """Congressional ensemble settings scaled by district count (as tuned for NC, NY, ME, MA, PA); legislative
+    chambers (keyword: chamber=seats) take the settings already used for a chamber of similar size (NC Senate 50 /
+    NY Senate 63 / NC House 120 / NY Assembly 150 districts), seeds seed+1, seed+2, ..."""
     burn = max(2_000, round(300 * seats, -2))
-    return {"congress": {"burn_in": burn, "thin": burn // 10, "seed": seed}}
+    out = {"congress": {"burn_in": burn, "thin": burn // 10, "seed": seed}}
+    for i, (ch, n) in enumerate(leg.items(), start=1):
+        b, t = (9_600, 1_600) if n <= 50 else (12_000, 2_000) if n <= 63 else (20_000, 4_000) if n <= 120 else (25_000, 5_000)
+        out[ch] = {"burn_in": b, "thin": t, "seed": seed + i}
+    return out
 
 
 # Michigan: "Districts shall be geographically contiguous. Island areas are considered to be contiguous by land
@@ -374,7 +384,7 @@ STATES["MI"] = _state("Michigan", "26", "MI", "EPSG:3078", 10_077_331, {
                        "local:prep/prep_mi_senate.py", None, 0.05),
     "house": _chamber("MI House", 110, "2024 House plan (\"Motown Sound FC E1\", MICRC remedial plan)", "2024-03-27",
                       _BEF24, _SLDL24, r"26_MI_SLDL24\.txt$", 0.05),
-}, _ens(13, 51), island_same_county=True,
+}, _ens(13, 51, senate=38, house=110), island_same_county=True,
     links=[{"name": "Mackinac Bridge", "a": [-84.7275, 45.7770], "b": [-84.7290, 45.8560]}])
 
 # Wisconsin: Assembly districts "to consist of contiguous territory" (Wis. Const. art. IV sec. 4); Clarke v.
@@ -389,7 +399,7 @@ STATES["WI"] = _state("Wisconsin", "55", "WI", "EPSG:3071", 5_893_718, {
                        r"55_WI_SLDU24\.txt$", 0.05),
     "assembly": _chamber("WI Assembly", 99, "2024 Assembly plan (2023 Wisconsin Act 94)", "2024-02-19", _BEF24, _SLDL24,
                          r"55_WI_SLDL24\.txt$", 0.05),
-}, _ens(8, 61))
+}, _ens(8, 61, senate=33, assembly=99))
 
 # Texas: Senate districts of "contiguous territory" (Tex. Const. art. III sec. 25); House districts follow county
 # lines where possible (sec. 26); no state rule for U.S. House districts beyond practice. U.S. House: the 2025
@@ -405,7 +415,7 @@ STATES["TX"] = _state("Texas", "48", "TX", "EPSG:3083", 29_145_505, {
                        r"48_TX_SLDU22\.txt$", 0.05),
     "house": _chamber("TX House", 150, "2021 House plan (PLANH2316)", "2021-10-25", _BEF22, _SLDL22,
                       r"48_TX_SLDL22\.txt$", 0.10),
-}, _ens(38, 71))
+}, _ens(38, 71, senate=31, house=150))
 
 # Connecticut: districts "consist of contiguous territory" (Conn. Const. art. III secs. 3-4); towns are not
 # divided except to form districts within them. NYT results are by town (169), so towns the enacted plans divide
@@ -449,7 +459,7 @@ STATES["WA"] = _state("Washington", "53", "WA", "EPSG:26910", 7_705_281, {
                          _BEF118, _CD118, r"53_WA_CD118\.txt$", 0.01, strict=True),
     "legislature": _chamber("WA Legislature", 49, "2024 legislative plan (Soto Palmer v. Hobbs remedial map)",
                             "2024-03-15", _BEF24, _SLDU24, r"53_WA_SLDU24\.txt$", 0.05),
-}, _ens(10, 101), links=[
+}, _ens(10, 101, legislature=49), links=[
     {"name": "ferry Seattle-Bainbridge", "a": [-122.3393, 47.6026], "b": [-122.5096, 47.6227]},
     {"name": "ferry Seattle-Bremerton", "a": [-122.3393, 47.6026], "b": [-122.6238, 47.5622]},
     {"name": "ferry Edmonds-Kingston", "a": [-122.3851, 47.8133], "b": [-122.4980, 47.7955]},
@@ -477,7 +487,7 @@ STATES["AK"] = _state("Alaska", "02", "AK", "EPSG:3338", 733_391, {
                        _BEF22, _SLDU22, r"02_AK_SLDU22\.txt$", 0.05),
     "house": _chamber("AK House", 40, "2022 House plan (Redistricting Board)", "2021-11-10", _BEF22, _SLDL22,
                       r"02_AK_SLDL22\.txt$", 0.05),
-}, {}, water_contiguity_m=20_000, estimated_all=True,
+}, {k: v for k, v in _ens(1, 121, senate=20, house=40).items() if k != "congress"}, water_contiguity_m=20_000, estimated_all=True,
     # the Aleutians cross the 180th meridian: frame the mainland and the chain east of it
     bbox=[-179.5, 51.0, -129.9, 71.5],
     estimate_note={
@@ -505,7 +515,7 @@ STATES["FL"] = _state("Florida", "12", "FL", "EPSG:3087", 21_538_187, {
                                        # plan lands at ±1.1% (a warning; optimizer starts rebalance it)
     "senate": _chamber("FL Senate", 40, "2022 Senate plan (SJR 100)", "2022-02-03", _BEF22, _SLDU22, r"12_FL_SLDU22\.txt$", 0.05),
     "house": _chamber("FL House", 120, "2022 House plan (SJR 100)", "2022-02-03", _BEF22, _SLDL22, r"12_FL_SLDL22\.txt$", 0.05),
-}, _ens(28, 111),
+}, _ens(28, 111, senate=40, house=120),
     # water: lenient -- the Florida Supreme Court accepts contiguity by water (In re SJR 1176, 2012), so precincts
     # own their whole share of enclosed water (bays, the Keys' waters) for connections (DATA_SOURCES.md)
     water_rule="lenient")
@@ -598,3 +608,55 @@ for _ab, (_pl, _dt, _src) in _RDH_PLANS.items():
                                                    plan=_pl, enacted=_dt, source=_src)
     else:
         STATES[_ab]["chambers"]["congress"].update(baf=None, plan=None, enacted=None, source=None)  # (no enacted map)
+
+# ---------------------------------------------------------------- statehouses for the remaining states (trial only)
+# 2026-12-12 (user: "setup enacted maps too in all states with not weird state legislatures"; "skip the coarse ones
+# for now"): with MANDER_TRIAL=1 only, each remaining state gets its legislative chambers from the Census Bureau's
+# national block equivalency files (2024 file where the state is in it, else 2022), added to the built state by
+# pipeline/add_plan.py (precincts split along the lines, no rebuild). Chambers of two-member districts that share one
+# map (Arizona, Idaho, New Jersey: each Senate district also elects two House members) are one "legislature" chamber,
+# as Washington; the West Virginia Senate is 17 two-member districts. Left out: mixed single- and multi-member
+# chambers (Maryland House of Delegates, New Hampshire House, North Dakota House, South Dakota House, Vermont) and the
+# coarse town-based chambers (Connecticut, Hawaii, Maine House: already configured, no random/optimized maps).
+# Plans are as in the Census files (the plan for that year's elections); later redraws are not checked yet.
+_SLDU22_LOCAL, _SLDL22_LOCAL = "local:data/raw/_shared/sldu_2022.zip", "local:data/raw/_shared/sldl_2022.zip"
+_SLDU24_LOCAL, _SLDL24_LOCAL = "local:data/raw/_shared/sldu24.zip", "local:data/raw/_shared/sldl24.zip"
+_IN24 = {"sldu": {"GA", "MN", "MT", "ND", "OH"}, "sldl": {"GA", "MN", "MT", "ND", "OH", "SC"}}
+_LOWER = {"CA": "Assembly", "NV": "Assembly", "VA": "House of Delegates", "WV": "House of Delegates"}
+# state: chambers as (key, label suffix, file, seats); "senate"/"house" unless one map serves both
+_LEG_TRIAL = {
+    "AL": [("senate", 35), ("house", 105)], "AZ": [("legislature", 30)], "AR": [("senate", 35), ("house", 100)],
+    "CA": [("senate", 40), ("assembly", 80)], "CO": [("senate", 35), ("house", 65)],
+    "DE": [("senate", 21), ("house", 41)], "GA": [("senate", 56), ("house", 180)], "ID": [("legislature", 35)],
+    "IL": [("senate", 59), ("house", 118)], "IN": [("senate", 50), ("house", 100)],
+    "IA": [("senate", 50), ("house", 100)], "KS": [("senate", 40), ("house", 125)],
+    "KY": [("senate", 38), ("house", 100)], "LA": [("senate", 39), ("house", 105)], "MD": [("senate", 47)],
+    "MN": [("senate", 67), ("house", 134)], "MS": [("senate", 52), ("house", 122)],
+    "MO": [("senate", 34), ("house", 163)], "MT": [("senate", 50), ("house", 100)], "NE": [("legislature", 49)],
+    "NV": [("senate", 21), ("assembly", 42)], "NH": [("senate", 24)], "NJ": [("legislature", 40)],
+    "NM": [("senate", 42), ("house", 70)], "ND": [("senate", 47)], "OH": [("senate", 33), ("house", 99)],
+    "OK": [("senate", 48), ("house", 101)], "OR": [("senate", 30), ("house", 60)],
+    "RI": [("senate", 38), ("house", 75)], "SC": [("senate", 46), ("house", 124)], "SD": [("senate", 35)],
+    "TN": [("senate", 33), ("house", 99)], "UT": [("senate", 29), ("house", 75)],
+    "VA": [("senate", 40), ("house", 100)], "WV": [("senate", 17), ("house", 100)],
+    "WY": [("senate", 31), ("house", 62)],
+}
+if __import__("os").environ.get("MANDER_TRIAL") == "1":
+    for _ab, _chs in _LEG_TRIAL.items():
+        _st = STATES[_ab]
+        _ens_leg = _ens(1, 300 + 10 * list(_LEG_TRIAL).index(_ab), **{k: n for k, n in _chs})
+        for _key, _n in _chs:
+            _kind = "sldl" if _key in ("house", "assembly") else "sldu"
+            _y24 = _ab in _IN24[_kind]
+            _file = {("sldu", False): _SLDU22_LOCAL, ("sldl", False): _SLDL22_LOCAL,
+                     ("sldu", True): _SLDU24_LOCAL, ("sldl", True): _SLDL24_LOCAL}[(_kind, _y24)]
+            _member = rf"{_st['fips']}_{_ab}_{_kind.upper()}{'24' if _y24 else '22'}\.txt$"
+            _label = {"senate": "Senate", "house": _LOWER.get(_ab, "House"), "assembly": "Assembly",
+                      "legislature": "Legislature"}[_key]
+            _plan = (f"Legislative districts ({'2024' if _y24 else '2022'} elections)" +
+                     (", two members each" if _key == "legislature" and _ab != "NE" or (_ab, _key) == ("WV", "senate")
+                      else ""))
+            _st["chambers"][_key] = _chamber(f"{_ab} {_label}", _n, _plan, None,
+                                             _BEF24 if _y24 else _BEF22, _file, _member, 0.05)
+            _st["ensemble"][_key] = _ens_leg[_key]
+            _st["optimize"]["steps"][_key] = 200_000

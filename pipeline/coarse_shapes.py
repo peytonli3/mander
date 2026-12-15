@@ -23,6 +23,14 @@ from shapely.geometry import mapping, shape
 
 sys.path.insert(0, str(Path(__file__).parent))
 from states import STATES  # noqa: E402
+from paths import BUILD_ROOT  # noqa: E402
+
+
+def _tiles(d):
+    """The precinct tiles source: beside the served files (trial builds), else in the working folder
+    (BUILD_ROOT/<STATE>; the live site since the trial build became the live data, 2026-12-10)."""
+    f = d / "tiles_precincts.geojsonl"
+    return f if f.exists() else BUILD_ROOT / d.name / "tiles_precincts.geojsonl"
 
 TOLERANCE_M = 500.0  # simplification: well under a pixel at zoom 5 (~5 km per pixel)
 HOLE_M2 = 1e6  # holes under 1 km² are filled
@@ -34,7 +42,7 @@ def plan_hash(assign):
 
 def _units(d, crs):
     geom = {}
-    with open(d / "tiles_precincts.geojsonl") as f:
+    with open(_tiles(d)) as f:
         for line in f:
             ft = json.loads(line)
             k = ft["properties"]["pid"]
@@ -49,7 +57,7 @@ def _simplified_units(d, crs):
     """The units simplified once, together (so neighbors keep a shared border), cached beside the shapes
     (coarse/units.wkb, remade when the precinct tiles change): a map's districts are then a quick merge of them."""
     cache = d / "coarse" / "units.wkb"
-    src = d / "tiles_precincts.geojsonl"
+    src = _tiles(d)
     import os
     if cache.exists() and cache.stat().st_mtime >= src.stat().st_mtime and os.environ.get("COARSE_FORCE") != "1":
         return np.array([shapely.from_wkb(bytes.fromhex(h)) if h else None for h in json.loads(cache.read_text())], dtype=object)
@@ -179,7 +187,12 @@ def _dissolve(units, groups, crs, key):
 def update(d, code=None, chamber="congress"):
     d = Path(d)
     code = code or d.name
-    if not (d / "tiles_precincts.geojsonl").exists():
+    if chamber != "congress":
+        # the zoomed-out (national) maps are U.S. House only, and coarse/index.json is one per state: a legislative
+        # selection used to overwrite it with its own plans and delete the House shapes (NC, 2026-12-14)
+        return
+    if not _tiles(d).exists():
+        print(f"[{code} {chamber}] district shapes not updated: no precinct tiles", flush=True)
         return
     crs = STATES[code]["crs"]
     out = d / "coarse"
