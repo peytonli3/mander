@@ -44,6 +44,7 @@ from metrics import PlanContext, metrics_json, plan_metrics, relabel_like  # noq
 from states import STATES  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
+import limits  # noqa: E402
 from paths import ARCHIVE_ROOT, BUILD_ROOT, SUBMISSIONS_ROOT, WEB_ROOT  # noqa: E402,F401  (live or trial)
 
 
@@ -191,7 +192,7 @@ def run(code, chamber, engine, chains, out_dir, n_plans=None):
         else:
             jobs = [(g, seeds[k], k, per_chain[k], burn_in, thin, seats, tol, dtype, label) for k in range(chains)]
             fn = chain_gerrychain
-        with mp.get_context("fork").Pool(min(chains, os.cpu_count() or 1)) as pool:
+        with mp.get_context("fork").Pool(min(chains, limits.workers())) as pool:
             results = dict(pool.imap_unordered(fn, jobs))
     minutes = (time.time() - t0) / 60
     # a chain that never got a seed plan is dropped; the finished chains are kept (fewer plans, renumbered chains)
@@ -254,6 +255,9 @@ def run(code, chamber, engine, chains, out_dir, n_plans=None):
     with gzip.open(out_dir / f"ensemble_{chamber}.bin.gz", "wb", compresslevel=9) as f:
         f.write(plans.tobytes())
     (out_dir / f"ensemble_{chamber}_stats.json").write_text(json.dumps(stats, separators=(",", ":")))
+    if chamber == "congress":
+        import representative  # (the national view's random map)
+        representative.write(out_dir)
     hist = np.bincount(m["dem_seats"].astype(int), minlength=seats + 1)
     print(f"[{label}] done in {minutes:.1f} min. diagnostics: {stats['diagnostics']}")
     print(f"[{label}] Dem seats histogram: " + " ".join(f"{s}:{c}" for s, c in enumerate(hist) if c), flush=True)
@@ -278,6 +282,9 @@ def restats(code, chamber, out_dir, relabel=False):
     stats.pop("pp_min", None)  # retired metric
     stats.update(metrics_json(m))
     path.write_text(json.dumps(stats, separators=(",", ":")))
+    if chamber == "congress":
+        import representative  # (the national view's random map)
+        representative.write(out_dir)
     print(f"[{chamber}] recomputed metrics for {len(plans)} saved plans: {', '.join(m)}")
 
 

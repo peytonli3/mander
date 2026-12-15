@@ -3,11 +3,11 @@ counties instead of thousands of precincts (2026-12-04).
 
     .venv/bin/python pipeline/coarse_shapes.py <state folder> [...]
 
-For every map a page can show first in a setting -- the enacted plan and each setting's best optimized map (rank 0) --
+For every map a page can show first in a setting -- the enacted plan, the most representative random map and each setting's best optimized map (rank 0) --
 the precincts of each district are merged into one shape (they fit together exactly: a coverage union), and all of a
 map's districts are simplified together so neighboring districts keep a shared border (coverage simplification).
 Files are named by the map's content (coarse/<hash>.json), so only new best maps are computed, and files no longer
-used by any best map are deleted. coarse/index.json: {"enacted": hash, "<plan index>": hash, ...};
+used by any best map are deleted. coarse/index.json: {"enacted": hash, "random": hash, "<plan index>": hash, ...};
 coarse/counties.json: the counties, once. Called after every optimizer selection (optimize.assemble).
 """
 import gzip
@@ -22,6 +22,7 @@ import shapely
 from shapely.geometry import mapping, shape
 
 sys.path.insert(0, str(Path(__file__).parent))
+import representative  # noqa: E402
 from states import STATES  # noqa: E402
 from paths import BUILD_ROOT  # noqa: E402
 
@@ -201,11 +202,21 @@ def update(d, code=None, chamber="congress"):
     n = p["n"]
     wanted = {}  # hash -> assignment
     index = {}
-    en = json.loads((d / "enacted.json").read_text()).get(chamber, {}).get("district")
+    ch = json.loads((d / "enacted.json").read_text()).get(chamber, {})
+    en = ch.get("district")
     if en is not None:
         h = plan_hash(en)
         wanted[h] = np.asarray(en)
         index["enacted"] = h
+    if ch.get("before"):  # (the map before a mid-decade redraw)
+        h = plan_hash(ch["before"]["district"])
+        wanted[h] = np.asarray(ch["before"]["district"])
+        index["before"] = h
+    rep = representative.write(d)  # (the most representative random map: the national view's "random" choice)
+    if rep is not None:
+        h = plan_hash(rep)
+        wanted.setdefault(h, rep)
+        index["random"] = h
     if en is None and code != "DC" and not (d / f"optimized_{chamber}.json").exists():
         # one House seat (no chamber built): the whole state is the district
         allone = np.ones(n, dtype=np.int64)

@@ -139,6 +139,11 @@ page; tooltips on the site stay short and point here.
   against a target of 4. Most competitive is the one fair setting scored at the 2024 vote alone.) Before 2026-12-12 there was no seat term and credit peaked only
   at exactly 50%: which party won the close seats was left to chance, and the best maps' seats looked like
   gerrymanders in several states (Pennsylvania 2 of 17 Democratic, North Carolina 11 of 14).
+- **Most representative random map** (user, 2026-12-15): the default of the Random plans view, one of the 1,000 random maps and
+  not an optimized one. Among the maps with the random average of Democratic seats, rounded, the one with the least
+  squared distance between its sorted district shares and the random maps' average sorted shares (2024 votes); computed
+  in the browser (`representativePlan`) and, for the national view's choice (user, 2026-12-15), by the same rule in
+  `pipeline/representative.py`. It takes over the role of the Average random map below.
 - **Average random map** (internally "typical"; 2026-12-05 to 2026-12-12, dropped by the user's choice: it gave the
   same seats as the Symmetric random map in 36 of 44 states). Its target, the random maps' average sorted district
   shares, is still computed (`typical` in the metadata), and the Symmetric target is built from it: sort each map's
@@ -161,6 +166,10 @@ page; tooltips on the site stay short and point here.
     - **Seats (since 2026-12-10):** minus |the map's expected Democratic seats − the target's|. Expected seats are
       averaged over uniform swings, weighted as in Proportional to votes (Student t, 4 degrees of freedom, 5-point
       scale). A 1-seat gap therefore costs as much as a typical random map's whole-shape distance.
+    - **Two seat gaps (user, 2026-12-15):** the seat term is now ½ × the gap above + ½ × the same gap at the 2024 vote
+      itself (the 0.2-point seat curve, as in Highly competitive). Pennsylvania's House map met the swing average exactly
+      (99.7 expected seats) but won 105 seats at the 2024 vote where the target wins 100. Half each rather than 1 each:
+      the two gaps usually move together, so 1 each would count one miss twice and halve the weight of shape.
     - **Why both:** the shape term alone can't tell a district at 49% from one at 51%. Tennessee's map matched the
       target's shape but won 1 seat instead of 3.
     - The target, the bounds, the expected seats and the seat weight are stored in the metadata (`symmetric`).
@@ -392,6 +401,12 @@ setting and compactness level.
   majority (218th of 435 by Democratic share), marked in the list and named above it with its margin.
 - **State shapes** (2026-12-14): every state is drawn from the outline of its own precincts (merged, gaps closed and simplified at 0.0003°, ~30 m), served as map tiles (data/US/states.pmtiles), so neighboring states line up with the open state's precincts; the Census 1:20,000,000 shapes are no longer drawn.
 - **Export** (Draw tab, 2026-12-14): block assignment CSV (every 2020 block by its interior point's unit), precinct CSV, and GeoJSON, shapefile and KML of the districts merged from the units' shapes (simplified to about 10 m).
+- **Districts in order** (user, 2026-12-15): on state pages this chart replaced "Seats by winning margin" (the national screen keeps
+  that one). One dot per district of the map shown, from most Republican to most Democratic, by two-party share; behind
+  it the 5th–95th percentile and median of the random plans at the same rank, at the election and swing shown. Computed
+  in the browser from the random plans (`web/src/districtorder.ts`). No ranges while a drawing is incomplete or where a
+  chamber has no random plans. Considered and not added: the share of each party's voters living in districts it won
+  (the efficiency gap says more). Mean–median stays, without party color: its sign misleads in lopsided states.
 - **Metrics table** (user, 2026-12-14): the majority-minority, "Seats, near-ties split" and "Partisan bias at 50%" rows removed (efficiency gap and mean–median kept as the fairness measures); the optimized column is headed by its setting alone ("R gerrymander").
 - **Gerrymander seat line** (2026-12-14, display only; the ranking is unchanged): +5..+20 now read "9 D seats won by
   10+ points", counting whole districts with at least that margin (one won by 9.9 is left out); In reach reads

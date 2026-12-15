@@ -213,6 +213,8 @@ footer a { color: inherit; }
 #draw-chip .warn { color: #b3261e; font-weight: 600; }
 #draw-chip .muted { color: var(--ink-2); }
 .seg button[hidden] { display: none; }
+#before-buttons, .seg.rep { margin-bottom: 12px; }
+#before-buttons[hidden] { display: none; }
 #draw-table td.detached { color: #a15c00; }
 #draw-table td[data-focus] { cursor: pointer; text-decoration: underline dotted; }
 #draw-table td[data-focus]:hover { text-decoration: underline; }
@@ -257,6 +259,11 @@ footer a { color: inherit; }
 .mh-col:hover { background: rgba(0, 0, 0, 0.04); }
 .mh-bar { width: 100%; border-radius: 4px 4px 0 0; min-height: 2px; }
 .mh-mid { width: 1px; align-self: stretch; background: var(--ink-2); opacity: 0.5; }
+.do { margin: 10px 0 4px; }
+.do svg { display: block; }
+.do text { font-size: 10px; fill: var(--ink-2); font-variant-numeric: tabular-nums; }
+.do-key { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--ink-2); margin-top: 4px; }
+.do-key i { width: 12px; height: 12px; border-radius: 2px; background: linear-gradient(#d9d9d9 43%, #8a8a8a 43% 57%, #d9d9d9 57%); }
 .mh-axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--ink-2); margin-top: 3px; }
 
 /* floating box over the map, top right (left of the zoom buttons): uniform swing and the statewide / national vote */

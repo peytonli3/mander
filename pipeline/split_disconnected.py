@@ -231,6 +231,9 @@ def main(code):
     for ch in en.values():
         d = np.asarray(ch["district"])
         ch["district"] = np.concatenate([d, d[cols]]).tolist()
+        if ch.get("before"):  # (the map before a mid-decade redraw)
+            d = np.asarray(ch["before"]["district"])
+            ch["before"]["district"] = np.concatenate([d, d[cols]]).tolist()
     (out / "enacted.json").write_text(json.dumps(en))
     g = nx.Graph()
     g.add_nodes_from(range(N))

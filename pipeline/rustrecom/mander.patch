@@ -69,10 +69,10 @@ index a634c0f..a0ddacd 100644
  }
 diff --git a/src/objectives/mander.rs b/src/objectives/mander.rs
 new file mode 100644
-index 0000000..9628bf9
+index 0000000..82bd962
 --- /dev/null
 +++ b/src/objectives/mander.rs
-@@ -0,0 +1,1215 @@
+@@ -0,0 +1,1238 @@
 +//! `mander` objective: goal-seeking redistricting scores for the `mander` simulator
 +//! (seats with a durability margin, competitiveness, proportionality, compactness),
 +//! with an optional Polsby-Popper floor and county-split penalty / cap.
@@ -221,6 +221,11 @@ index 0000000..9628bf9
 +    pub typical_seat_target: f64,
 +    pub typical_seat_weight: f64,
 +    pub typical_seat_sigma: f64,
++    /// (2026-12-15, Symmetric maps) second seat term of the typical goal, at the 2024 vote itself: minus
++    /// typical_now_weight x |Dem seats - typical_now_target|, seats on the narrow curve typical_now_sigma (0 weight: off)
++    pub typical_now_target: f64,
++    pub typical_now_weight: f64,
++    pub typical_now_sigma: f64,
 +    /// power goal: seats needed for [majority, supermajority, blocking], weights, statewide swing points (share,
 +    /// in the target party's favor), per-district standard deviation (share), weight of expected seats / k
 +    pub power_seats: [f64; 3],
@@ -331,6 +336,9 @@ index 0000000..9628bf9
 +        typical_seat_target: f("typical_seat_target", 0.0),
 +        typical_seat_weight: f("typical_seat_weight", 0.0),
 +        typical_seat_sigma: f("typical_seat_sigma", 0.05),
++        typical_now_target: f("typical_now_target", 0.0),
++        typical_now_weight: f("typical_now_weight", 0.0),
++        typical_now_sigma: f("typical_now_sigma", 0.002),
 +        power_seats: {
 +            let a = data.get("power_seats").and_then(|v| v.as_array()).cloned().unwrap_or_default();
 +            let g = |i: usize| a.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0);
@@ -964,6 +972,12 @@ index 0000000..9628bf9
 +                let e: f64 = shares.iter().map(|&x| 1.0 - cdf((0.5 - x) / p.typical_seat_sigma)).sum();
 +                v -= p.typical_seat_weight * (e - p.typical_seat_target).abs();
 +            }
++            if p.typical_now_weight > 0.0 {
++                // (2026-12-15) the same gap at the 2024 vote, no swing
++                let cdf = |x: f64| { let q = 1.0 + x * x / 4.0; 0.5 + 0.375 * (x / q.sqrt()) * (1.0 - x * x / (12.0 * q)) };
++                let e: f64 = shares.iter().map(|&x| 1.0 - cdf((0.5 - x) / p.typical_now_sigma)).sum();
++                v -= p.typical_now_weight * (e - p.typical_now_target).abs();
++            }
 +            v
 +        }
 +    };
@@ -1117,29 +1131,38 @@ index 0000000..9628bf9
 +    let pdf = |x: f64| if x.is_infinite() { 0.0 } else { (4.0 + x * x) / 3.0 * 0.375 * (1.0 + x * x / 4.0).powf(-2.5) };
 +    let midpoint = |a: f64, b: f64| if a.is_finite() && b.is_finite() { (a + b) / 2.0 } else if a.is_finite() { a + 1.0 } else { b - 1.0 };
 +    let mut total = 0.0;
++    // (2026-12-15: one pass, for big chambers: flips and intervals both ascend, so the seats won are a running count,
++    // and each point's curve values are computed once and carried to the next interval; the same numbers as before)
++    let curve = |x: f64| (cdf(x / sigma), pdf(x / sigma));
++    let mut won = 0usize;
++    let mut at_a = curve(edges[0]);
 +    for w in edges.windows(2) {
 +        let (a, b) = (w[0], w[1]);
 +        if b <= a {
 +            continue;
 +        }
 +        let mid = midpoint(a, b);
-+        let seats = flips.iter().filter(|&&f| f < mid).count() as f64;
++        while won < flips.len() && flips[won] < mid {
++            won += 1;
++        }
++        let seats = won as f64;
++        let at_b = curve(b);
 +        let v = statewide + mid;
 +        let (c, m) = if v <= 0.0 { (seats, 0.0) } else if v >= 1.0 { (seats - k as f64, 0.0) } else { (seats - k as f64 * statewide, -(k as f64)) };
-+        let mut cuts = vec![a, b];
-+        if m != 0.0 {
-+            let z0 = -c / m;
-+            if a < z0 && z0 < b {
-+                cuts = vec![a, z0, b];
-+            }
-+        }
-+        for seg in cuts.windows(2) {
-+            let (lo, hi) = (seg[0], seg[1]);
-+            let (lo_, hi_) = (lo / sigma, hi / sigma);
-+            let part = c * (cdf(hi_) - cdf(lo_)) + m * sigma * (pdf(lo_) - pdf(hi_));
++        let mut add = |lo: f64, hi: f64, at_lo: (f64, f64), at_hi: (f64, f64)| {
++            let part = c * (at_hi.0 - at_lo.0) + m * sigma * (at_lo.1 - at_hi.1);
 +            let m2 = midpoint(lo, hi);
 +            total += if c + m * m2 >= 0.0 { part } else { -part };
++        };
++        let z0 = if m != 0.0 { -c / m } else { f64::NAN };
++        if a < z0 && z0 < b {
++            let at_z = curve(z0);
++            add(a, z0, at_a, at_z);
++            add(z0, b, at_z, at_b);
++        } else {
++            add(a, b, at_a, at_b);
 +        }
++        at_a = at_b;
 +    }
 +    total
 +}

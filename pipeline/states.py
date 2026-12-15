@@ -1,4 +1,5 @@
 """Per-state configuration. Add a state by adding an entry here."""
+import limits  # noqa: F401  (memory cap: first, before anything heavy loads)
 
 STATES = {
     "NC": {
@@ -608,6 +609,24 @@ for _ab, (_pl, _dt, _src) in _RDH_PLANS.items():
                                                    plan=_pl, enacted=_dt, source=_src)
     else:
         STATES[_ab]["chambers"]["congress"].update(baf=None, plan=None, enacted=None, source=None)  # (no enacted map)
+
+# ---------------------------------------------------------------- maps before the mid-decade redraws
+# 2026-12-15 (user): the U.S. House map used in the 2024 election, for each state whose 2026 map is a different one
+# (NCSL's list of mid-decade redraws, without Missouri: its voters rejected the new map, so the 2024 map is in force).
+# Stored inside the chamber's entry in enacted.json ("before"); added by `pipeline/add_plan.py <ST> congress --before`,
+# which splits precincts along the old lines too. Block files: the Census Bureau's 119th Congress file.
+_B119 = "Census Bureau block equivalency file, 119th Congress (plans as submitted by the state)"
+BEFORE_REDRAW = {ab: {"plan": plan, "enacted": year, "source": _B119, "baf": f"data/raw/{ab}/baf_congress_cd119.txt"}
+                 for ab, plan, year in (
+    ("AL", "2023 congressional plan (court-ordered)", "2023"),
+    ("CA", "2021 congressional plan (Citizens Redistricting Commission)", "2021"),
+    ("FL", "2022 congressional plan", "2022"),
+    ("LA", "2024 congressional plan (SB 8)", "2024"),
+    ("NC", "2023 congressional plan (SL 2023-145)", "2023"),
+    ("OH", "2022 congressional plan (Ohio Redistricting Commission)", "2022"),
+    ("TN", "2022 congressional plan", "2022"),
+    ("TX", "2021 congressional plan", "2021"),
+    ("UT", "2021 congressional plan", "2021"))}
 
 # ---------------------------------------------------------------- statehouses for the remaining states (trial only)
 # 2026-12-12 (user: "setup enacted maps too in all states with not weird state legislatures"; "skip the coarse ones

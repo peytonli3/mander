@@ -98,6 +98,8 @@ def main(code, drop, dry=False):
     for ch in E.values():
         if isinstance(ch, dict) and isinstance(ch.get("district"), list) and len(ch["district"]) == n:
             ch["district"] = [x for x, kp in zip(ch["district"], keep) if kp]
+            if ch.get("before"):  # (the map before a mid-decade redraw)
+                ch["before"]["district"] = [x for x, kp in zip(ch["before"]["district"], keep) if kp]
     (out / "enacted.json").write_text(json.dumps(E))
     # edge-indexed files
     def rekey(d):

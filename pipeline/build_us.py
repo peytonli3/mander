@@ -18,6 +18,7 @@ Outputs (web/public/data/US/):
   house.geojson    enacted U.S. House districts of built states: state, district, dem, rep, total
 """
 
+import limits  # noqa: F401  (memory cap: first, before anything heavy loads)
 import json
 import urllib.request
 import xml.etree.ElementTree as ET

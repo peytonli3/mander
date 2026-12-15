@@ -7,6 +7,7 @@ so trial runs (on the trial builds' units) never touch the live site or its arch
     data/archive/<ST>           data/trial_archive/<ST>     every map found, by chamber
     data/submissions/<ST>       data/trial_submissions/<ST> maps drawn on the site
 """
+import limits  # noqa: F401  (memory cap: first, before anything heavy loads)
 import os
 from pathlib import Path
 

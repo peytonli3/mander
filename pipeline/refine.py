@@ -47,6 +47,7 @@ def rule_breaks(plan):
 from states import STATES  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
+import limits  # noqa: E402
 from paths import ARCHIVE_ROOT, BUILD_ROOT, SUBMISSIONS_ROOT, WEB_ROOT  # noqa: E402,F401  (live or trial)
 CHECKPOINTS = (15, 30, 60, 120, 240, 480)
 
@@ -1009,10 +1010,10 @@ def main():
         before = len(jobs)
         jobs = [j for j in jobs if hsh(j[1]) not in done_h]
         print(f"{before - len(jobs)} maps already polished; skipped", flush=True)
-    print(f"refining {len(jobs)} gerrymanders for {seconds:.0f} s each on {os.cpu_count()} threads", flush=True)
+    print(f"refining {len(jobs)} gerrymanders for {seconds:.0f} s each on {limits.workers()} threads", flush=True)
     t0 = time.time()
     report = []
-    with mp.get_context("fork").Pool(os.cpu_count() or 1) as pool:
+    with mp.get_context("fork").Pool(limits.workers()) as pool:
         for idx, plan, history, tried, accepted in pool.imap_unordered(refine_one, jobs):
             e = meta["plans"][idx]
             plans[idx] = plan

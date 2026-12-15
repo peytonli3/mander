@@ -1,5 +1,7 @@
 # Data sources
 
+The visitor version is the site's Sources page (`web/content/sources.md`, state table from `pipeline/site_sources.py`); update both.
+
 All retrieved 2026-11-27 unless noted. Raw files are cached in `data/raw/<STATE>/` (gitignored);
 `pipeline/build_state.py` re-downloads anything missing.
 

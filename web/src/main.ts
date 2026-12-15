@@ -14,6 +14,7 @@ import type { ElectionMeta, ElectionVotes, Precincts, StateData } from "./data";
 import { histogramSvg, loadEnsemble, percentileOfPlan, planAssignment, planAtPercentile } from "./ensemble";
 import type { Ensemble, EnsembleStats } from "./ensemble";
 import { COARSE_ZOOM, DEFAULT_NAT, National } from "./national";
+import { type RankRanges, districtOrderSvg, rankRanges, representativePlan } from "./districtorder";
 import { marginHistogram } from "./marginhist";
 import { DistrictFocus } from "./focus";
 import type { NatSetting, NatYear, SeatRow } from "./national";
@@ -70,6 +71,11 @@ type View = "precincts" | "counties" | string; // "precincts", "counties" or a c
 const isRaw = (v: View) => v === "precincts" || v === "counties";
 type PlanMode = "enacted" | "ensemble" | "optimized";
 
+/** Per chamber: the enacted plan shown is the one before the state's mid-decade redraw (user, 2026-12-15). */
+const beforeOn: Record<string, boolean> = {};
+const showsBefore = (v: View) => Boolean(beforeOn[v] && planMode[v] === "enacted" && data.enacted[v]?.before);
+/** The enacted plan shown for a chamber: the current one, or the one before the redraw. */
+const enactedShown = (v: View) => showsBefore(v) ? data.enacted[v].before!.district : data.enacted[v].district;
 let data: StateData;
 let map: MLMap;
 let view: View = "precincts";
@@ -103,6 +109,17 @@ const planMode: Record<string, PlanMode> = {};
 const planPct: Record<string, number> = {};
 let ensemble: Ensemble | null = null; // for the current chamber, once loaded
 let ensembleIndex = -1;
+/** Per chamber: Random plans shows the most representative map (the default), until another random map is picked. */
+const repOn: Record<string, boolean> = {};
+const repCache = new WeakMap<object, number>(); // ensemble -> its most representative plan
+function representative(): number {
+  const e = ensemble!;
+  if (!repCache.has(e)) {
+    const p = data.precincts;
+    repCache.set(e, representativePlan(e, data.enacted[view].seats, shares0, Float64Array.from({ length: p.n }, (_, i) => p.dem[i] + p.rep[i])));
+  }
+  return repCache.get(e)!;
+}
 let optimized: Optimized | null = null; // for the current chamber, once loaded
 let optIndex = -1;
 const optChoice: Record<string, OptChoice> = {};
@@ -230,6 +247,7 @@ async function main() {
   buildLegend();
   wireControls();
   wireDistrictList();
+  wireDistrictOrder();
   wireDraw();
   const m = location.hash.match(/^#plan=([A-Za-z0-9_]+)\.([A-Za-z0-9_-]+)$/);
   const qs = new URLSearchParams(location.search).get("state")?.toUpperCase();
@@ -614,11 +632,13 @@ function loadBar(done: number, total: number, label: string) {
 function natControls(): string {
   const s = natSetting;
   const opt = (v: string, label: string, on: boolean) => `<option value="${v}"${on ? " selected" : ""}>${label}</option>`;
-  const kindVal = s.plan === "enacted" ? "enacted" : s.kind === "gerrymander" ? `gerry_${s.target}` : s.kind;
+  const kindVal = s.plan !== "optimized" ? s.plan : s.kind === "gerrymander" ? `gerry_${s.target}` : s.kind;
   const gerry = s.plan === "optimized" && s.kind === "gerrymander";
   return `<div class="nat-controls">
     <select data-nat="kind" aria-label="Map shown in every state">
       ${opt("enacted", "Enacted maps", kindVal === "enacted")}
+      ${opt("before", "Before mid-decade redraws", kindVal === "before")}
+      ${opt("random", "Most representative random maps", kindVal === "random")}
       ${opt("gerry_rep", "Gerrymander for Republicans", kindVal === "gerry_rep")}
       ${opt("gerry_dem", "Gerrymander for Democrats", kindVal === "gerry_dem")}
       ${opt("proportional", "Proportional to votes", kindVal === "proportional")}
@@ -671,7 +691,7 @@ function wireNatControls() {
     const s = natSetting;
     if (key === "kind") {
       const v = t.value;
-      if (v === "enacted") s.plan = "enacted";
+      if (v === "enacted" || v === "before" || v === "random") s.plan = v;
       else {
         s.plan = "optimized";
         if (v.startsWith("gerry_")) { s.kind = "gerrymander"; s.target = v.slice(6) as "dem" | "rep"; }
@@ -921,7 +941,7 @@ async function enterState(abbr: string, animate = true) {
   setSummary("");
   $("statewide").innerHTML = "";
   $("plan-note").textContent = "";
-  carryNat = fromUs && usView === "house" && natSetting.plan === "optimized";
+  carryNat = fromUs && usView === "house" && natSetting.plan !== "enacted";
   // (planMode / optChoice still hold the previous state's setting here: they are reset in setupState below)
   carryState = !fromUs && planMode.congress && optChoice.congress ? { mode: planMode.congress, choice: { ...optChoice.congress } } : null;
   loadBar(0, 2, `Loading ${st.name}`);
@@ -981,12 +1001,15 @@ function setupState(d: StateData) {
   for (const k of Object.keys(data.enacted)) {
     planMode[k] = data.enacted[k].district ? "enacted" : "optimized"; // (no enacted plan on file: the site's maps)
     planPct[k] = 50;
+    repOn[k] = true;
+    beforeOn[k] = false;
     optChoice[k] = { kind: "gerrymander", target: "rep", margin: 0, county: false, floorIndex: 0, alt: 0 };
   }
   // opened from the national House view: the same setting (the controls fall back as usual where it isn't available)
   if (carryNat && data.enacted.congress) {
     const s = natSetting;
-    planMode.congress = s.plan === "enacted" && data.enacted.congress.district ? "enacted" : "optimized";
+    planMode.congress = s.plan === "random" ? "ensemble" : s.plan !== "optimized" && data.enacted.congress.district ? "enacted" : "optimized";
+    beforeOn.congress = s.plan === "before";
     optChoice.congress = { kind: s.kind, target: s.target, margin: s.margin, county: s.county, floorIndex: s.level, alt: 0 };
     carryFallback = true;
   } else if (carryState && data.enacted.congress) {
@@ -1162,9 +1185,13 @@ function wireControls() {
       refreshPlan();
     });
   }
+  for (const b of document.querySelectorAll<HTMLButtonElement>("#before-buttons button")) {
+    b.addEventListener("click", () => { beforeOn[view] = b.dataset.before === "1"; refreshPlan(); });
+  }
   const pctSlider = $<HTMLInputElement>("pct");
   pctSlider.addEventListener("input", () => {
     planPct[view] = Number(pctSlider.value);
+    repOn[view] = false;
     refreshPlan();
   });
   // a click on a seat count in the random-plan histogram: Random plans, showing one random map with that many D seats
@@ -1179,13 +1206,20 @@ function wireControls() {
     const k = ks[Math.floor(Math.random() * ks.length)];
     planMode[view] = "ensemble";
     planPct[view] = percentileOfPlan(ensemble, k);
+    repOn[view] = false;
     pctSlider.value = String(planPct[view]);
     refreshPlan(k);
+  });
+  $("rep-plan").addEventListener("click", () => {
+    if (!ensemble) return;
+    repOn[view] = true;
+    refreshPlan();
   });
   $("random-plan").addEventListener("click", () => {
     if (!ensemble) return;
     const k = Math.floor(Math.random() * ensemble.stats.n_plans);
     planPct[view] = percentileOfPlan(ensemble, k);
+    repOn[view] = false;
     pctSlider.value = String(planPct[view]);
     refreshPlan(k);
   });
@@ -1435,12 +1469,13 @@ function currentAssignment(): ArrayLike<number> | null {
   if (drawing && drawings.has(view)) return drawings.get(view)!.assign;
   if (planMode[view] === "ensemble" && ensemble && ensembleIndex >= 0) return planAssignment(ensemble, ensembleIndex);
   if (planMode[view] === "optimized" && optimized && optIndex >= 0) return optAssignment(optimized, optIndex);
-  return data.enacted[view].district;  // (null when there is no enacted plan: no districts shown)
+  return enactedShown(view);  // (null when there is no enacted plan: no districts shown)
 }
 
 function refreshPlan(forceIndex?: number) {
   focus?.hide();
   if (!isRaw(view) && ensemble) {
+    if (repOn[view] && planMode[view] === "ensemble") planPct[view] = percentileOfPlan(ensemble, representative());
     ensembleIndex = forceIndex ?? planAtPercentile(ensemble, planPct[view]);
   } else {
     ensembleIndex = -1;
@@ -1657,13 +1692,15 @@ function renderPlanNote() {
     note.innerHTML = e ? `Optimized: ${esc(choiceLabel(optChoice[view]))} ${info(`${describeOpt(e)}.`)}` : "Loading optimized plans…";
   } else if (planMode[view] === "ensemble") {
     note.innerHTML = ensemble
-      ? `Random plan #${ensembleIndex + 1} of ${int(ensemble.stats.n_plans)} ${info(labels)}`
+      ? `${repOn[view] ? "Most representative random plan" : "Random plan"} (#${ensembleIndex + 1} of ${int(ensemble.stats.n_plans)}) ${info((repOn[view]
+        ? "Of the random plans with the average number of Democratic seats, rounded, the one whose districts, from most Republican to most Democratic, are closest to the random plans' averages at the 2024 result. " : "") + labels)}`
       : "Loading random plans…";
   } else if (!ch.plan) {
     note.innerHTML = "No enacted plan on file yet";
   } else {
-    note.innerHTML = `${esc(ch.plan.split(" (")[0])}${ch.enacted ? `, enacted ${esc(ch.enacted)}` : ""} ` + info(
-      `${ch.plan}. Source: ${ch.source}. Precincts with residents on both sides of a district line are split along ` +
+    const e = showsBefore(view) ? ch.before! : ch;
+    note.innerHTML = `${esc(e.plan!.split(" (")[0])}${e.enacted ? `, enacted ${esc(e.enacted)}` : ""}${e === ch ? "" : ", used in 2024"} ` + info(
+      `${e.plan}. Source: ${e.source}. Precincts with residents on both sides of a district line are split along ` +
       `it, so district populations are exact.`);
   }
 }
@@ -1721,7 +1758,7 @@ const signedPts = (x: number) => `${x >= 0 ? "+" : "−"}${Math.abs(x * 100).toF
 const METRICS: MetricRow[] = [
   { label: "Democratic seats", stat: "dem_seats", value: (r) => r.demSeats, fmt: (x) => `${Math.round(x)}`, hint: "Districts with a Harris two-party majority.", rel: "percentile", party: true },
   { label: "Efficiency gap", stat: "eg", value: (r) => r.eg, fmt: signedPct, hint: "(Wasted Republican − wasted Democratic votes) ÷ all votes. > 0 favors Democrats.", rel: "percentile", party: true },
-  { label: "Mean–median", stat: "mean_median", value: (r) => r.meanMedian, fmt: (x) => `${signedPts(x)} pts`, hint: "Median district Harris share minus the mean district share. > 0 favors Democrats.", rel: "percentile", party: true },
+  { label: "Mean–median", stat: "mean_median", value: (r) => r.meanMedian, fmt: (x) => `${signedPts(x)} pts`, hint: "Median district Harris share minus the mean district share. > 0 favors Democrats.", rel: "percentile" },  // (no party color: user, 2026-12-15; its sign misleads in lopsided states)
   { label: "Competitive districts", stat: "competitive", value: (r) => r.competitive, fmt: (x) => `${Math.round(x)}`, hint: "Districts with a Harris two-party share between 45% and 55%.", rel: "percentile" },
   { label: "Compactness", stat: "pp_mean", value: (r) => r.ppMean, fmt: (x) => x.toFixed(3), hint: "Average inverse Polsby–Popper over districts (1 = all circles), so one irregular district pulls it down. Small number: share of the most compact map found. Details: Methodology page.", rel: "best" },
   { label: "County splits", stat: "county_splits", value: (r) => r.countySplits, fmt: (x) => `${Math.round(x)}`, hint: "For each county, the number of districts it is divided among, minus one; summed over counties.", rel: "none" },
@@ -1749,6 +1786,10 @@ function renderPlanSection() {
       (b.dataset.plan === "enacted" && !data.enacted[view]?.district);
     if (b.dataset.plan === "enacted") b.title = data.enacted[view]?.district ? "" : "No enacted plan on file for this chamber yet";
   }
+  $("before-buttons").hidden = mode !== "enacted" || !ch.before;
+  for (const b of document.querySelectorAll<HTMLButtonElement>("#before-buttons button")) {
+    b.setAttribute("aria-checked", String((b.dataset.before === "1") === showsBefore(view)));
+  }
   $("ensemble-controls").hidden = mode !== "ensemble";
   renderOptimizedControls(mode === "optimized");
   $<HTMLInputElement>("pct").value = String(planPct[view]);
@@ -1756,6 +1797,7 @@ function renderPlanSection() {
 
   // Metrics use zero swing, like the ensemble statistics.
   const plans: PlanRow[] = ch.district ? [["Enacted", evaluatePlan(ctx, ch.district, ch.seats, shares0), ch.district]] : [];
+  if (showsBefore(view)) plans.push(["Before redraw", evaluatePlan(ctx, ch.before!.district, ch.seats, shares0), ch.before!.district]);
   if (ensemble && st && mode === "ensemble" && ensembleIndex >= 0) {
     const a = planAssignment(ensemble, ensembleIndex);
     const shown = evaluatePlan(ctx, a, ch.seats, shares0);
@@ -1800,10 +1842,11 @@ function renderPlanSection() {
   const enactedE = base ? plans[0]?.[1].demSeats : seatsAt(ch.district ?? null);
   const shownE = base ? plans[1]?.[1].demSeats : plans.length > 1 ? seatsAt(currentAssignment()) : undefined;
   const vote0 = statewideShare(vp, sE0);
-  $("hist").innerHTML = histogramSvg({ ...st, dem_seats: histSeats }, { enacted: enactedE, shown: shownE,
+  $("hist").innerHTML = histogramSvg({ ...st, dem_seats: histSeats }, { enacted: enactedE, ...(showsBefore(view) ? { before: shownE } : { shown: shownE }),
     vote: ch.seats * vote0, voteShare: vote0 });
   if (mode === "ensemble") {
     const ex = (st.expected_seats ?? st.swing_seats)?.[ensembleIndex];
+    $("rep-plan").setAttribute("aria-checked", String(repOn[view]));
     $("pct-label").textContent = `${ordinal(planPct[view])} · D ${st.dem_seats[ensembleIndex]} seats`;
     $("pct-info").innerHTML = info(
       "Random plans ordered by Democratic seats, then by seats with near-ties split." +
@@ -1886,7 +1929,7 @@ function renderSeatHero(seats: number) {
   const credit = !SHOW_CREDITS ? "" : shownOpt?.author ? ` · drawn by ${shownOpt.author}` : shownOpt?.based_on ? ` · based on a map by ${shownOpt.based_on}` : "";
   const which = drawing ? `Your plan${empty ? ` · ${empty} district${empty > 1 ? "s" : ""} not drawn yet` : ""}`
     : planMode[view] === "ensemble" && ensembleIndex >= 0 ? `Random plan #${ensembleIndex + 1}`
-    : planMode[view] === "optimized" && optIndex >= 0 ? `Optimized: ${choiceLabel(optChoice[view])}` : "Enacted plan";
+    : planMode[view] === "optimized" && optIndex >= 0 ? `Optimized: ${choiceLabel(optChoice[view])}` : showsBefore(view) ? "Plan before the redraw" : "Enacted plan";
   const race = electionId === BASE_ELECTION ? "2024 presidential result"
     : `${electionList.find((e) => e.id === electionId)?.label ?? electionId} result`;
   const at = swing === 0 ? race : `${race}, ${$("swing-label").textContent}`;
@@ -1907,7 +1950,53 @@ function renderSeatHero(seats: number) {
       <i class="majority" style="left:50%"></i>
     </div>
     <div class="hero-caption">${esc(which)}${esc(credit)} · ${esc(at)}</div>` +
-    marginHistogram(Array.from({ length: seats }, (_, k) => (result!.votes[k + 1] > 0 ? result!.share[k + 1] : NaN)));
+    districtOrderSvg(Array.from({ length: seats }, (_, k) => (result!.votes[k + 1] > 0 ? result!.share[k + 1] : NaN)), currentRanges());
+}
+
+/** The ordered district chart's random-plan ranges at the election and swing shown. A new swing first moves the last
+ *  ranges by the change in swing, then recounts the plans once the slider rests (big chambers take ~0.1 s). */
+let ranges: { key: string; swing: number; r: RankRanges } | null = null;
+let rangesTimer = 0;
+function currentRanges(): RankRanges | null {
+  clearTimeout(rangesTimer);
+  if (!ensemble || (drawing && drawings.get(view)!.count[0] > 0)) return null;
+  const key = `${STATE}|${view}|${electionId}|${ensemble.stats.n_plans}`;
+  if (ranges?.key === key && ranges.swing === swing) return ranges.r;
+  if (ranges?.key === key) {
+    const by = swing - ranges.swing, move = (v: number[]) => v.map((x) => Math.min(1, Math.max(0, x + by)));
+    rangesTimer = window.setTimeout(() => { if (mode === "state" && !isRaw(view) && data) { ranges = null; renderSeatHero(data.enacted[view].seats); } }, 200);
+    return { ...ranges.r, lo: move(ranges.r.lo), mid: move(ranges.r.mid), hi: move(ranges.r.hi) };
+  }
+  const tp = Float64Array.from({ length: vp.n }, (_, i) => vp.dem[i] + vp.rep[i]);
+  ranges = { key, swing, r: rankRanges(ensemble, data.enacted[view].seats, shares, tp) };
+  return ranges.r;
+}
+
+/** Hovering a district in the ordered chart: its votes and its rank's random-plan range, and the district lit on the map. */
+function wireDistrictOrder() {
+  const box = $("seat-hero");
+  box.addEventListener("mousemove", (e) => {
+    const t = (e.target as Element).closest?.<SVGRectElement>(".do rect.hit");
+    const assign = currentAssignment();
+    if (!t || !result || !assign) { hideTooltip(); if (map) clearHover(); return; }
+    const d = Number(t.dataset.d), r = Number(t.dataset.r), rg = currentRanges();
+    const share = result.share[d], seats = data.enacted[view].seats;
+    if (map) {
+      setHighlight(districtEdges.get(d) ?? []);
+      setLit(`list${d}:${planKeyForList()}`, () => {
+        const ids: number[] = [];
+        for (let i = 0; i < assign.length; i++) if (assign[i] === d) ids.push(i);
+        return ids;
+      });
+    }
+    const rank = r === seats - 1 ? "most Democratic" : r === 0 ? "most Republican" : `${ordinal(r + 1)} most Republican`;
+    showTooltip(`<div class="tt-title">District ${d} · ${marginLabel(share)}</div>` +
+      voteRows(result.dem[d], result.votes[d] - result.dem[d], result.allVotes[d], swing !== 0) +
+      `<div class="tt-grid"><span>Two-party share</span><span>${pct(share, 1)} D</span>` +
+      (rg ? `<span>Random plans</span><span>${pct(rg.lo[r], 1)}–${pct(rg.hi[r], 1)} D</span><span>Their median</span><span>${pct(rg.mid[r], 1)} D</span>` : "") + `</div>` +
+      (rg ? `<div class="muted tt-note">Random plans: the middle 90% for the ${rank} district.</div>` : ""), e.clientX, e.clientY);
+  });
+  box.addEventListener("mouseleave", () => { hideTooltip(); if (map) clearHover(); });
 }
 
 /** The county setting's split limit, in words. */
@@ -1922,11 +2011,18 @@ function renderOptimizedControls(show: boolean) {
   if (!show || !optimized) return;
   const c = optChoice[view];
   const meta = optimized.meta;
+  const noGerry = meta.gerrymanders === false;  // (trial statehouses with fair maps only: no gerrymander buttons)
+  if (noGerry && c.kind === "gerrymander") {
+    c.kind = "compact";
+    c.alt = 0;
+    setTimeout(() => refreshPlan(), 0);
+  }
   for (const b of document.querySelectorAll<HTMLButtonElement>("#opt-kinds button")) {
     const k = b.dataset.kind!;
     const on = c.kind === "gerrymander" ? k === (c.target === "rep" ? "gerry_rep" : "gerry_dem") : k === c.kind;
     b.setAttribute("aria-checked", String(on));
     if (k === "gerry_rep" || k === "gerry_dem") {  // (a party with no map at all: not clickable)
+      b.hidden = noGerry;
       const t = k === "gerry_rep" ? "rep" : "dem";
       b.disabled = !meta.plans.some((e) => e.kind === "gerrymander" && e.target === t);
       b.title = b.disabled ? `No map was found for ${t === "rep" ? "Republicans" : "Democrats"} here, not even one coming close to a seat` : "";
@@ -2378,7 +2474,7 @@ function districtPieces(assign: ArrayLike<number>, d: number, landOnly: boolean)
 function viewAssignment(v: string): ArrayLike<number> {
   if (v === view && planMode[v] === "ensemble" && ensemble && ensembleIndex >= 0) return planAssignment(ensemble, ensembleIndex);
   if (v === view && planMode[v] === "optimized" && optimized && optIndex >= 0) return optAssignment(optimized, optIndex);
-  return data.enacted[v].district ?? new Uint16Array(data.precincts.n);
+  return enactedShown(v) ?? new Uint16Array(data.precincts.n);
 }
 
 function ensureDrawing(v: string, init?: ArrayLike<number>) {
@@ -2757,7 +2853,7 @@ function startDrawing(kind: string) {
     plan = m === "ensemble" && ensemble ? planAssignment(ensemble, planAtPercentile(ensemble, planPct[view]))
       : m === "optimized" && optimized && findPlan(optimized, optChoice[view]) >= 0
         ? optAssignment(optimized, findPlan(optimized, optChoice[view]))
-        : data.enacted[view].district ?? new Uint16Array(dr.assign.length);
+        : enactedShown(view) ?? new Uint16Array(dr.assign.length);
   }
   if (dr.load(plan).length) afterDrawChange();
 }
@@ -3548,7 +3644,8 @@ function buildFooter() {
   const plans = loaded ? Object.values(loaded.enacted).filter((c) => c.plan).map((c) => esc(c.plan!.split(" (")[0])).join(", ") : "";
   $("footer").innerHTML = `
     <p><strong>Data</strong></p>
-    <p>Precinct results and boundaries: <a href="https://www.nytimes.com/interactive/2025/us/elections/2024-election-map-precinct-results.html" target="_blank" rel="noopener">The New York Times, 2024 Precinct-Level Election Results</a>.
+    <p>2024 presidential results by precinct: <a href="https://redistrictingdatahub.org/" target="_blank" rel="noopener">Redistricting Data Hub</a>, 2024 General Election Results Disaggregated to the 2020 Block (California, D.C. and Louisiana: The New York Times).</p>
+    <p>Precinct boundaries: <a href="https://www.nytimes.com/interactive/2025/us/elections/2024-election-map-precinct-results.html" target="_blank" rel="noopener">The New York Times, 2024 Precinct-Level Election Results</a>.
       Provided under the <a href="https://github.com/nytimes/presidential-precinct-map-2024/blob/main/LICENSE" target="_blank" rel="noopener">NYT Computational Use of Data Agreement (Non-Commercial)</a>;
       any reuse of this data must credit The New York Times and follow those terms.</p>
     <p>Population: U.S. Census Bureau, 2020 Census (TIGER/Line blocks). Voting-age population by race and Hispanic origin:
@@ -3558,7 +3655,8 @@ function buildFooter() {
       State outlines: U.S. Census Bureau cartographic boundary files (2024).</p>
     ${loaded ? `<p>District plans (${esc(loaded.precincts.name)}): ${sources.map(esc).join("; ")} (${plans}).</p>` : ""}
     <p>Random plans: ReCom chains generated with <a href="https://github.com/mggg/GerryChain" target="_blank" rel="noopener">GerryChain</a> or <a href="https://github.com/mggg/frcw.rs" target="_blank" rel="noopener">RustReCom</a> (MGGG Redistricting Lab).</p>
-    <p><strong>Methods</strong> · <a href="./methodology.html" target="_blank" rel="noopener">Methodology</a></p>
+    <p><a href="./">Home</a> · <a href="./findings.html" target="_blank" rel="noopener">Findings</a> ·
+      <a href="./detecting.html" target="_blank" rel="noopener">Detecting gerrymanders</a> · <a href="./methodology.html" target="_blank" rel="noopener">Methodology</a> · <a href="./sources.html" target="_blank" rel="noopener">Sources</a></p>
     <p>All results use the 2024 two-party presidential vote (Harris vs. Trump), except where "Shown" picks
       another race (or the national screen shows 2020, with 2020's own electoral votes): that changes the map colors, hovers and seat counts only (the metrics, random plans and optimized
       maps stay on 2024). Other races are moved onto the same precincts through Census blocks by population, with

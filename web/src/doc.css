@@ -19,3 +19,45 @@ body.doc-page { margin: 0; background: #fff; }
 #doc code { font-size: 0.88em; background: #f3f3f3; padding: 0.1em 0.3em; border-radius: 3px; }
 #doc a { color: inherit; text-decoration-color: var(--accent); }
 #doc .back { font-size: 0.9rem; color: var(--ink-2); margin: 0; }
+
+/* site header */
+#site { display: flex; flex-wrap: wrap; gap: 6px 24px; align-items: baseline; max-width: 52rem; margin: 0 auto; padding: 18px 20px 0; }
+#site a { color: var(--ink-2); text-decoration: none; }
+#site a:hover { color: var(--ink); text-decoration: underline; }
+#site .name { font-weight: 600; color: var(--ink); margin-right: auto; }
+#site nav { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 0.93rem; }
+#site [aria-current] { color: var(--ink); text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 2px; text-underline-offset: 5px; }
+#doc a.button { display: inline-block; margin: 0.4em 0 0.6em; padding: 0.6em 1.3em; border-radius: 5px; background: var(--ink); color: #fff; font-weight: 600; text-decoration: none; }
+#doc a.button:hover { background: #000; }
+#doc h1:not(:first-child) { margin-top: 1.6em; padding-top: 0.6em; border-top: 1px solid var(--line); }
+#doc h1 + h2 { border-top: none; padding-top: 0; margin-top: 1em; }
+
+/* charts */
+#doc figure { margin: 1.4em 0 1.8em; min-height: 40px; }
+#doc figcaption { font-size: 0.86rem; color: var(--ink-2); margin-top: 0.8em; }
+#doc figure .key { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 0.86rem; color: var(--ink-2); margin-bottom: 0.8em; }
+#doc .key i { display: inline-block; width: 11px; height: 11px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+#doc .key i.avg { width: 2px; height: 13px; border-radius: 0; background: var(--ink); }
+#doc .row { display: grid; grid-template-columns: 11.5rem 1fr; gap: 14px; align-items: center; margin: 10px 0; font-size: 0.9rem; line-height: 1.3; }
+#doc .bar { display: flex; align-items: center; gap: 8px; margin: 2px 0; }
+#doc .bar .track { position: relative; flex: 1; height: 14px; }
+#doc .bar .fill { height: 100%; border-radius: 0 3px 3px 0; }
+#doc .bar .avg { position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--ink); }
+#doc .bar span { width: 2.6rem; font-variant-numeric: tabular-nums; }
+#doc .multiples { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px 24px; }
+#doc .multiples h4 { margin: 0; font-size: 0.95rem; }
+#doc .multiples p { margin: 0 0 6px; font-size: 0.82rem; color: var(--ink-2); }
+#doc .multiples svg { display: block; width: 100%; height: auto; }
+#doc .multiples text { font-size: 11px; fill: var(--ink-2); }
+#doc .multiples text.now { font-weight: 700; fill: var(--ink); }
+@media (max-width: 560px) {
+  #doc .multiples { grid-template-columns: repeat(2, 1fr); }
+  #doc .row { grid-template-columns: 1fr; gap: 2px; }
+}
+
+/* tables */
+#doc .scroll { overflow-x: auto; max-height: 30rem; overflow-y: auto; border: 1px solid var(--line); border-radius: 5px; }
+#doc table { border-collapse: collapse; width: 100%; min-width: 34rem; font-size: 0.84rem; line-height: 1.4; }
+#doc th, #doc td { text-align: left; vertical-align: top; padding: 5px 10px; }
+#doc thead th { position: sticky; top: 0; background: #f6f6f6; }
+#doc tr.first > * { border-top: 1px solid var(--line); }

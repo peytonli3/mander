@@ -30,7 +30,7 @@ This page lists the data, the rules every map follows, and the exact scoring and
   line is split along it: exact populations, votes shared by population. Empty slivers across a line join a
   neighboring precinct in that district. Enacted districts are not adjusted. A part cut off under the contiguity
   rules below stays cut off.
-- Sources for each state are on the data page.
+- Sources for each state are on the [sources page](./sources.html).
 
 ## Rules every map follows
 
@@ -119,11 +119,12 @@ Each fair setting also has a version that keeps counties whole (see below).
     - The target for the k-th district is ½ × [μₖ + (2m − μₙ₊₁₋ₖ)].
     - Each target is clipped to the most extreme district possible: one district's population of the state's most
       Republican, or most Democratic, precincts.
-  - **Score:** −w × (squared distance between the map's sorted district shares and the target) − |the map's
-    expected Democratic seats − the target's|.
+  - **Score:** −w × (squared distance between the map's sorted district shares and the target) − ½ × (seat
+    gap over swings) − ½ × (seat gap at the 2024 vote).
     - w = 1 ÷ the random maps' average squared distance to the target, so an average random map scores −1 on the
       first term.
-    - Expected seats are averaged over uniform swings, weighted as in Proportional to votes.
+    - Each seat gap is |the map's Democratic seats − the target's|. Over swings, seats are averaged over uniform
+      swings, weighted as in Proportional to votes. At the 2024 vote, they are counted on the 0.2-point seat curve.
 - **Most compact:** the most compact map known. It is the best of:
   - compact searches;
   - weighted Voronoi maps (below);
@@ -213,6 +214,13 @@ Each fair setting also has a version that keeps counties whole (see below).
   only for a county or an early-voting site are shared over its precincts with one uniform shift, so totals stay
   exact.
 - **Swing map 2020 → 2024:** the shift in two-party margin, full color at 15 points or more, gray at 0.
+- **Most representative random map:** what Random plans opens on, and a choice in the national House view, where every
+  state shows its own.
+  - Only random maps with the average number of Democratic seats, rounded, can be picked.
+  - Of those, it is the one whose districts, sorted by Democratic share, have the least squared distance to the random
+    maps' average at each rank, at the 2024 result.
+- **Districts in order** (state view): the districts of the map shown, from most Republican to most Democratic. The gray
+  bars are the middle 90% of the random maps at the same rank.
 - **Closest races** (national House view): up to 10 seats a side with 45–55% of the two-party vote. The tipping
   point is the 218th seat by Democratic share.
 - **Districts list** (state view): every district of the map shown in numerical order, with its two-party margin at

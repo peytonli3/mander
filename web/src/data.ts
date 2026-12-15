@@ -30,6 +30,8 @@ export interface Chamber {
   enacted: string | null;
   source: string | null;
   district: number[] | null; // pid -> district number (1-based); null: no enacted plan on file (random/optimized only)
+  /** the map used in 2024, in states that redrew theirs mid-decade (pipeline/add_plan.py --before) */
+  before?: { plan: string; enacted: string; source: string; district: number[] };
 }
 
 /** An extra election offered as a data view (elections.json); the optimizer and ensembles use 2024 only. */

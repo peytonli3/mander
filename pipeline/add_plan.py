@@ -1,6 +1,8 @@
 """Add an enacted plan to an existing trial build, without rebuilding (the user's choice, 2026-12-03).
 
     .venv/bin/python pipeline/add_plan.py UT [congress]          (the chamber's block file from states.py)
+    .venv/bin/python pipeline/add_plan.py UT congress --before   (the map before the state's mid-decade redraw,
+        states.py BEFORE_REDRAW: kept as "before" in the chamber's entry of enacted.json; user, 2026-12-15)
 
 Each unit goes to the district holding most of its 2020 residents. A unit the plan's lines cut, with residents on
 more than one side, is split along the lines: each other side with residents becomes a unit of its own (its shape:
@@ -27,7 +29,7 @@ import shapely
 from shapely.geometry import mapping, shape
 
 sys.path.insert(0, str(Path(__file__).parent))
-from states import STATES  # noqa: E402
+from states import BEFORE_REDRAW, STATES  # noqa: E402
 from build_state import read_baf  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -122,6 +124,20 @@ def _families(parent, N):
     return fam
 
 
+def _ends(fam, a, b, n_old=None):
+    """The candidate units for the two ends of a link a-b: each end and its pieces, except that when one end is itself
+    a piece of the other (e.g. a Kittery island piece and Kittery), the ancestor's side keeps only itself and the pieces
+    cut in this run (index >= n_old; all pieces but the other end's when n_old is not given): its earlier pieces, the
+    other end's siblings, keep their own links, so a link to the mainland is never re-pointed between two islands
+    (2026-12-15)."""
+    fa, fb = fam(a), fam(b)
+    if b in fa:
+        fa = [x for x in fa if x not in fb and (n_old is None or x == a or x >= n_old)]
+    elif a in fb:
+        fb = [y for y in fb if y not in fa and (n_old is None or y == b or y >= n_old)]
+    return fa, fb
+
+
 def repair_graph(d, geom):
     """Re-point every graph link between split units or pieces whose two units no longer share a border to the pair
     of their pieces (any generation) sharing the longest one (2026-12-14). geom: unit shapes in the state's CRS.
@@ -136,7 +152,8 @@ def repair_graph(d, geom):
     for k, (a, b, ln) in enumerate(graph):
         if ln <= 0 or (a not in units and b not in units) or shared_line(geom[a], geom[b]).length >= MIN_SHARED_M:
             continue
-        x, y = max(((x, y) for x in fam(a) for y in fam(b) if x != y),
+        fa, fb = _ends(fam, a, b)
+        x, y = max(((x, y) for x in fa for y in fb if x != y),
                    key=lambda t: shared_line(geom[t[0]], geom[t[1]]).length)
         s_ = shared_line(geom[x], geom[y]).length
         if s_ < MIN_SHARED_M:
@@ -396,11 +413,17 @@ def settle_parts(geom, parent_of, new_units, n, district, bl, pts):
     return changed
 
 
-def main(code, chamber="congress"):
-    st = STATES[code]
-    c = st["chambers"][chamber]
-    crs = st["crs"]
+def main(code, chamber="congress", before=False):
     import os
+    st = STATES[code]
+    c = {**st["chambers"][chamber], **(BEFORE_REDRAW[code] if before else {})}
+    crs = st["crs"]
+    # (the saved maps outside the state's folder: another place for a staged copy of a live state)
+    arch = Path(os.environ.get("MANDER_PLAN_ARCHIVE") or ROOT / "data/trial_archive" / code)
+    subs = Path(os.environ.get("MANDER_PLAN_SUBS") or ROOT / "data/trial_submissions" / code)
+    if os.environ.get("MANDER_PLAN_DIR") and not (os.environ.get("MANDER_PLAN_ARCHIVE") and os.environ.get("MANDER_PLAN_SUBS")):
+        raise SystemExit("MANDER_PLAN_DIR needs MANDER_PLAN_ARCHIVE and MANDER_PLAN_SUBS too: without them the trial's "
+                         "saved maps would be changed for a copy")
     d = Path(os.environ.get("MANDER_PLAN_DIR") or ROOT / "data/trial" / code)  # (a copy, for tests)
     bak = ROOT / "data/trial_archive" / f"{code}_before_plan"
     if not os.environ.get("MANDER_PLAN_DIR") and not bak.exists():
@@ -410,6 +433,9 @@ def main(code, chamber="congress"):
             if src.exists():  # (the maps saved elsewhere get the new units too: kept for an undo)
                 shutil.copytree(src, bak / name)
     p = json.loads((d / "precincts.json").read_text())
+    # (NC, the pilot, has no count of its drawn graph edges: every edge it had before any plan was added, i.e. the display
+    # borders' offset. Without it the site guesses the count, and the borders appended here threw that off, 2026-12-15)
+    p.setdefault("n_tile_edges", json.loads((d / "lake_borders.json").read_text())["offset"])
     graph = json.loads((d / "graph.json").read_text())
     n = p["n"]
     # unit shapes (with their water), as drawn
@@ -423,9 +449,9 @@ def main(code, chamber="congress"):
     geom = list(gpd.GeoSeries(geom, crs=4326).to_crs(crs).values)
     # blocks: residents, district, unit
     bl = gpd.read_file(ROOT / "data/raw" / code / "blocks.zip", columns=["GEOID20", "POP20"], engine="pyogrio").to_crs(crs)
-    bp = ROOT / c["baf"][len("local:"):] if c["baf"].startswith("local:") else \
+    bp = ROOT / c["baf"] if before else ROOT / c["baf"][len("local:"):] if c["baf"].startswith("local:") else \
         next((ROOT / "data/raw" / code).glob(f"baf_{chamber}.*"))  # (a downloaded file: as the build saved it)
-    baf = read_baf(bp, c.get("baf_member")).set_index("block")["district"]
+    baf = read_baf(bp, None if before else c.get("baf_member")).set_index("block")["district"]
     bl["district"] = bl.GEOID20.map(baf).fillna(-1).astype(int).values
     pts = shapely.point_on_surface(bl.geometry.values)
     tree = shapely.STRtree(np.array(geom, dtype=object))
@@ -499,7 +525,14 @@ def main(code, chamber="congress"):
         for k in ks:
             p["pop"][k] = int(round(piece_pop[k]))
         p["pop"][i] = int(tot_pop[i]) - sum(p["pop"][k] for k in ks)
-    p["geoid"] = list(p["geoid"]) + [f"{p['geoid'][i]}~e{j + 1}" for j, (i, _, _, _) in enumerate(new_units)]
+    p["geoid"] = list(p["geoid"])
+    used = set(p["geoid"])
+    for j, (i, _, _, _) in enumerate(new_units):  # (a unit can already have pieces ~e1, ~e2 from an earlier plan)
+        k = j + 1
+        while f"{p['geoid'][i]}~e{k}" in used:
+            k += 1
+        p["geoid"].append(f"{p['geoid'][i]}~e{k}")
+        used.add(p["geoid"][-1])
     p["county"] = list(p["county"]) + [p["county"][i] for i, _, _, _ in new_units]
     if "names" in p:  # (towns named in the hover, e.g. RI, NH: each piece "<town> (part k)", numbered per town)
         p["names"] = piece_names(p["names"], [i for i, _, _, _ in new_units])
@@ -519,7 +552,11 @@ def main(code, chamber="congress"):
     for k, (a, b, ln) in enumerate(graph):
         if a not in changed and b not in changed:
             continue
-        pairs = [(x, y) for x in fam(a) for y in fam(b) if x != y]
+        # (2026-12-15: a link from a unit to one of its own earlier pieces, e.g. Kittery's water link to its islands,
+        # was re-pointed between two of the island pieces, cutting them off: a piece of one end never stands in for
+        # the other end)
+        fa, fb = _ends(fam, a, b, n)
+        pairs = [(x, y) for x in fa for y in fb if x != y]
         if ln > 0:
             x, y = max(pairs, key=lambda t: shared(geom[t[0]], geom[t[1]]))
         else:
@@ -564,11 +601,16 @@ def main(code, chamber="congress"):
     cols = np.array([parent_of[k] for k in range(n, N)], dtype=np.int64)
     en = json.loads((d / "enacted.json").read_text())
     for ch, v in en.items():
-        if v.get("district") is not None and ch != chamber:
-            dd = np.asarray(v["district"])
-            v["district"] = np.concatenate([dd, dd[cols]]).tolist()
-    en[chamber] = {"label": c["label"], "seats": c["seats"], "plan": c["plan"], "enacted": c["enacted"],
-                   "source": c["source"], "district": district.tolist()}
+        for e in (v, v.get("before")):
+            if e and e.get("district") is not None and (before or ch != chamber or e is not v):
+                dd = np.asarray(e["district"])
+                e["district"] = np.concatenate([dd, dd[cols]]).tolist()
+    entry = {"plan": c["plan"], "enacted": c["enacted"], "source": c["source"], "district": district.tolist()}
+    if before:
+        en[chamber]["before"] = entry
+    else:
+        en[chamber] = {"label": c["label"], "seats": c["seats"], **entry,
+                       **({"before": en[chamber]["before"]} if en.get(chamber, {}).get("before") else {})}
     (d / "enacted.json").write_text(json.dumps(en))
     rekey = {}  # old map hash -> new (every hash form in use: optimize/archive, refine/scheduler, coarse shapes)
 
@@ -584,7 +626,6 @@ def main(code, chamber="congress"):
         with gzip.open(f, "wb", compresslevel=9) as fo:
             fo.write(arr.tobytes())
     # (the trial archive of every map served before: the same new columns)
-    arch = ROOT / "data/trial_archive" / code
     for f in arch.glob("*/*.bin.gz") if arch.exists() else []:
         a = np.frombuffer(gzip.open(f).read(), dtype=np.uint16)
         if a.size % n == 0:
@@ -604,7 +645,6 @@ def main(code, chamber="congress"):
             if v.ndim and v.shape[-1] == n:
                 np.save(f, np.concatenate([v, v[..., cols]], axis=-1))
     # plan files (site submissions, cached starts): format "mander-plan", one assignment each
-    subs = ROOT / "data/trial_submissions" / code
     for f in list(d.rglob("*.json")) + (list(subs.rglob("*.json")) if subs.exists() else []):
         try:
             j = json.loads(f.read_text())
@@ -691,4 +731,5 @@ if __name__ == "__main__":
         for code in sys.argv[2:]:
             redraw_edges(Path(os.environ.get("MANDER_PLAN_DIR") or ROOT / "data/trial" / code), STATES[code]["crs"])
     else:
-        main(sys.argv[1], *(sys.argv[2:3] or []))
+        args = [a for a in sys.argv[1:] if a != "--before"]
+        main(args[0], *(args[1:2] or []), before="--before" in sys.argv)

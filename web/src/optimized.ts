@@ -60,6 +60,7 @@ export interface OptimizedMeta {
   max_pp_county: number;
   min_county_splits: number;
   county_split_cap: number;
+  gerrymanders?: boolean; // false: gerrymanders never searched for this chamber (trial fair-only runs)
   proportional_target_seats: number;
   /** Typical maps: the random maps' mean sorted district Dem shares and the per-state weight of the squared distance */
   typical?: { target: number[]; weight: number };

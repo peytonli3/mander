@@ -37,6 +37,7 @@ from metrics import (EXPECTED_SPREAD, PlanContext, absolute_tidy, gerry_key, tid
 from states import STATES  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
+import limits  # noqa: E402
 from paths import ARCHIVE_ROOT, BUILD_ROOT, SUBMISSIONS_ROOT, WEB_ROOT  # noqa: E402,F401  (live or trial)
 
 
@@ -502,7 +503,7 @@ def run_all(jobs, label):
     run_all.steps = {}
     out = {}
     steps = [0]
-    with mp.get_context("fork").Pool(os.cpu_count() or 1) as pool:
+    with mp.get_context("fork").Pool(limits.workers()) as pool:
         for i, (jid, results, used) in enumerate(pool.imap_unordered(run_job, jobs), 1):
             out[jid] = results
             run_all.steps[jid] = used
@@ -583,8 +584,12 @@ def typical_target(code, chamber, seats, ctx, n_max=2000):
     # seat term (user, 2026-12-10): minus c x |map's expected seats - the target's|, c = 1 (a 1-seat gap costs as much
     # as a typical random map's whole-profile distance): the profile distance alone can't tell a district at 49% from
     # one at 51% (Tennessee: the map matched the shape but won 1 seat for the target's 3)
+    # since 2026-12-15 (user) the term is the mean of two gaps, SYMMETRIC_SEAT_WEIGHT each: over swings, and at the 2024
+    # vote itself (PA House met the swing average exactly, 99.7 seats, but won 105 for the target's 100 at the 2024 vote)
     _SYMMETRIC[key] = {"target": [round(float(x), 6) for x in tb], "weight": round(1.0 / max(d2s, 1e-12), 4),
-                       "seat_target": round(exp_seats(tb), 4), "seat_weight": 1.0, "seat_sigma": sigma,
+                       "seat_target": round(exp_seats(tb), 4), "seat_weight": SYMMETRIC_SEAT_WEIGHT, "seat_sigma": sigma,
+                       "now_target": round(competitive_seat_target({"target": tb}), 4), "now_weight": SYMMETRIC_SEAT_WEIGHT,
+                       "now_sigma": EXPECTED_SPREAD,
                        "rule": "symmetric shape", "clip": [round(lo_s, 4), round(hi_s, 4)],
                        "clipped": int(((t < lo_s) | (t > hi_s)).sum()),
                        "expected_seats": {"target": round(exp_seats(tb), 3), "proportional": round(statewide * seats, 3)}}
@@ -629,12 +634,16 @@ _SYMMETRIC = {}
 def typical_value(s, typ):
     """The Rust `typical` score: minus w x the squared distance between the sorted shares and the target; with a seat
     term (Symmetric random maps; since 2026-12-10) also minus seat_weight x |expected Dem seats - seat_target|, expected over
-    uniform swings seat_sigma x T, T ~ Student t (4 df)."""
+    uniform swings seat_sigma x T, T ~ Student t (4 df); since 2026-12-15 also minus now_weight x |Dem seats at the 2024 vote
+    - now_target|, seats on the narrow curve now_sigma."""
     s = np.asarray(s, dtype=float)
     v = -typ["weight"] * float(((np.sort(s) - np.asarray(typ["target"])) ** 2).sum())
     if typ.get("seat_weight", 0) > 0:
         e = sum(1 - _t4_cdf((0.5 - x) / typ["seat_sigma"]) for x in s)
         v -= typ["seat_weight"] * abs(e - typ["seat_target"])
+    if typ.get("now_weight", 0) > 0:
+        e = sum(1 - _t4_cdf((0.5 - x) / typ["now_sigma"]) for x in s)
+        v -= typ["now_weight"] * abs(e - typ["now_target"])
     return v
 
 
@@ -659,7 +668,9 @@ def fair_goal(kind, pc, typ=None):
     if profile_base(kind):  # (Symmetric reuses the engine's typical goal with its own target)
         return {"goal": "typical", "typical_target": typ["target"], "typical_weight": typ["weight"],
                 **({"typical_seat_target": typ["seat_target"], "typical_seat_weight": typ["seat_weight"],
-                    "typical_seat_sigma": typ["seat_sigma"]} if typ.get("seat_weight", 0) > 0 else {})}
+                    "typical_seat_sigma": typ["seat_sigma"]} if typ.get("seat_weight", 0) > 0 else {}),
+                **({"typical_now_target": typ["now_target"], "typical_now_weight": typ["now_weight"],
+                    "typical_now_sigma": typ["now_sigma"]} if typ.get("now_weight", 0) > 0 else {})}
     return {"goal": "proportional", "swing_range": pc["swing_range"], "swing_step": pc["swing_step"]}
 
 
@@ -675,6 +686,7 @@ def fair_fraction(pc, kind):
 
 
 COMPETITIVE_FLAT = 0.005  # (user, 2026-12-12) full credit under a 1-point margin: the search doesn't chase exact ties
+SYMMETRIC_SEAT_WEIGHT = 0.5  # (user, 2026-12-15) each of the two seat gaps, over swings and at the 2024 vote: one seat off on both costs 1
 COMPETITIVE_SEAT_WEIGHT = 1.0  # (user, 2026-12-12: 0.5, then 2, then 1) a seat off the target costs one whole competitive district
 
 
@@ -1106,7 +1118,11 @@ def assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov=None
                 extra["pp_floor"] = fair_floor[kind]
             add(kind, plan, **({k: v for k, v in prop_info.items() if k != "pp_floor"} if kind.startswith("proportional") else {}),
                 **extra)
-    for target in ("rep", "dem"):
+    # (2026-12-15, user: "yes"): a chamber whose gerrymanders were never searched (a fair-only run, e.g. the trial
+    # statehouses) serves no gerrymander settings, rather than the most lopsided random maps on file; the flag turns on
+    # with the first gerrymander search and stays on (files from before the flag: on)
+    gerry_on = meta_extra.get("gerrymanders", True)
+    for target in (("rep", "dem") if gerry_on else ()):
         for margin in margins_for(cfg, seats):
             for county in (False, True):
                 for floor in levels[county]:
@@ -1190,7 +1206,7 @@ def assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov=None
     # power gerrymanders (trial; chambers with a "supermajority" in states.py): per party, county setting and compactness
     # level, ranked like +5..+20 (user, 2026-12-14): the power score in seat units (power.py) plus the tie-breakers every
     # setting shares, one straight sum, among every map found; alternatives by the same rule as the seat settings
-    sup = ch.get("supermajority")
+    sup = ch.get("supermajority") if gerry_on else None
     if sup:
         import power
         tie_all = {k: tidy_terms(pp_all[k], tw_abs, cross_all[k], seats) for k in uniq}
@@ -1977,6 +1993,10 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
         "search": "chunked short bursts with early stopping; gerrymanders sweep the compactness floor upward",
         **search, "burst_length": cfg["burst_length"], "restarts": restarts, "gerry_restarts": gerry_restarts,
     }
+    # gerrymanders served: once searched (this run or before); a fair-only first run leaves them off
+    prior = out_dir / f"optimized_{chamber}.json"
+    meta_extra["gerrymanders"] = bool((not only_base and not only_submissions) or
+                                      (prior.exists() and json.loads(prior.read_text()).get("gerrymanders", True)))
     meta_extra.update(seat_weights=sw, pack_first_steps=pack_first_steps, pack_first_parties=sorted(pack_parties),
                       starts="partisan random plans" + (f"; AI first guesses for {', '.join(ai_used)}" if ai_used else ""))
     assemble(code, chamber, cands, prop, out_dir, meta_extra, prov)

@@ -9,7 +9,8 @@ import { winProb } from "./metrics";
 import type { Optimized } from "./optimized";
 
 export interface NatSetting {
-  plan: "enacted" | "optimized";
+  plan: "enacted" | "before" | "random" | "optimized"; // before: the 2024 map where a state redrew mid-decade, else the
+  // enacted one; random: each state's most representative random map (pipeline/representative.py)
   kind: "gerrymander" | "proportional" | "competitive" | "typical" | "symmetric" | "compact";
   target: "dem" | "rep";
   margin: number;
@@ -47,6 +48,8 @@ interface StateNat {
   pairs: [number, number][]; // drawn edges, then display-only borders
   ids: number[]; // tile feature id of each pair
   enacted: number[] | null;
+  before: number[] | null; // the map before a mid-decade redraw
+  random?: number[] | null; // the most representative random map (read when first shown)
   opt: Optimized | null;
   assign: ArrayLike<number> | null; // the shown plan
   note: string; // what was shown, if not the setting itself
@@ -64,6 +67,7 @@ interface StateNat {
   demo: Demographics | null; // voting-age population by group (display only)
 }
 
+type NatChamber = { seats: number; district: number[] | null; before?: { district: number[] } };
 const states = new Map<string, StateNat>();
 const loading = new Map<string, Promise<StateNat | null>>();
 
@@ -74,19 +78,19 @@ async function load(abbr: string): Promise<StateNat | null> {
   const [graph, lake, enacted, opt, demo] = await Promise.all([
     getJSON<[number, number, number][]>(dataUrl(abbr, "graph.json")),
     getJSON<{ offset: number; pairs: [number, number][] }>(dataUrl(abbr, "lake_borders.json")).catch(() => ({ offset: 0, pairs: [] })),
-    getJSON<Record<string, { seats: number; district: number[] | null }>>(dataUrl(abbr, "enacted.json")).catch(() => ({} as Record<string, { seats: number; district: number[] | null }>)),
+    getJSON<Record<string, NatChamber>>(dataUrl(abbr, "enacted.json")).catch(() => ({} as Record<string, NatChamber>)),
     loadOptimized(abbr, "congress").catch(() => null),
     loadDemographics(abbr),
   ]);
   // (no House chamber: an at-large state, one district -- except D.C., which has no voting seat: precincts only)
-  const ch = enacted.congress ?? { seats: abbr === "DC" ? 0 : 1, district: null };
+  const ch: NatChamber = enacted.congress ?? { seats: abbr === "DC" ? 0 : 1, district: null };
   const nTile = p.n_tile_edges ?? graph.filter((e) => e[2] > 0).length;
   const pairs: [number, number][] = [];
   const ids: number[] = [];
   for (let i = 0; i < nTile; i++) { pairs.push([graph[i][0], graph[i][1]]); ids.push(i); }
   lake.pairs.forEach(([a, b], k) => { pairs.push([a, b]); ids.push(lake.offset + k); });
   return { abbr, n: p.n, dem: p.dem, rep: p.rep, v24: { dem: p.dem, rep: p.rep }, county: p.county, countyNames: p.county_names ?? {}, geoid: p.geoid,
-    unit: p.unit_label ?? "precinct", nTile, pairs, ids, enacted: ch.district, opt, assign: null, note: "",
+    unit: p.unit_label ?? "precinct", nTile, pairs, ids, enacted: ch.district, before: ch.before?.district ?? null, opt, assign: null, note: "",
     seats: ch.seats, cut: new Uint8Array(pairs.length),
     coarseIndex: await getJSON<Record<string, string>>(dataUrl(abbr, "coarse/index.json")).catch(() => null),
     countyIds: new Map(), demo };
@@ -106,7 +110,9 @@ async function useYear(st: StateNat): Promise<void> {
 /** The plan a setting picks in one state: compactness kept first; a margin with no map falls back to the next lower
  *  margin, and a level with none at any margin to the next lower level. */
 function pick(st: StateNat, s: NatSetting): { assign: ArrayLike<number> | null; note: string; key?: string } {
-  if (s.plan === "enacted") return { assign: st.enacted, note: st.enacted ? "" : "no enacted plan", key: "enacted" };
+  if (s.plan === "before" && st.before) return { assign: st.before, note: "", key: "before" };
+  if (s.plan === "random") return st.random ? { assign: st.random, note: "", key: "random" } : { assign: null, note: "no random maps" };
+  if (s.plan !== "optimized") return { assign: st.enacted, note: st.enacted ? "" : "no enacted plan", key: "enacted" };
   const o = st.opt;
   if (!o) return { assign: null, note: "no optimized maps yet" };
   if (s.kind !== "gerrymander") {
@@ -217,6 +223,10 @@ export class National {
       }
       if (st) st.fresh = token;
       if (st) await useYear(st);
+      if (st && st.seats > 1 && s.plan === "random" && !st.random) {
+        const r = await getJSON<{ district: number[] }>(dataUrl(a, "representative_congress.json")).catch(() => null);
+        st.random = r && r.district.length === st.n ? r.district : null;
+      }
       if (token !== this.token) return;
       // (D.C.: precincts only -- in the House and Counties views it keeps its statewide fill; a year without precinct
       // results for the state: statewide fill too)

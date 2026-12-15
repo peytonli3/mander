@@ -9,7 +9,10 @@ state, and the browser does the rest (metrics, swing, drawing, optimizing drawn 
 - **Trial build** (`data/trial/`, opened with `?trial`): every state and DC, rebuilt with the newer pipeline. It has
   optimized U.S. House maps for all 44 states with more than one district. It is meant to replace the live data.
 
-Methods are explained in [docs/methodology.md](docs/methodology.md), also shown on the site's methodology page.
+**Pages:** the home page (`web/index.html`), the maps (`web/map.html`), findings, detecting gerrymanders, methodology, and sources.
+The text is in [web/content/](web/content/) (`home.md`, `findings.md`, `detecting.md`, `sources.md`); the methodology page shows
+[docs/how-it-works.md](docs/how-it-works.md). A line `[[chart: name]]` places a chart from `web/src/charts.ts`, whose numbers
+come from `pipeline/site_findings.py`. [docs/methodology.md](docs/methodology.md) is the full record with history.
 
 ## What the site does
 

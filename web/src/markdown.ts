@@ -1,8 +1,4 @@
-// Methodology page: renders docs/how-it-works.md, the explanation for visitors (docs/methodology.md is the full
-// record with history and is not served).
-import md from "../../docs/how-it-works.md?raw";
-import "./doc.css";
-
+// Small markdown renderer for the site's text pages (web/content/*.md and docs/how-it-works.md).
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 /** Inline markdown: `code`, **bold**, *italic*, [text](url). */
@@ -13,12 +9,14 @@ function inline(s: string): string {
     return esc(p)
       .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
       .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>")
-      .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+      .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, text, url) =>
+        `<a href="${url}"${url.startsWith("./") ? "" : ' target="_blank" rel="noopener"'}>${text}</a>`);
   }).join("");
 }
 
-/** The subset of markdown the doc uses: headings, paragraphs, nested bullet and numbered lists. */
-function render(src: string): string {
+/** The subset of markdown the pages use: headings, paragraphs, nested bullet and numbered lists, and a line
+ *  "[[chart: name]]", which becomes an empty <figure data-chart="name"> (filled by charts.ts). */
+export function render(src: string): string {
   const out: string[] = [];
   const stack: { indent: number; tag: string }[] = []; // open lists
   let para: string[] = [];
@@ -36,7 +34,11 @@ function render(src: string): string {
     const h = /^(#{1,4}) (.*)$/.exec(line);
     const li = /^(\s*)([-*]|\d+\.) (.*)$/.exec(line);
     if (!line.trim()) { flushPara(); continue; }
-    if (h) {
+    const chart = /^\[\[chart: ([a-z]+)\]\]$/.exec(line);
+    if (chart) {
+      flushPara(); closeTo(0);
+      out.push(`<figure data-chart="${chart[1]}"></figure>`);
+    } else if (h) {
       flushPara(); closeTo(0);
       const n = h[1].length, text = h[2];
       const id = text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
@@ -59,6 +61,3 @@ function render(src: string): string {
   flushPara(); closeTo(0);
   return out.join("\n");
 }
-
-document.getElementById("doc")!.innerHTML =
-  `<p class="back"><a href="./">← Back to the map</a></p>` + render(md);

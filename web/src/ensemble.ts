@@ -87,6 +87,7 @@ export function percentileOfPlan(e: Ensemble, k: number): number {
 
 export interface HistogramMarks {
   enacted?: number; // Dem seats of the enacted plan
+  before?: number; // Dem seats of the map before a mid-decade redraw (while it is shown)
   shown?: number; // Dem seats of the plan on the map
   /** seats x the Democratic two-party share of the 2024 vote (no swing): where seats would match the vote, as a
    *  fractional position; voteShare labels it */
@@ -101,6 +102,7 @@ export function histogramSvg(stats: EnsembleStats, marks: HistogramMarks, width 
   const counts = new Map<number, number>();
   for (const s of stats.dem_seats) counts.set(s, (counts.get(s) ?? 0) + 1);
   const xs = [...counts.keys(), ...(marks.enacted !== undefined ? [marks.enacted] : []), ...(marks.shown !== undefined ? [marks.shown] : []),
+    ...(marks.before !== undefined ? [marks.before] : []),
     // (the vote line: only the seat column it is drawn in, never an empty neighbor it doesn't reach -- user, 2026-12-13)
     ...(marks.vote !== undefined ? [Math.round(marks.vote)] : [])];
   const lo = Math.min(...xs), hi = Math.max(...xs);
@@ -143,6 +145,11 @@ export function histogramSvg(stats: EnsembleStats, marks: HistogramMarks, width 
     vline(marks.vote, st);
     legend.push([st, marks.voteShare !== undefined ? `Two-party vote: ${(marks.voteShare * 100).toFixed(1)}% D` : "Two-party vote"]);
   }
+  if (marks.before !== undefined) {
+    const st = `stroke="var(--ink)" stroke-width="2" stroke-dasharray="6 2"`;
+    vline(marks.before, st);
+    legend.unshift([st, "Before"]);
+  }
   if (marks.enacted !== undefined) {
     const st = `stroke="var(--accent)" stroke-width="2" stroke-dasharray="3 2"`;
     vline(marks.enacted, st);
@@ -154,7 +161,7 @@ export function histogramSvg(stats: EnsembleStats, marks: HistogramMarks, width 
   for (const [st, text] of legend) {
     parts.push(`<line x1="${lx}" x2="${lx + 14}" y1="${ly - 4}" y2="${ly - 4}" ${st}/>`);
     parts.push(`<text x="${lx + 18}" y="${ly}" class="mark-label legend">${text}</text>`);
-    lx += 18 + text.length * 6.2 + 14;
+    lx += 18 + text.length * 6.2 + (legend.length > 2 ? 6 : 14);
   }
   const H = height + (legend.length ? legendH : 0);
   return `<svg viewBox="0 0 ${width} ${H}" width="100%" role="img" aria-label="Histogram of Democratic seats across ${stats.n_plans} random plans">${parts.join("")}</svg>`;
