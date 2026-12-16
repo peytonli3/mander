@@ -124,7 +124,10 @@ district perimeters.
   that touch other precincts join the neighbor they share the most border with; every piece where people live
   becomes a unit of its own (geoid `<precinct>~p<k>`), with exact Census population and the precinct's votes shared
   out by population (largest remainder, totals kept; flagged as estimated in the viewer). Remaining empty pieces
-  across water count as water connections; districts may not rely on any other remaining piece.
+  across water count as water connections; districts may not rely on any other remaining piece. Applied again after
+  every later change to the shapes (pipeline/finish_state.py, 2026-12-15; pieces split off then: `~s<k>`), and checked
+  last (pipeline/check_state.py). Whether an enclosed hole over 5 km wide is part of a bigger body of water comes from the
+  USGS National Hydrography Dataset state files (downloaded only where a state has such a hole).
 - **Statewide totals** are checked against the FEC's certified 2024 presidential results.
 
 ## Maine (ME)
@@ -257,7 +260,7 @@ standard block assignment file per state, `data/raw/<STATE>/baf_congress_rdh.csv
 | CA | 2025 California Congressional Districts Approved Plan (AB 604, Proposition 50) | the plan's own block file (ab604.csv) |
 
 From district shapes: each 2020 Census block goes to the district holding its interior point. States already built
-(UT, AL, TN) got their plan without a rebuild (pipeline/add_plan.py): each unit goes to the district holding most of
+(UT, AL, TN) got their plan without a rebuild (pipeline/finish_state.py --plan, cutting rules in add_plan.py): each unit goes to the district holding most of
 its residents, and units the plan's lines cut, with residents on more than one side, are split along the lines (votes
 by population, marked estimated); a piece that touches nothing of its own district keeps its parent's district.
 

@@ -34,6 +34,15 @@ page; tooltips on the site stay short and point here.
   proportion to population (an estimate), so it connects only to its own neighbors. These estimated counts are tiny next to a district (typically a few dozen to a few hundred residents in a district of hundreds of thousands), so no map gains anything real from them. An empty island of a precinct
   split this way goes to the nearest unit of the same precinct (e.g. Patience Island goes with Prudence Island, not
   Portsmouth proper).
+  - 2026-12-15: the rule was applied only when a state was built. Later steps (plans added by splitting precincts, gap
+    closing, graph repair) left new separate pieces and put links through them back, so some maps had districts held
+    together only inside a precinct. Those steps are now one pass (pipeline/finish_state.py): cuts along the plan's lines,
+    gaps, separate pieces, then borders, links, lines and saved maps rewritten once from the final shapes. An empty piece
+    goes to the neighbor in its own enacted districts (a tie: the longest border). Islands left without a link get one
+    over the water to the nearest unit. The checks are a step of their own, last (pipeline/check_state.py).
+- **Enclosed gaps (2026-12-15):** every hole in a state's shape is split among the precincts around it, except a lake or
+  enclosed water over 200 km² and 5 km wide, and a hole over 5 km wide that is part of a body of water passing both limits
+  (USGS water bodies): precincts that cross Tampa Bay cut off its mouth, which had been filled.
 - **Enacted maps:** the plans in force for the 2026 elections, from Census block equivalency files or the state's own
   files. Precinct and district lines rarely match exactly. Empty slivers of a precinct that lie in another district
   go to a neighboring precinct in that district (no people move). A precinct with residents on both sides of an

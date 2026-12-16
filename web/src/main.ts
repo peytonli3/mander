@@ -74,6 +74,11 @@ type PlanMode = "enacted" | "ensemble" | "optimized";
 /** Per chamber: the enacted plan shown is the one before the state's mid-decade redraw (user, 2026-12-15). */
 const beforeOn: Record<string, boolean> = {};
 const showsBefore = (v: View) => Boolean(beforeOn[v] && planMode[v] === "enacted" && data.enacted[v]?.before);
+/** The earlier map's years (user, 2026-12-15): "2023–2025", from the year it was adopted to the year the state redrew it. */
+const beforeYears = (v: View) => {
+  const c = data.enacted[v];
+  return `${String(c?.before?.enacted ?? "").slice(0, 4)}–${String(c?.enacted ?? "").slice(0, 4)}`;
+};
 /** The enacted plan shown for a chamber: the current one, or the one before the redraw. */
 const enactedShown = (v: View) => showsBefore(v) ? data.enacted[v].before!.district : data.enacted[v].district;
 let data: StateData;
@@ -1789,6 +1794,7 @@ function renderPlanSection() {
   $("before-buttons").hidden = mode !== "enacted" || !ch.before;
   for (const b of document.querySelectorAll<HTMLButtonElement>("#before-buttons button")) {
     b.setAttribute("aria-checked", String((b.dataset.before === "1") === showsBefore(view)));
+    if (b.dataset.before === "1" && ch.before) b.textContent = `${beforeYears(view)} map`;
   }
   $("ensemble-controls").hidden = mode !== "ensemble";
   renderOptimizedControls(mode === "optimized");
@@ -1797,7 +1803,7 @@ function renderPlanSection() {
 
   // Metrics use zero swing, like the ensemble statistics.
   const plans: PlanRow[] = ch.district ? [["Enacted", evaluatePlan(ctx, ch.district, ch.seats, shares0), ch.district]] : [];
-  if (showsBefore(view)) plans.push(["Before redraw", evaluatePlan(ctx, ch.before!.district, ch.seats, shares0), ch.before!.district]);
+  if (showsBefore(view)) plans.push([`${beforeYears(view)} map`, evaluatePlan(ctx, ch.before!.district, ch.seats, shares0), ch.before!.district]);
   if (ensemble && st && mode === "ensemble" && ensembleIndex >= 0) {
     const a = planAssignment(ensemble, ensembleIndex);
     const shown = evaluatePlan(ctx, a, ch.seats, shares0);
@@ -1842,7 +1848,7 @@ function renderPlanSection() {
   const enactedE = base ? plans[0]?.[1].demSeats : seatsAt(ch.district ?? null);
   const shownE = base ? plans[1]?.[1].demSeats : plans.length > 1 ? seatsAt(currentAssignment()) : undefined;
   const vote0 = statewideShare(vp, sE0);
-  $("hist").innerHTML = histogramSvg({ ...st, dem_seats: histSeats }, { enacted: enactedE, ...(showsBefore(view) ? { before: shownE } : { shown: shownE }),
+  $("hist").innerHTML = histogramSvg({ ...st, dem_seats: histSeats }, { enacted: enactedE, ...(showsBefore(view) ? { before: shownE, beforeLabel: beforeYears(view) } : { shown: shownE }),
     vote: ch.seats * vote0, voteShare: vote0 });
   if (mode === "ensemble") {
     const ex = (st.expected_seats ?? st.swing_seats)?.[ensembleIndex];
@@ -1929,7 +1935,7 @@ function renderSeatHero(seats: number) {
   const credit = !SHOW_CREDITS ? "" : shownOpt?.author ? ` · drawn by ${shownOpt.author}` : shownOpt?.based_on ? ` · based on a map by ${shownOpt.based_on}` : "";
   const which = drawing ? `Your plan${empty ? ` · ${empty} district${empty > 1 ? "s" : ""} not drawn yet` : ""}`
     : planMode[view] === "ensemble" && ensembleIndex >= 0 ? `Random plan #${ensembleIndex + 1}`
-    : planMode[view] === "optimized" && optIndex >= 0 ? `Optimized: ${choiceLabel(optChoice[view])}` : showsBefore(view) ? "Plan before the redraw" : "Enacted plan";
+    : planMode[view] === "optimized" && optIndex >= 0 ? `Optimized: ${choiceLabel(optChoice[view])}` : showsBefore(view) ? `${beforeYears(view)} map` : "Enacted plan";
   const race = electionId === BASE_ELECTION ? "2024 presidential result"
     : `${electionList.find((e) => e.id === electionId)?.label ?? electionId} result`;
   const at = swing === 0 ? race : `${race}, ${$("swing-label").textContent}`;

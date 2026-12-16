@@ -613,7 +613,7 @@ for _ab, (_pl, _dt, _src) in _RDH_PLANS.items():
 # ---------------------------------------------------------------- maps before the mid-decade redraws
 # 2026-12-15 (user): the U.S. House map used in the 2024 election, for each state whose 2026 map is a different one
 # (NCSL's list of mid-decade redraws, without Missouri: its voters rejected the new map, so the 2024 map is in force).
-# Stored inside the chamber's entry in enacted.json ("before"); added by `pipeline/add_plan.py <ST> congress --before`,
+# Stored inside the chamber's entry in enacted.json ("before"); added by `pipeline/finish_state.py <ST> --before congress`,
 # which splits precincts along the old lines too. Block files: the Census Bureau's 119th Congress file.
 _B119 = "Census Bureau block equivalency file, 119th Congress (plans as submitted by the state)"
 BEFORE_REDRAW = {ab: {"plan": plan, "enacted": year, "source": _B119, "baf": f"data/raw/{ab}/baf_congress_cd119.txt"}
@@ -632,7 +632,7 @@ BEFORE_REDRAW = {ab: {"plan": plan, "enacted": year, "source": _B119, "baf": f"d
 # 2026-12-12 (user: "setup enacted maps too in all states with not weird state legislatures"; "skip the coarse ones
 # for now"): with MANDER_TRIAL=1 only, each remaining state gets its legislative chambers from the Census Bureau's
 # national block equivalency files (2024 file where the state is in it, else 2022), added to the built state by
-# pipeline/add_plan.py (precincts split along the lines, no rebuild). Chambers of two-member districts that share one
+# pipeline/finish_state.py --plan (precincts split along the lines, no rebuild). Chambers of two-member districts that share one
 # map (Arizona, Idaho, New Jersey: each Senate district also elects two House members) are one "legislature" chamber,
 # as Washington; the West Virginia Senate is 17 two-member districts. Left out: mixed single- and multi-member
 # chambers (Maryland House of Delegates, New Hampshire House, North Dakota House, South Dakota House, Vermont) and the

@@ -88,6 +88,7 @@ export function percentileOfPlan(e: Ensemble, k: number): number {
 export interface HistogramMarks {
   enacted?: number; // Dem seats of the enacted plan
   before?: number; // Dem seats of the map before a mid-decade redraw (while it is shown)
+  beforeLabel?: string; // its years, for the legend
   shown?: number; // Dem seats of the plan on the map
   /** seats x the Democratic two-party share of the 2024 vote (no swing): where seats would match the vote, as a
    *  fractional position; voteShare labels it */
@@ -148,7 +149,7 @@ export function histogramSvg(stats: EnsembleStats, marks: HistogramMarks, width 
   if (marks.before !== undefined) {
     const st = `stroke="var(--ink)" stroke-width="2" stroke-dasharray="6 2"`;
     vline(marks.before, st);
-    legend.unshift([st, "Before"]);
+    legend.unshift([st, marks.beforeLabel ?? "Earlier"]);
   }
   if (marks.enacted !== undefined) {
     const st = `stroke="var(--accent)" stroke-width="2" stroke-dasharray="3 2"`;
