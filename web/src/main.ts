@@ -9,12 +9,15 @@ import { DEM, LEGEND_MAX, LEGEND_MIN, REP, SWING_MAX, encodeShift, legendGradien
   swingLegendCss } from "./colors";
 import { type Demographics, type Group, GROUP_COLORS, GROUP_LABELS, SELECTABLE, demoRow, districtShares, groupColorExpression, groupCount,
   groupShare, loadDemographics } from "./demographics";
+import { mapMaker } from "./mapmakers";
 import { DATA_QS, TRIAL, dataUrl, getJSON, loadState, precinctShares, statewideShare } from "./data";
 import type { ElectionMeta, ElectionVotes, Precincts, StateData } from "./data";
 import { histogramSvg, loadEnsemble, percentileOfPlan, planAssignment, planAtPercentile } from "./ensemble";
 import type { Ensemble, EnsembleStats } from "./ensemble";
+import { speedUpFeatureState } from "./faststate";
 import { COARSE_ZOOM, DEFAULT_NAT, National } from "./national";
-import { type RankRanges, districtOrderSvg, rankRanges, representativePlan } from "./districtorder";
+import { type GerryScore, gerryGrade, gerryParty, gerryScore } from "./gerryscore";
+import { type RankRanges, districtOrderSvg, orderPlans, rankRanges } from "./districtorder";
 import { marginHistogram } from "./marginhist";
 import { DistrictFocus } from "./focus";
 import type { NatSetting, NatYear, SeatRow } from "./national";
@@ -50,6 +53,12 @@ const gapDigits = (dem: number, rep: number, total: number) => {
 /** Two-party margin from a Harris share, e.g. "D+3.2" / "R+0.45": 1 decimal, 2 under 1 point, 3 under 0.1;
  *  truncated, never rounded up. */
 const marginLabel = (share: number) => partyPts((2 * share - 1) * 100);
+/** The same in the leading party's color, darker for safer seats and as heavy as the hover box's title. The map's scale
+ *  from its 20-point shade (a tie) to its darkest (60 points and over): the paler shades can't be read as text on white. */
+const marginHtml = (share: number) => {
+  const off = 0.1 + (Math.min(0.3, Math.abs(share - 0.5)) * 2) / 3;
+  return `<span style="color:${shareColor(share >= 0.5 ? 0.5 + off : 0.5 - off)};font-weight:600">${marginLabel(share)}</span>`;
+};
 /** Points (margin, or a shift in margin) with the margin rule's decimals: 1, 2 under 1 point, 3 under 0.1; truncated
  *  toward zero, so "D+20.0" always means at least 20 points (thresholds like +20 are exact). */
 const ptsAbs = (m: number) => {
@@ -114,17 +123,6 @@ const planMode: Record<string, PlanMode> = {};
 const planPct: Record<string, number> = {};
 let ensemble: Ensemble | null = null; // for the current chamber, once loaded
 let ensembleIndex = -1;
-/** Per chamber: Random plans shows the most representative map (the default), until another random map is picked. */
-const repOn: Record<string, boolean> = {};
-const repCache = new WeakMap<object, number>(); // ensemble -> its most representative plan
-function representative(): number {
-  const e = ensemble!;
-  if (!repCache.has(e)) {
-    const p = data.precincts;
-    repCache.set(e, representativePlan(e, data.enacted[view].seats, shares0, Float64Array.from({ length: p.n }, (_, i) => p.dem[i] + p.rep[i])));
-  }
-  return repCache.get(e)!;
-}
 let optimized: Optimized | null = null; // for the current chamber, once loaded
 let optIndex = -1;
 const optChoice: Record<string, OptChoice> = {};
@@ -565,6 +563,7 @@ function onUsHover(e: MapLayerMouseEvent, source: "us" | "us-house") {
   const f = e.features?.[0];
   if (!f || typeof f.id !== "number") return;
   if (source === "us" && houseUnder(e)) return;
+  if (mode === "state" && overUnit) return; // (the state's own popup is showing: no taking turns along its edge)
   map.getCanvas().style.cursor = "pointer";
   setUsLit(source, f.id);
   // (the state tiles carry only abbr: the numbers come from states.geojson)
@@ -588,7 +587,7 @@ function onUsHover(e: MapLayerMouseEvent, source: "us" | "us-house") {
 }
 
 function clearUsHover() {
-  hideTooltip();
+  if (!(mode === "state" && overUnit)) hideTooltip();
   if (map) setUsLit("", null);
   if (map) map.getCanvas().style.cursor = "";
 }
@@ -642,8 +641,8 @@ function natControls(): string {
   return `<div class="nat-controls">
     <select data-nat="kind" aria-label="Map shown in every state">
       ${opt("enacted", "Enacted maps", kindVal === "enacted")}
-      ${opt("before", "Before mid-decade redraws", kindVal === "before")}
-      ${opt("random", "Most representative random maps", kindVal === "random")}
+      ${opt("before", "Before mid-decade redistricting", kindVal === "before")}
+      ${opt("random", "Median Random Map", kindVal === "random")}
       ${opt("gerry_rep", "Gerrymander for Republicans", kindVal === "gerry_rep")}
       ${opt("gerry_dem", "Gerrymander for Democrats", kindVal === "gerry_dem")}
       ${opt("proportional", "Proportional to votes", kindVal === "proportional")}
@@ -896,7 +895,7 @@ function showUS(animate = true) {
   if (keepShown.view && usViewFor(keepShown.view)) usView = usViewFor(keepShown.view)!;
   removeStateLayers();
   setUsFilter(null, false);
-  document.title = "Redistricting simulator";
+  document.title = "Mandle";
   $("back").hidden = true;
   $("title").textContent = "United States";
   usElectionList();
@@ -933,7 +932,7 @@ async function enterState(abbr: string, animate = true) {
   $("plan-section").hidden = true;
   $("view-buttons").innerHTML = "";
   map.fitBounds(bboxOf(abbr), { padding: 40, duration: animate ? 900 : 0 });
-  document.title = `${st.name} — redistricting simulator`;
+  document.title = `${st.name} · Mandle`;
   if (fromUs && colorGroup) setUsGroup(null); // (the neighbors' statewide fill goes back to votes)
   if (fromUs && usSwing) setUsSwing(false, false);
   if (!st.built) {
@@ -1006,7 +1005,6 @@ function setupState(d: StateData) {
   for (const k of Object.keys(data.enacted)) {
     planMode[k] = data.enacted[k].district ? "enacted" : "optimized"; // (no enacted plan on file: the site's maps)
     planPct[k] = 50;
-    repOn[k] = true;
     beforeOn[k] = false;
     optChoice[k] = { kind: "gerrymander", target: "rep", margin: 0, county: false, floorIndex: 0, alt: 0 };
   }
@@ -1152,6 +1150,16 @@ function onSwing() {
   else renderUsPanel();
 }
 
+/** Runs f once in the next screen frame, however often it is called before (dragging a slider sends many events a frame). */
+function oncePerFrame(f: () => void): () => void {
+  let waiting = false;
+  return () => {
+    if (waiting) return;
+    waiting = true;
+    requestAnimationFrame(() => { waiting = false; f(); });
+  };
+}
+
 function wireControls() {
   $<HTMLSelectElement>("election").addEventListener("change", (e) => {
     const v = (e.target as HTMLSelectElement).value;
@@ -1173,11 +1181,12 @@ function wireControls() {
     $("float-body").hidden = !open;
   });
   const slider = $<HTMLInputElement>("swing");
+  const swingSoon = oncePerFrame(onSwing);
   slider.addEventListener("input", () => {
     // the slider is a margin swing (Harris minus Trump, in points); a margin swing of m points
     // moves each precinct's two-party Harris share by m/2 points
     swing = Number(slider.value) / 200;
-    onSwing();
+    swingSoon();
   });
   $("swing-reset").addEventListener("click", () => {
     slider.value = "0";
@@ -1194,10 +1203,11 @@ function wireControls() {
     b.addEventListener("click", () => { beforeOn[view] = b.dataset.before === "1"; refreshPlan(); });
   }
   const pctSlider = $<HTMLInputElement>("pct");
+  // (the view is read when the event comes; a plan is drawn only if its state and chamber are still shown then)
+  const planSoon = oncePerFrame(() => { if (mode === "state" && data && !isRaw(view) && map?.getSource(SRC)) refreshPlan(); });
   pctSlider.addEventListener("input", () => {
     planPct[view] = Number(pctSlider.value);
-    repOn[view] = false;
-    refreshPlan();
+    planSoon();
   });
   // a click on a seat count in the random-plan histogram: Random plans, showing one random map with that many D seats
   // (another one on each click), the percentile slider moved to it
@@ -1211,20 +1221,13 @@ function wireControls() {
     const k = ks[Math.floor(Math.random() * ks.length)];
     planMode[view] = "ensemble";
     planPct[view] = percentileOfPlan(ensemble, k);
-    repOn[view] = false;
     pctSlider.value = String(planPct[view]);
     refreshPlan(k);
-  });
-  $("rep-plan").addEventListener("click", () => {
-    if (!ensemble) return;
-    repOn[view] = true;
-    refreshPlan();
   });
   $("random-plan").addEventListener("click", () => {
     if (!ensemble) return;
     const k = Math.floor(Math.random() * ensemble.stats.n_plans);
     planPct[view] = percentileOfPlan(ensemble, k);
-    repOn[view] = false;
     pctSlider.value = String(planPct[view]);
     refreshPlan(k);
   });
@@ -1249,7 +1252,7 @@ function wireControls() {
   $<HTMLInputElement>("pp-floor").addEventListener("input", (e) => {
     optChoice[view].floorIndex = Number((e.target as HTMLInputElement).value);
     optChoice[view].alt = 0;
-    refreshPlan();
+    planSoon();
   });
   for (const b of document.querySelectorAll<HTMLButtonElement>("#margin-buttons button")) {
     b.addEventListener("click", () => { optChoice[view].margin = Number(b.dataset.margin); optChoice[view].alt = 0; refreshPlan(); });
@@ -1387,9 +1390,11 @@ function addLayers() {
     },
   });
   for (const l of layers) map.addLayer(l, firstSymbol);
+  speedUpFeatureState(map, SRC);
   if (!stateHandlersWired) { // layer-id handlers survive removing and re-adding the layers
-    map.on("mousemove", "precinct-fill", onHover);
-    map.on("mouseleave", "precinct-fill", clearHover);
+    map.on("mousemove", (e) => { hoverPoint = e.point; hoverSoon(); });
+    map.on("mouseout", () => { hoverPoint = null; overUnit = false; if (mode === "state") clearHover(); });
+    map.on("moveend", () => { if (hoverPoint && !$("tooltip").hidden) hoverSoon(); }); // (zoomed or moved under a resting mouse)
     // View mode: clicking a district shows its precincts as circles (net votes), the rest washed out; again or Esc
     // closes it
     map.on("click", "precinct-fill", (e) => {
@@ -1451,6 +1456,8 @@ function setView(v: View) {
         if (!live()) return;
         if (!e) { setTimeout(() => live() && getEns(), RETRY_MS); return; }
         if (e.stats.n_precincts !== data.precincts.n) { staleData(); return; }
+        const p = data.precincts;
+        orderPlans(e, data.enacted[v].seats, shares0, Float64Array.from({ length: p.n }, (_, i) => p.dem[i] + p.rep[i]));
         ensemble = e;
         refreshPlan();
       })
@@ -1480,7 +1487,6 @@ function currentAssignment(): ArrayLike<number> | null {
 function refreshPlan(forceIndex?: number) {
   focus?.hide();
   if (!isRaw(view) && ensemble) {
-    if (repOn[view] && planMode[view] === "ensemble") planPct[view] = percentileOfPlan(ensemble, representative());
     ensembleIndex = forceIndex ?? planAtPercentile(ensemble, planPct[view]);
   } else {
     ensembleIndex = -1;
@@ -1578,10 +1584,10 @@ function renderDistrictList(assign: ArrayLike<number> | null) {
   }
   const rows: string[] = [];
   for (let d = 1; d <= seats; d++) {
-    // black on white; the margin (or shift) in bold party blue or red (user, 2026-12-13)
+    // black on white; the margin in party blue or red, darker for safer seats (user, 2026-12-15); a shift in one shade
     const m = shift ? shift[d] : result.votes[d] > 0 ? (2 * result.share[d] - 1) * 100 : NaN;
     const txt = Number.isNaN(m) ? "—" : shift && m === 0 ? "none"
-      : `<b style="color:${m >= 0 ? DEM : REP}">${shift ? partyPts(m) : marginLabel(result.share[d])}</b>`;
+      : shift ? `<span style="color:${m >= 0 ? DEM : REP};font-weight:600">${partyPts(m)}</span>` : marginHtml(result.share[d]);
     rows.push(`<div class="dist-row" data-d="${d}"><span>${d}</span><span>${txt}</span></div>`);
   }
   box.className = view !== "congress" ? "district-list long" : "district-list"; // (legislative chambers scroll)
@@ -1697,16 +1703,18 @@ function renderPlanNote() {
     note.innerHTML = e ? `Optimized: ${esc(choiceLabel(optChoice[view]))} ${info(`${describeOpt(e)}.`)}` : "Loading optimized plans…";
   } else if (planMode[view] === "ensemble") {
     note.innerHTML = ensemble
-      ? `${repOn[view] ? "Most representative random plan" : "Random plan"} (#${ensembleIndex + 1} of ${int(ensemble.stats.n_plans)}) ${info((repOn[view]
-        ? "Of the random plans with the average number of Democratic seats, rounded, the one whose districts, from most Republican to most Democratic, are closest to the random plans' averages at the 2024 result. " : "") + labels)}`
+      ? `Random plan (#${ensembleIndex + 1} of ${int(ensemble.stats.n_plans)}) ${info(labels)}`
       : "Loading random plans…";
   } else if (!ch.plan) {
     note.innerHTML = "No enacted plan on file yet";
   } else {
     const e = showsBefore(view) ? ch.before! : ch;
-    note.innerHTML = `${esc(e.plan!.split(" (")[0])}${e.enacted ? `, enacted ${esc(e.enacted)}` : ""}${e === ch ? "" : ", used in 2024"} ` + info(
-      `${e.plan}. Source: ${e.source}. Precincts with residents on both sides of a district line are split along ` +
-      `it, so district populations are exact.`);
+    const by = TRIAL && ch.seats > 1 ? mapMaker(data.code, view, e !== ch) : null; // (who drew it: trial first)
+    const plan = by?.plan ?? e.plan!, date = by?.date ?? e.enacted;
+    note.innerHTML = `${esc(plan.split(" (")[0])}${date ? `, enacted ${esc(date)}` : ""}${e === ch ? "" : ", used in 2024"} ` + info(
+      `${esc(plan)}. Source: ${e.source}. Precincts with residents on both sides of a district line are split along ` +
+      `it, so district populations are exact.`) +
+      (by?.label ? `<br>Drawn by: <b>${esc(by.label)}</b> ${info(esc(by.note), "Who drew this map")}` : "");
   }
 }
 
@@ -1840,7 +1848,7 @@ function renderPlanSection() {
   $("ens-count").textContent = `${int(st.n_plans)} random plans`;
   // The histogram counts seats at the election shown, with no swing (the swing slider doesn't change it): for 2024 the
   // random plans' own statistics; for another election, every random plan recounted with that election's votes
-  // (2026-12-06). The enacted / shown marks and the two-party vote line follow the same election.
+  // (2026-12-06). The enacted / shown marks and the two-party vote below follow the same election.
   const base = electionId === BASE_ELECTION;
   const sE0 = base ? shares0 : precinctShares(vp, 0);
   histSeats = base ? st.dem_seats : electionSeats(sE0);
@@ -1849,13 +1857,13 @@ function renderPlanSection() {
   const shownE = base ? plans[1]?.[1].demSeats : plans.length > 1 ? seatsAt(currentAssignment()) : undefined;
   const vote0 = statewideShare(vp, sE0);
   $("hist").innerHTML = histogramSvg({ ...st, dem_seats: histSeats }, { enacted: enactedE, ...(showsBefore(view) ? { before: shownE, beforeLabel: beforeYears(view) } : { shown: shownE }),
-    vote: ch.seats * vote0, voteShare: vote0 });
+    voteNote: `Two-party vote: ${(vote0 * 100).toFixed(1)}% D (${(ch.seats * vote0).toFixed(1)} of ${ch.seats} seats)` });
   if (mode === "ensemble") {
     const ex = (st.expected_seats ?? st.swing_seats)?.[ensembleIndex];
-    $("rep-plan").setAttribute("aria-checked", String(repOn[view]));
     $("pct-label").textContent = `${ordinal(planPct[view])} · D ${st.dem_seats[ensembleIndex]} seats`;
     $("pct-info").innerHTML = info(
-      "Random plans ordered by Democratic seats, then by seats with near-ties split." +
+      "Random plans ordered by Democratic seats, then by seat score: safer Democratic seats and closer Republican seats " +
+      "move a plan toward 100." +
       (ex !== undefined && st.expected_seats ? ` This plan: ${ex.toFixed(1)} seats with near-ties split.` : ""),
       "About the percentile slider");
   }
@@ -1877,7 +1885,27 @@ function pctileColor(q: number): string {
   return `#${[0, 1, 2].map((k) => Math.round(h(from, k) + t * (h(to, k) - h(from, k))).toString(16).padStart(2, "0")).join("")}`;
 }
 
+/** The shown map's gerrymander grade, large at the top of the metrics (user, 2026-12-17), with the enacted map's beside it;
+ *  what it means and what it compares are in its bubble. plans: the table's columns, the shown map last. */
+function renderGerryScore(plans: PlanRow[]) {
+  const el = $("gerry-hero"), b = ensemble?.gerry;
+  const undrawn = drawing && drawings.get(view)!.count[0] > 0; // (no score until every precinct is assigned)
+  el.hidden = !TRIAL || !b || !plans.length || undrawn;
+  if (el.hidden || !b) return;
+  const s = plans.map(([, r]) => gerryScore(b, r.share.subarray(1, b.seats + 1)));
+  const mid = b.competitive[b.competitive.length >> 1];
+  const tip = "Seats a party gains beyond a typical random map, how many it would keep if voters moved against it, and a lack of competitive districts.<br><br>" +
+    plans.map(([name, r], i) => `<b>${esc(name)}:</b> ${Math.round(s[i].points)} out of 100. ${r.demSeats} Democratic seat${r.demSeats === 1 ? "" : "s"}, ${s[i].competitive} competitive.`).join("<br>") +
+    `<br><b>Typical random map:</b> ${+b.random.toFixed(1)} Democratic seat${b.random === 1 ? "" : "s"}, ${mid} competitive.`;
+  const grade = (x: GerryScore) => `<span class="gs-num"${gerryParty(x) ? ` style="color:${x.lean > 0 ? DEM : REP}"` : ""}>${gerryGrade(x)}</span>`;
+  const last = s[s.length - 1], party = gerryParty(last);
+  el.innerHTML = `<span class="gs-lbl">Gerrymander grade ${info(tip, "About the gerrymander grade")}</span>` +
+    (plans.length > 1 ? `<span class="gs-ref">${esc(plans[0][0])}: ${grade(s[0])}</span>` : "") + grade(last) +
+    (party ? `<span class="gs-of">favors<br>${party}</span>` : last.points >= 6.5 ? `<span class="gs-of">few competitive<br>districts</span>` : "");
+}
+
 function renderMetricsTable(plans: PlanRow[]) {
+  renderGerryScore(plans);
   const st = ensemble?.stats ?? null;
   const bestPP = optimized ? Math.max(optimized.meta.max_pp, optimized.meta.max_pp_county) : null;
   const pctile = (x: number) => (x < 1 ? "&lt;1st" : x > 99 ? "&gt;99th" : ordinal(x));
@@ -1995,12 +2023,12 @@ function wireDistrictOrder() {
         return ids;
       });
     }
-    const rank = r === seats - 1 ? "most Democratic" : r === 0 ? "most Republican" : `${ordinal(r + 1)} most Republican`;
-    showTooltip(`<div class="tt-title">District ${d} · ${marginLabel(share)}</div>` +
+    const rank = r === seats - 1 ? "most Democratic" : r === 0 ? "most Republican"
+      : r > (seats - 1) / 2 ? `${ordinal(seats - r)} most Democratic` : `${ordinal(r + 1)} most Republican`;
+    showTooltip(`<div class="tt-title">District ${d} · ${marginHtml(share)}</div>` +
       voteRows(result.dem[d], result.votes[d] - result.dem[d], result.allVotes[d], swing !== 0) +
-      `<div class="tt-grid"><span>Two-party share</span><span>${pct(share, 1)} D</span>` +
-      (rg ? `<span>Random plans</span><span>${pct(rg.lo[r], 1)}–${pct(rg.hi[r], 1)} D</span><span>Their median</span><span>${pct(rg.mid[r], 1)} D</span>` : "") + `</div>` +
-      (rg ? `<div class="muted tt-note">Random plans: the middle 90% for the ${rank} district.</div>` : ""), e.clientX, e.clientY);
+      (rg ? `<div class="tt-grid"><span>Random plans</span><span style="white-space:nowrap">${marginHtml(rg.mid[r])} (${marginHtml(rg.lo[r])} – ${marginHtml(rg.hi[r])})</span></div>` : "") +
+      (rg ? `<div class="muted tt-note">Random plans: median and middle 90% for the ${rank} district.</div>` : ""), e.clientX, e.clientY);
   });
   box.addEventListener("mouseleave", () => { hideTooltip(); if (map) clearHover(); });
 }
@@ -2063,12 +2091,14 @@ function renderOptimizedControls(show: boolean) {
   const hopeless = new Set([...margins].filter((m) => m < 0 || m === POWER_MARGIN ? !hasMap(m) : !meta.plans.some((e) =>
     e.kind === "gerrymander" && e.target === c.target && e.margin === m && e.county === c.county &&
     Math.abs((e.pp_floor ?? 0) - f) < 1e-9 && (e.wins ?? 0) > 0)));
+  const was = c.margin;
   if (!margins.has(c.margin) || (gerry && hopeless.has(c.margin))) {
     // fall back to "Any"; with no "Any" map either, to In reach
     const reach = [...margins].find((m) => m < 0);
     c.margin = !hopeless.has(0) && margins.has(0) ? 0 : reach !== undefined && !hopeless.has(reach) ? reach : 0;
     c.alt = 0;
-    setTimeout(() => refreshPlan(), 0); // show the map for the margin we fell back to
+    if (c.margin !== was) setTimeout(() => refreshPlan(), 0); // show the map for the margin we fell back to (none to fall
+    // back to, e.g. a chamber with fair maps only: redrawing would never end)
   }
   for (const b of document.querySelectorAll<HTMLButtonElement>("#margin-buttons button")) {
     const m = Number(b.dataset.margin);
@@ -2239,6 +2269,28 @@ function voteRows(dem: number, rep: number, total: number, swung: boolean, note 
     (note ? `<div class="muted tt-note">${text}</div>` : "");
 }
 
+/** What the mouse is over in a state's map, looked up once per frame. Units drawn at low zoom have hairline gaps between
+ *  them (and a tile being redrawn shows nothing for a moment): there the popup stays with a unit a few pixels away instead
+ *  of blinking off. Away from every unit (water, other states) it closes. */
+const HOVER_GAP_PX = 4;
+let hoverPoint: { x: number; y: number } | null = null, overUnit = false;
+const hoverSoon = oncePerFrame(() => {
+  if (mode !== "state" || !hoverPoint || focus?.district || !map.getLayer("precinct-fill")) return;
+  const { x, y } = hoverPoint, r = HOVER_GAP_PX, layers = ["precinct-fill"];
+  let features = map.queryRenderedFeatures([x, y], { layers });
+  if (!features.length && overUnit) features = map.queryRenderedFeatures([[x - r, y - r], [x + r, y + r]], { layers });
+  if (!features.length) {
+    if (!overUnit || !map.isSourceLoaded(SRC)) return; // (already left: the popup may be a neighboring state's; or tiles still loading)
+    overUnit = false;
+    clearHover();
+    return;
+  }
+  if (!overUnit) { overUnit = true; clearUsHover(); map.getCanvas().style.cursor = "default"; }
+  const assign = drawing ? null : currentAssignment(); // (in a gap between units of the same district: that district)
+  const same = assign ? features.find((f) => litKey === `d${assign[Number(f.id)]}`) : undefined;
+  onHover({ point: hoverPoint, features: [same ?? features[0]] } as unknown as MapLayerMouseEvent);
+});
+
 function onHover(e: MapLayerMouseEvent) {
   if (focus?.district) return; // (the circles view has its own hover)
   const f = e.features?.[0];
@@ -2283,6 +2335,9 @@ function onHover(e: MapLayerMouseEvent) {
   } else if (assign && result) {
     const ch = data.enacted[view];
     const d = assign[pid];
+    const box = $("map").getBoundingClientRect(), x = box.left + e.point.x, y = box.top + e.point.y;
+    const key = `${listPlanSerial}|${d}`;
+    if (key === tipKey && litKey === `d${d}` && !$("tooltip").hidden) { placeTooltip(x, y); return; } // (the same district: only moved)
     setHighlight(districtEdges.get(d) ?? []);
     setHoverPrecinct(null);
     setLit(`d${d}`, () => {
@@ -2290,8 +2345,7 @@ function onHover(e: MapLayerMouseEvent) {
       for (let i = 0; i < assign.length; i++) if (assign[i] === d) out.push(i);
       return out;
     });
-    const members: number[] = [];
-    for (let i = 0; i < assign.length; i++) if (assign[i] === d) members.push(i);
+    const members = litPids;
     html = `
       <div class="tt-title">${esc(ch.label)} district ${d}</div>
       ${voteRows(result.dem[d], result.votes[d] - result.dem[d], result.allVotes[d], swing !== 0)}
@@ -2299,6 +2353,9 @@ function onHover(e: MapLayerMouseEvent) {
         <span>Population</span><span>${int(result.pop[d])}</span>
         ${demo ? demoRow(demo, members, colorGroup) : ""}
       </div>`;
+    showTooltip(html, x, y);
+    tipKey = key;
+    return;
   } else if (view === "counties") {
     const p = vp, c = p.county[pid], ids = countyPids.get(c) ?? [pid];
     setHighlight([]);
@@ -2341,6 +2398,13 @@ function showTooltip(html: string, x: number, y: number) {
   const tip = $("tooltip");
   tip.innerHTML = html;
   tip.hidden = false;
+  tipKey = "";
+  placeTooltip(x, y);
+}
+
+let tipKey = ""; // the district (and the plan shown) the tooltip is about, while hovering the map
+function placeTooltip(x: number, y: number) {
+  const tip = $("tooltip");
   const tw = tip.offsetWidth, th = tip.offsetHeight;
   tip.style.left = `${x + 16 + tw > window.innerWidth ? x - tw - 16 : x + 16}px`;
   tip.style.top = `${Math.min(y + 16, window.innerHeight - th - 8)}px`;
@@ -3404,7 +3468,7 @@ function compareWithSite(): string {
     : s.status === "tie" ? `Your map ties the site's best${by}.`
     : `The site's best wins${by}: ${s.detail}.`;
   const parts = (k: GerryKey) =>
-    (margin !== 0 ? `seat score ${k.wins.toFixed(2)} (${k.expected.toFixed(2)} ${party} seats past the line, ${k.winsAny} won today)` : `${k.wins} ${party} seats`) + `, safety ${k.safety.toFixed(3)}, compactness ${k.ppMean.toFixed(3)} (least ${k.ppMin.toFixed(3)}), ${k.crossings} detached pieces`;
+    (margin !== 0 ? `seat score ${k.wins.toFixed(2)} (${k.expected.toFixed(2)} ${party} seats past the line, ${k.winsAny} won today)` : `${k.wins} ${party} seats`) + `, safety ${k.safety.toFixed(3)}, compactness ${k.ppMean.toFixed(3)}, ${k.crossings} detached pieces`;
   const tip = `Ranked by ${margin !== 0 ? "the seat score" : "seats"}, then the tie-breaker (safety against compactness). Yours: ${parts(s.mine)}. ` +
     `Site's: ${parts(s.site)}.`;
   return `${note}${verdict} ${info(tip, "About the comparison")}`;
@@ -3456,8 +3520,7 @@ function toggleOptimize() {
     pop: Float64Array.from(p.pop), dem: Float64Array.from(p.dem), rep: Float64Array.from(p.rep),
     area: Float64Array.from(p.area), outer: Float64Array.from(p.outer_len),
     assign: Int32Array.from(dr.assign), tol, target, margin, ppFloor,
-    tidy: { safety: unbiased ? 0 : tw.safety, pp_min: tw.pp_min, pp_mean: tw.pp_mean, pp_all: tw.pp_all ?? 0, reach: tw.reach ?? 1,
-      pp_cap: tw.pp_cap ?? 0, pp_cap_slope: tw.pp_cap_slope ?? 0.1 },
+    tidy: { safety: unbiased ? 0 : tw.safety, pp_mean: tw.pp_mean, pp_cap: tw.pp_cap ?? 0 },
     seconds: optSettings.seconds, seed: 0,
     usable, land: landE,
     // the water term (fewer detached pieces): the pipeline's search weight, the site's ranking weight in the tidy phase

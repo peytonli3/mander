@@ -1,10 +1,10 @@
-"""The most representative random map of each state's U.S. House ensemble, for the national view (user, 2026-12-15).
+"""The 50th percentile random map of each state's U.S. House ensemble, for the national view (user, 2026-12-15).
 
     .venv/bin/python pipeline/representative.py [<state folder> ...]     (default: every live state)
 
-Same rule as the browser (web/src/districtorder.ts representativePlan): among the random maps whose Democratic seats equal
-the random maps' average, rounded (or the nearest count any map has), the one whose districts, sorted by Democratic
-two-party share, have the least squared distance to the average at each rank (2024 votes).
+Same order as the browser's percentile slider (web/src/districtorder.ts orderPlans): Democratic seats, then the Democratic
+seat score (each district the square root of its winning margin over 20 points, at most 1, minus for a Republican
+district), then the sum of the districts' Democratic shares (2024 votes).
 Writes <state>/representative_congress.json: {"plan": index in the ensemble, "district": [per precinct]}.
 Called by ensemble.py (new or re-scored random maps) and coarse_shapes.py (its zoomed-out shape, index key "random").
 """
@@ -20,21 +20,17 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def pick(plans, dem, rep, seats, dem_seats):
-    """Index of the most representative plan (plans: plans x precincts)."""
+    """Index of the 50th percentile plan (plans: plans x precincts)."""
     dem, rep = np.asarray(dem, float), np.asarray(rep, float)
-    shares = np.full((len(plans), seats), np.nan)
+    m = np.zeros((len(plans), seats))  # each district's Democratic share - 50% (0: a map with a district without votes)
     for k, a in enumerate(plans):
         d = np.bincount(a, dem, seats + 1)[1:seats + 1]
         t = d + np.bincount(a, rep, seats + 1)[1:seats + 1]
         if (t > 0).all():
-            shares[k] = np.sort(d / t)
-    ok = ~np.isnan(shares[:, 0])
-    if not ok.any():
-        return 0
-    want = int(np.floor(np.mean(dem_seats) + 0.5))
-    off = np.where(ok, np.abs(np.asarray(dem_seats) - want), np.inf)
-    dist = ((shares - shares[ok].mean(axis=0)) ** 2).sum(axis=1)
-    return int(np.where(off == off.min(), dist, np.inf).argmin())
+            m[k] = np.sort(d / t) - 0.5
+    score = (np.sign(m) * np.sqrt(np.minimum(np.abs(m) / 0.1, 1))).sum(axis=1)
+    order = np.lexsort((np.round(m.sum(axis=1) * 1e9), np.round(score * 1e9), np.asarray(dem_seats)))
+    return int(order[len(order) // 2])
 
 
 def write(d):

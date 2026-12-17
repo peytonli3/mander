@@ -661,6 +661,10 @@ _LEG_TRIAL = {
     "WY": [("senate", 31), ("house", 62)],
 }
 if __import__("os").environ.get("MANDER_TRIAL") == "1":
+    # (user, 2026-12-17; trial first) going from 0% to 100% compact is worth 2 fully safe seats (safety 0.1 each) in every state
+    for _st in STATES.values():
+        if "optimize" in _st:
+            _st["optimize"] = {**_st["optimize"], "tidy_weights": {**_st["optimize"]["tidy_weights"], "pp_worth": 0.2}}
     for _ab, _chs in _LEG_TRIAL.items():
         _st = STATES[_ab]
         _ens_leg = _ens(1, 300 + 10 * list(_LEG_TRIAL).index(_ab), **{k: n for k, n in _chs})

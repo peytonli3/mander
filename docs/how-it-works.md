@@ -214,17 +214,18 @@ Each fair setting also has a version that keeps counties whole (see below).
   only for a county or an early-voting site are shared over its precincts with one uniform shift, so totals stay
   exact.
 - **Swing map 2020 → 2024:** the shift in two-party margin, full color at 15 points or more, gray at 0.
-- **Most representative random map:** what Random plans opens on, and a choice in the national House view, where every
-  state shows its own.
-  - Only random maps with the average number of Democratic seats, rounded, can be picked.
-  - Of those, it is the one whose districts, sorted by Democratic share, have the least squared distance to the random
-    maps' average at each rank, at the 2024 result.
-- **Districts in order** (state view): the districts of the map shown, from most Republican to most Democratic. The gray
-  bars are the middle 90% of the random maps at the same rank.
+- **Random plans** open on the 50th percentile map. The national House view can show every state's.
+- **Percentile slider:** random maps in order of Democratic seats, at the 2024 result.
+  - **Ties** go by seat score: the sum over districts of √(winning margin ÷ 20 points), each capped at 1, counted as
+    plus for a district Democrats win and minus for one Republicans win. Safer Democratic seats and closer Republican
+    seats move a map toward 100.
+  - Any ties left go by the sum of the districts' Democratic shares.
+- **Districts in order** (state view): the districts of the map shown, from most Republican to most Democratic, by
+  winning margin. The gray bars are the middle 90% of the random maps at the same rank.
 - **Closest races** (national House view): up to 10 seats a side with 45–55% of the two-party vote. The tipping
   point is the 218th seat by Democratic share.
 - **Districts list** (state view): every district of the map shown in numerical order, with its two-party margin at
-  the race and swing shown (on the swing map, its 2020 → 2024 shift), in bold party blue or red.
+  the race and swing shown (on the swing map, its 2020 → 2024 shift), in bold party blue or red. Margins are darker for safer seats.
 - **Race and ethnicity:** each group's share of the voting-age population (2020 Census). Hovers list groups over 5%.
   - People reporting a minority race and white count in that minority, as the Justice Department counts for Voting
     Rights Act work.

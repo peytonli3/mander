@@ -1,5 +1,6 @@
 // Random-plan ensembles: loading, ordering, and the seats histogram.
 import { dataUrl } from "./data";
+import type { GerryBase } from "./gerryscore";
 
 export interface EnsembleStats {
   chamber: string;
@@ -29,8 +30,9 @@ export interface EnsembleStats {
 export interface Ensemble {
   stats: EnsembleStats;
   plans: Uint8Array | Uint16Array; // plan-major, n_plans x n_precincts
-  order: Int32Array; // plan indices sorted by (dem seats, lean)
+  order: Int32Array; // plan indices, fewest Democratic seats first (districtorder.ts orderPlans)
   rank: Int32Array; // inverse of order
+  gerry?: GerryBase | null; // what the gerrymander score measures against (gerryscore.ts)
 }
 
 const cache = new Map<string, Promise<Ensemble | null>>();
@@ -58,14 +60,8 @@ async function fetchEnsemble(code: string, chamber: string): Promise<Ensemble | 
   if (plans.length !== stats.n_plans * stats.n_precincts) {
     throw new Error(`ensemble_${chamber}: expected ${stats.n_plans}x${stats.n_precincts} values, got ${plans.length}`);
   }
-  const tie = stats.expected_seats ?? stats.swing_seats;
-  const order = Int32Array.from({ length: stats.n_plans }, (_, i) => i).sort(
-    // seats at the 2024 result, then expected seats (win chances), then lean
-    (a, b) => stats.dem_seats[a] - stats.dem_seats[b] || (tie ? tie[a] - tie[b] : 0) || stats.lean[a] - stats.lean[b],
-  );
-  const rank = new Int32Array(stats.n_plans);
-  order.forEach((k, r) => (rank[k] = r));
-  return { stats, plans, order, rank };
+  const order = Int32Array.from({ length: stats.n_plans }, (_, i) => i);
+  return { stats, plans, order, rank: order.slice() }; // (put in order by districtorder.ts orderPlans, with the votes)
 }
 
 export function planAssignment(e: Ensemble, k: number): Uint8Array | Uint16Array {
@@ -73,7 +69,7 @@ export function planAssignment(e: Ensemble, k: number): Uint8Array | Uint16Array
   return e.plans.subarray(k * n, (k + 1) * n);
 }
 
-/** Plan index shown at a percentile (0–100) of the (seats, lean) ordering. */
+/** Plan index shown at a percentile (0–100) of the order. */
 export function planAtPercentile(e: Ensemble, pct: number): number {
   const r = Math.round((pct / 100) * (e.stats.n_plans - 1));
   return e.order[Math.min(e.stats.n_plans - 1, Math.max(0, r))];
@@ -90,22 +86,17 @@ export interface HistogramMarks {
   before?: number; // Dem seats of the map before a mid-decade redraw (while it is shown)
   beforeLabel?: string; // its years, for the legend
   shown?: number; // Dem seats of the plan on the map
-  /** seats x the Democratic two-party share of the 2024 vote (no swing): where seats would match the vote, as a
-   *  fractional position; voteShare labels it */
-  vote?: number;
-  voteShare?: number;
+  voteNote?: string; // the statewide two-party vote and the seats it would be worth, written below (no line: user, 2026-12-16)
 }
 
 /** Bars of plan counts per Dem seat total; returns an SVG string. The marker lines (enacted plan, the plan on the
- *  map when no random plan has its seat count, the vote share) carry no text on the chart: a legend row under the seat
+ *  map when no random plan has its seat count) carry no text on the chart: a legend row under the seat
  *  numbers names them (2026-12-06: the labels over the bars were cluttered). */
 export function histogramSvg(stats: EnsembleStats, marks: HistogramMarks, width = 300, height = 120): string {
   const counts = new Map<number, number>();
   for (const s of stats.dem_seats) counts.set(s, (counts.get(s) ?? 0) + 1);
   const xs = [...counts.keys(), ...(marks.enacted !== undefined ? [marks.enacted] : []), ...(marks.shown !== undefined ? [marks.shown] : []),
-    ...(marks.before !== undefined ? [marks.before] : []),
-    // (the vote line: only the seat column it is drawn in, never an empty neighbor it doesn't reach -- user, 2026-12-13)
-    ...(marks.vote !== undefined ? [Math.round(marks.vote)] : [])];
+    ...(marks.before !== undefined ? [marks.before] : [])];
   const lo = Math.min(...xs), hi = Math.max(...xs);
   const nBins = hi - lo + 1;
   const maxC = Math.max(...counts.values());
@@ -141,11 +132,6 @@ export function histogramSvg(stats: EnsembleStats, marks: HistogramMarks, width 
     vline(marks.shown, st);
     legend.push([st, "This plan"]);
   }
-  if (marks.vote !== undefined) {
-    const st = `stroke="var(--ink-2)" stroke-width="1.5" stroke-dasharray="1 2"`;
-    vline(marks.vote, st);
-    legend.push([st, marks.voteShare !== undefined ? `Two-party vote: ${(marks.voteShare * 100).toFixed(1)}% D` : "Two-party vote"]);
-  }
   if (marks.before !== undefined) {
     const st = `stroke="var(--ink)" stroke-width="2" stroke-dasharray="6 2"`;
     vline(marks.before, st);
@@ -164,7 +150,11 @@ export function histogramSvg(stats: EnsembleStats, marks: HistogramMarks, width 
     parts.push(`<text x="${lx + 18}" y="${ly}" class="mark-label legend">${text}</text>`);
     lx += 18 + text.length * 6.2 + (legend.length > 2 ? 6 : 14);
   }
-  const H = height + (legend.length ? legendH : 0);
+  let H = height + (legend.length ? legendH : 0);
+  if (marks.voteNote) {
+    H += legendH;
+    parts.push(`<text x="0" y="${H - 5}" class="mark-label legend">${marks.voteNote}</text>`);
+  }
   return `<svg viewBox="0 0 ${width} ${H}" width="100%" role="img" aria-label="Histogram of Democratic seats across ${stats.n_plans} random plans">${parts.join("")}</svg>`;
 }
 

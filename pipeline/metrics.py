@@ -321,7 +321,7 @@ def reach_bound(votes, two_party, pop, seats, tol, margin):
     return round(total, 2)  # unrounded (to 0.01), as the site shows the In reach count
 
 
-def absolute_tidy(tw, max_pp, max_pp_all):
+def absolute_tidy(tw, max_pp, max_pp_all, zero=None):
     """Tie-breaker weights for gerry_key / the Rust objective, for one chamber: adds the compactness bar
     ("pp_cap" = pp_cap_fraction x the most compact map's compactness `max_pp`), above which compactness counts at
     pp_cap_slope of its weight. (Legacy "relative" configs also scale the compactness weights by max_pp.)"""
@@ -331,6 +331,15 @@ def absolute_tidy(tw, max_pp, max_pp_all):
         out["pp_min"] = tw["pp_min"] / max_pp
         out["pp_all"] = tw.get("pp_all", 0.0) / max_pp_all
     out["pp_cap"] = tw.get("pp_cap_fraction", 0.0) * max_pp
+    worth = out.pop("pp_worth", None)
+    if worth and zero is not None and max_pp > zero:
+        # the same worth in every state (user, 2026-12-17): compactness counts on the site's scale, from 0% (`zero`, the
+        # least compact 5% of random maps) to 100% (max_pp), and going from 0% to 100% is worth `worth`; diminishing returns
+        # as before, with the bar at pp_cap_fraction of that scale. The weight is written so that m (1 - e^(-c/m)) of the
+        # raw score, which the Rust search and the page use, gives exactly that above 0%.
+        m = tw["pp_cap_fraction"] * (max_pp - zero)
+        out.update(pp_cap=m, pp_zero=zero,
+                   pp_mean=worth / (1 - math.exp(-(max_pp - zero) / m)) * math.exp(zero / m) / m)
     return out
 
 
@@ -348,7 +357,7 @@ def tidy_from_meta(cfg, meta, plans, ctx):
                 if best is None or compactness(pp) > best[0]:
                     best = (compactness(pp), float(pp.mean()))
         max_all = best[1] if best else 1.0
-    return absolute_tidy(cfg["tidy_weights"], max_pp, max_all)
+    return absolute_tidy(cfg["tidy_weights"], max_pp, max_all, meta.get("random_pp"))
 
 
 def tidy_terms(pp, tidy, crossings, k):
@@ -356,7 +365,8 @@ def tidy_terms(pp, tidy, crossings, k):
     m = the bar "pp_cap" (as in Rust), and detached pieces ("water", capped). pp: Polsby-Popper per district."""
     c = compactness(pp)
     cap = tidy.get("pp_cap", 0.0)
-    value = tidy["pp_mean"] * (cap * (1 - math.exp(-c / cap)) if cap > 0 else c)
+    z = tidy.get("pp_zero", 0.0)  # (below 0% on the site's scale: a straight line, so the score can't run away)
+    value = tidy["pp_mean"] * (cap * (1 - math.exp(-max(c, z) / cap)) + min(c - z, 0.0) * math.exp(-z / cap) if cap > 0 else c)
     wcap = max(1, round(tidy.get("water_cap", 1.0) * k), tidy.get("water_cap_min", 0))  # as in the Rust objective
     return value + tidy.get("water", 0.0) * (1 - min(crossings, wcap) / wcap)
 

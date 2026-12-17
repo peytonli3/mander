@@ -449,6 +449,25 @@ majority-minority row of the metrics table. Never used by the optimizer, the ran
 - **Limits:** voting-age population, not citizen voting-age population (the measure courts use for Hispanic and Asian
   districts, available only as survey estimates by block group).
 
+## Who drew each map (2026-12-17; trial first)
+
+The "Drawn by" line on enacted maps and on the maps used in 2024 (`web/src/mapmakers.ts`). It names whoever had the final
+say: Republicans, Democrats, an independent commission, bipartisan (a commission of politicians or party appointees, or a
+map passed by both parties) or a court. One-seat states have no label. Where the data file only says "plan in force" or
+"Legislative districts", the same table gives the bill or body and the date.
+
+| source | used for |
+|---|---|
+| [All About Redistricting](https://redistricting.lls.edu/) (Loyola Law School), each state's page, read 2026-12-17 | who passed or ordered each map, bills, dates, court rulings; U.S. House and statehouses |
+| [Brennan Center, "Who Controlled Redistricting in Every State"](https://www.brennancenter.org/our-work/research-reports/who-controlled-redistricting-every-state) (Oct. 2022) | which party controlled the 2021-22 U.S. House maps; politician vs. independent commissions |
+| [NCSL, 2021 State & Legislative Partisan Composition](https://documents.ncsl.org/wwwncsl/Elections/Legis_Control_2-2021.pdf) (Feb. 1, 2021) | party of legislatures and governors |
+
+- Loyola calls the Idaho, Montana and Washington commissions independent; Brennan counts them as political, since party
+  leaders choose the members. They are labeled bipartisan.
+- Cases the final-say rule didn't settle (user, 2026-12-17): Iowa "Nonpartisan staff, passed by Republicans"; Ohio's current
+  maps, the Wisconsin legislature and the New York Assembly "Bipartisan"; Alaska "Independent commission".
+- Mississippi's legislative maps on file are from 2022; the state redrew them in 2025 and again on 2026-12-11.
+
 ## Extra elections (data views only)
 
 Shown with the viewer's "Shown" selector; the optimizer, ensembles and metrics table always use the 2024

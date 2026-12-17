@@ -83,6 +83,25 @@ def seed_plan(g, seats, ideal, tol, rng, label):
     return None  # the chain is dropped; the run keeps the chains that started (user, 2026-12-14)
 
 
+START = {}  # {"plan": districts of every unit}: --start-enacted, the map every chain begins from (else its own random seed plan)
+
+
+def enacted_start(p, g, district, seats, tol, seed=0):
+    """The enacted map as a starting map (user, 2026-12-16: chambers whose units are too coarse for random seed plans), with
+    cut-off parts rejoined and every district brought inside the population limit (optimize.repair_plan)."""
+    from optimize import repair_plan
+    pop, a = np.array(p["pop"], float), np.array(district, dtype=np.int64)
+    if len(np.unique(a)) != seats:
+        raise SystemExit(f"the enacted map has {len(np.unique(a))} of {seats} districts in these units")
+    b = np.asarray(repair_plan(a, g, seats, tol, seed=seed, label="start"), dtype=np.int64)
+    dev = np.abs(np.bincount(b, pop, seats + 1)[1:] / (pop.sum() / seats) - 1).max()
+    if dev > tol or any(not nx.is_connected(g.subgraph(np.flatnonzero(b == d).tolist())) for d in range(1, seats + 1)):
+        raise SystemExit("the enacted map can't be made a valid starting map")
+    print(f"start: the enacted map with {int((a != b).sum())} units ({pop[a != b].sum() / pop.sum():.1%} of people) moved; "
+          f"largest population difference {dev:.2%}", flush=True)
+    return {i: int(d) for i, d in enumerate(b)}
+
+
 # ---------------------------------------------------------------- engines (one chain each)
 
 def chain_gerrychain(job):
@@ -98,7 +117,7 @@ def chain_gerrychain(job):
     g, seed, k, n_plans, burn_in, thin, seats, tol, dtype, label = job
     rng = random.Random(seed)
     ideal = sum(d["pop"] for _, d in g.nodes(data=True)) / seats
-    start = seed_plan(g, seats, ideal, tol, rng, label)
+    start = START.get("plan") or seed_plan(g, seats, ideal, tol, rng, label)
     if start is None:
         print(f"[{label}] chain {k} dropped: no seed plan in 10 attempts", flush=True)
         return k, None
@@ -133,7 +152,7 @@ def chain_rust(job):
     rng = random.Random(seed)
     total_pop = sum(d["pop"] for _, d in g.nodes(data=True))
     ideal = total_pop / seats
-    start = seed_plan(g, seats, ideal, tol, rng, label)
+    start = START.get("plan") or seed_plan(g, seats, ideal, tol, rng, label)
     if start is None:
         print(f"[{label}] chain {k} dropped: no seed plan in 10 attempts", flush=True)
         return k, None
@@ -162,7 +181,7 @@ def chain_rust(job):
 
 # ---------------------------------------------------------------- driver
 
-def run(code, chamber, engine, chains, out_dir, n_plans=None):
+def run(code, chamber, engine, chains, out_dir, n_plans=None, start_enacted=False):
     st = STATES[code]
     ens = st["ensemble"]
     cfg = ens[chamber]
@@ -181,6 +200,10 @@ def run(code, chamber, engine, chains, out_dir, n_plans=None):
     print(f"[{label}] {chains} chains x ~{per_chain[0]} plans; burn-in {burn_in:,}, thin {thin:,} "
           f"({sum(burn_in + m * thin for m in per_chain):,} steps total)", flush=True)
 
+    START.clear()
+    enacted = json.loads((web / "enacted.json").read_text()).get(chamber, {}).get("district")
+    if start_enacted:
+        START["plan"] = enacted_start(p, g, enacted, seats, tol, cfg["seed"])
     t0 = time.time()
     seeds = [cfg["seed"] * 1000 + k for k in range(chains)]
     with tempfile.TemporaryDirectory() as tmp:
@@ -232,6 +255,7 @@ def run(code, chamber, engine, chains, out_dir, n_plans=None):
         "chains": chains,
         **({"chains_dropped": chains_requested - chains} if chains_requested != chains else {}),
         "seed": cfg["seed"],
+        **({"start": "enacted"} if start_enacted else {}),
         "burn_in": burn_in,
         "thin": thin,
         "generated": date.today().isoformat(),
@@ -239,6 +263,7 @@ def run(code, chamber, engine, chains, out_dir, n_plans=None):
             "consecutive_matched_diff_mean": round(float(np.mean(consec)), 4) if consec else None,
             "consecutive_matched_diff_min": round(float(np.min(consec)), 4) if consec else None,
             "random_pair_matched_diff_mean": round(float(np.mean(far)), 4),
+            **({"enacted_matched_diff_mean": round(float(np.mean([matched_diff(x, np.asarray(enacted), pop, seats) for x in plans])), 4)} if start_enacted else {}),
             "chain_mean_dem_seats": chain_means,
             "chain_mean_spread_in_sd": round((max(chain_means) - min(chain_means)) / seat_sd, 3) if seat_sd else 0,
             "max_pop_deviation": round(float(dev.max()), 4),
@@ -300,6 +325,8 @@ if __name__ == "__main__":
                     help="with --restats: also renumber saved plans to match the enacted plan")
     ap.add_argument("--restats", action="store_true",
                     help="only recompute metrics for existing ensembles (no new plans)")
+    ap.add_argument("--start-enacted", action="store_true",
+                    help="every chain starts from the enacted map (units too coarse for random seed plans)")
     ap.add_argument("--out", type=Path, default=None, help="output dir (default web/public/data/<STATE>)")
     a = ap.parse_args()
     ens = STATES[a.state]["ensemble"]
@@ -309,4 +336,4 @@ if __name__ == "__main__":
             restats(a.state, c, a.out or WEB_ROOT / a.state, a.relabel)
             continue
         run(a.state, c, a.engine or ens.get("engine", "gerrychain"), a.chains or ens.get("chains", 1),
-            a.out or WEB_ROOT / a.state, a.n_plans)
+            a.out or WEB_ROOT / a.state, a.n_plans, a.start_enacted)

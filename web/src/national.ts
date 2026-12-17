@@ -10,7 +10,7 @@ import type { Optimized } from "./optimized";
 
 export interface NatSetting {
   plan: "enacted" | "before" | "random" | "optimized"; // before: the 2024 map where a state redrew mid-decade, else the
-  // enacted one; random: each state's most representative random map (pipeline/representative.py)
+  // enacted one; random: each state's 50th percentile random map (pipeline/representative.py)
   kind: "gerrymander" | "proportional" | "competitive" | "typical" | "symmetric" | "compact";
   target: "dem" | "rep";
   margin: number;
@@ -49,7 +49,7 @@ interface StateNat {
   ids: number[]; // tile feature id of each pair
   enacted: number[] | null;
   before: number[] | null; // the map before a mid-decade redraw
-  random?: number[] | null; // the most representative random map (read when first shown)
+  random?: number[] | null; // the 50th percentile random map (read when first shown)
   opt: Optimized | null;
   assign: ArrayLike<number> | null; // the shown plan
   note: string; // what was shown, if not the setting itself

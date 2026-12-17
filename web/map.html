@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Redistricting simulator</title>
+    <title>Mandle</title>
   </head>
   <body>
     <div id="app">
@@ -31,7 +31,7 @@
             <button type="button" role="radio" data-plan="ensemble">Random plans</button>
           </div>
           <div id="plan-buttons-opt" class="seg" role="radiogroup" aria-label="Optimized plans">
-            <button type="button" role="radio" data-plan="optimized">Optimized based on 2024 Presidential results</button>
+            <button type="button" role="radio" data-plan="optimized">Drawn based on 2024 Presidential results</button>
           </div>
           <div id="before-buttons" class="seg small" role="radiogroup" aria-label="Enacted plan shown" hidden>
             <button type="button" role="radio" data-before="0">Current</button>
@@ -73,8 +73,6 @@
             </div>
             <div id="hist"></div>
             <div id="ensemble-controls">
-              <div class="seg small rep"><button id="rep-plan" type="button" aria-checked="false"
-                title="The random map closest to the average of all of them">Most representative random map</button></div>
               <h2><span><label for="pct">Plan at percentile</label> <span id="pct-info"></span></span><span id="pct-label" class="value"></span></h2>
               <input type="range" id="pct" min="0" max="100" step="0.1" value="50" />
               <div class="range-ends"><span>fewest D seats</span><button id="random-plan" type="button">Random map</button><span>most D seats</span></div>
@@ -145,6 +143,7 @@
 
         <section id="metrics-section" hidden>
           <h2 class="metrics-h"><span>Metrics <span id="metrics-info"></span></span></h2>
+          <div id="gerry-hero" hidden></div>
           <div id="seat-hero"></div>
           <div id="placement"></div>
         </section>

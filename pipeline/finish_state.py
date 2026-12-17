@@ -14,8 +14,12 @@ Shapes, in this order:
     precinct's separate pieces): a piece without residents that borders other units goes to the one in its own enacted
     districts (a tie: the longest border); a piece with residents becomes a unit of its own (votes shared by population,
     marked estimated). A piece bordering nobody (an island) stays, and no link runs through it.
+ 5. Enacted districts in pieces (user, 2026-12-16: Washoe County 7563): a district's empty blocks inside another district's
+    unit are normally left there; where a district is in pieces without them, the ones joining it (fewest units, then least
+    area) become units of their own, without residents or votes. Saved maps keep the old unit's district there.
 Then the graph, from the final shapes: untouched pairs keep their measured borders, touched ones are measured again, borders
-first (all drawn), then links over water; a unit left without any connection gets a link over the water to the nearest unit.
+first (all drawn), then links over water. Last, bridges, ferries and water links are looked for on the final shapes with the
+build's own rules (missing_links.py; user, 2026-12-15), and a unit left without any connection gets a link to the nearest unit.
 """
 import argparse
 import gzip
@@ -34,7 +38,8 @@ import numpy as np  # noqa: E402
 import shapely  # noqa: E402
 from shapely.geometry import mapping, shape  # noqa: E402
 
-from add_plan import _areal, _overlap, _tippecanoe, map_hashes, piece_names, plan_cuts  # noqa: E402
+from add_plan import _areal, _overlap, _tippecanoe, map_hashes, piece_names, plan_blocks, plan_cuts  # noqa: E402
+from missing_links import find as find_links  # noqa: E402
 from build_state import MIN_SHARED, OPEN_AREA, OPEN_WIDTH, SNAP_TOL, _polygonal, _wider_than  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -235,6 +240,23 @@ def extra_pieces(geom, pts, pop, unit, only=None):
     return out
 
 
+def main_parts(S):
+    """Each unit's main piece (where most residents live; none: the largest): the only one a link may start from, so none
+    runs through a separate island of a unit."""
+    out = S.geom.copy()
+    order = np.argsort(S.unit, kind="stable")
+    at = np.searchsorted(S.unit[order], np.arange(len(out) + 1))
+    for u in np.flatnonzero(shapely.get_num_geometries(out) > 1):
+        ps = pieces_of(out[u])
+        if len(ps) < 2:
+            continue
+        arr, res = np.array(ps, dtype=object), np.zeros(len(ps))
+        for t in order[at[u]:at[u + 1]]:
+            res[int(np.argmin(shapely.distance(arr, S.pts[t])))] += S.pop[t]
+        out[u] = ps[max(range(len(ps)), key=lambda k: (res[k], ps[k].area))]
+    return out
+
+
 def settle_pieces(S, rounds=12):
     """Step 4 (see the top). Returns (pieces moved, their area, new units)."""
     moved, area, fresh = 0, 0.0, 0
@@ -293,6 +315,7 @@ class State:
         self.parents = []      # of the new units, in order (a unit, or an earlier new one)
         self.share = []        # their residents by block
         self.new_district = {}  # only for units cut along the plan added now
+        self.tag_e = set()      # units of empty blocks cut along an enacted line (step 5)
         bl = gpd.read_file(ROOT / "data/raw" / code / "blocks.zip", columns=["GEOID20", "POP20"], engine="pyogrio").to_crs(self.crs)
         self.bl, self.bgeom, self.pop = bl, bl.geometry.values.to_numpy(), bl.POP20.values.astype(float)
         self.pts = shapely.point_on_surface(self.bgeom)
@@ -322,7 +345,121 @@ class State:
         return k
 
 
-def rebuild_graph(S, g_cut, g_fill):
+# ---------------------------------------------------------------- enacted districts in pieces
+def live_pairs(S):
+    """The connections a district may use on the shapes as they are now: the files' own between untouched units (and every
+    link over water), measured again for the others."""
+    rd = lambda f, e: json.loads((S.d / f).read_text()) if (S.d / f).exists() else e  # noqa: E731
+    G, barred, n0 = rd("graph.json", []), set(rd("piece_land_edges.json", [])), S.n0
+    hidden = {(min(p), max(p)) for p in rd("lake_borders.json", {"pairs": []})["pairs"]} - {(min(a, b), max(a, b)) for a, b, _ in G}
+    off = {(min(G[e][:2]), max(G[e][:2])) for e in barred}
+    touched = {i for i in range(n0) if S.old[i] is not S.geom[i]} | set(range(n0, len(S.geom)))
+    out = {(min(a, b), max(a, b)) for a, b, ln in G if ln <= 0 or not (a in touched or b in touched)} - off
+    tree = shapely.STRtree(S.geom)
+    for a in touched:
+        if S.geom[a].is_empty:
+            continue
+        for b in tree.query(S.geom[a], predicate="dwithin", distance=SNAP_TOL):
+            k = (min(a, int(b)), max(a, int(b)))
+            if k[0] != k[1] and k not in out and k not in off and joins(S, S.geom[k[0]], S.geom[k[1]], S.root(k[0]), S.root(k[1]), hidden):
+                out.add(k)
+    return out, hidden
+
+
+def joins(S, g, h, u, v, hidden):
+    """Whether two shapes (of the units u and v) get a connection: a shared border, under the rules rebuild_graph follows."""
+    if (min(u, v), max(u, v)) in hidden:
+        return False
+    st, ln = STATES[S.code], border_len(g, h)
+    cf = st.get("corner_fraction", 0.0)
+    return ln >= MIN_SHARED and not (cf and ln < min(cf * min(shapely.length(g), shapely.length(h)), st.get("corner_max_m", 200.0)))
+
+
+def join_enacted(S, plans, say):
+    """Step 5 (see the top). plans: {name: (district of each block (-1: none), {unit: district})}, the second one complete for
+    the units there are and extended here. Returns (units cut, empty units given to the district, districts still in pieces)."""
+    cut, given, left = 0, 0, []
+    for name, (bd, dist) in plans.items():
+        tried = set()
+        while True:
+            for x in range(len(S.geom)):
+                if x not in dist:
+                    dist[x] = dist[S.parents[x - S.n0]]
+            pairs, hidden = live_pairs(S)
+            H = nx.Graph()
+            H.add_nodes_from(x for x in range(len(S.geom)) if not S.geom[x].is_empty)
+            H.add_edges_from(k for k in pairs if dist[k[0]] == dist[k[1]])
+            comp = defaultdict(list)
+            for c in nx.connected_components(H):
+                comp[dist[next(iter(c))]].append(c)
+            todo = [x for x in sorted(comp) if x > 0 and len(comp[x]) > 1 and x not in tried]
+            if not todo:
+                left += [(name, int(x), len(c)) for x, c in sorted(comp.items()) if x > 0 and len(c) > 1]
+                break
+            x = todo[0]
+            tried.add(x)
+            people = np.bincount(S.unit, S.pop, minlength=len(S.geom))
+            parts = sorted(comp[x], key=lambda c: -sum(people[list(c)]))
+            # its empty blocks inside other districts' units, by connected area
+            cand = []  # (unit, shape, blocks)
+            free = (bd == x) & (S.pop == 0) & np.array([dist[int(u)] != x for u in S.unit])
+            for u in np.unique(S.unit[free]):
+                bs = np.flatnonzero(free & (S.unit == u))
+                try:
+                    g = shapely.intersection(S.geom[u], shapely.union_all(S.bgeom[bs]))
+                except shapely.errors.GEOSException:
+                    g = shapely.intersection(_areal(S.geom[u]), _areal(shapely.union_all(S.bgeom[bs])), grid_size=0.01)
+                ps = pieces_of(g)
+                if ps:
+                    own = np.array([int(np.argmin(shapely.distance(np.array(ps, dtype=object), S.pts[b]))) for b in bs])
+                    cand += [(int(u), q, bs[own == j]) for j, q in enumerate(ps)]
+            # connections among the parts and the empty areas
+            F, m = nx.Graph(), len(parts)
+            F.add_nodes_from(range(m + len(cand)))
+            shapes = np.array([c[1] for c in cand], dtype=object)
+            tree, part_of = shapely.STRtree(S.geom), {u: j for j, c in enumerate(parts) for u in c}
+            for j, (u, q, _) in enumerate(cand):
+                for v in tree.query(q, predicate="dwithin", distance=SNAP_TOL):
+                    v = int(v)
+                    if v in part_of and not F.has_edge(part_of[v], m + j) and joins(S, q, S.geom[v], S.root(u), S.root(v), hidden):
+                        F.add_edge(part_of[v], m + j)
+                for k in shapely.STRtree(shapes).query(q, predicate="dwithin", distance=SNAP_TOL):
+                    if k > j and (cand[k][0] == u and border_len(q, shapes[k]) >= MIN_SHARED
+                                  or cand[k][0] != u and joins(S, q, shapes[k], S.root(u), S.root(cand[k][0]), hidden)):
+                        F.add_edge(m + j, m + int(k))
+            # the parts joined one after another to the main one, each by the fewest units, then the least area
+            whole = float(sum(shapely.area(shapes))) + 1.0
+            use, done = set(), {0}
+            cost = lambda a, b, _: 0.0 if b < m or b - m in use else 1.0 + shapely.area(shapes[b - m]) / whole  # noqa: E731
+            while len(done) < m:
+                far, path = nx.multi_source_dijkstra(F, done | {m + j for j in use}, weight=cost)
+                near = [p for p in range(m) if p not in done and p in far]
+                if not near:
+                    break
+                p = min(near, key=far.get)
+                done |= {v for v in path[p] if v < m}
+                use |= {v - m for v in path[p] if v >= m}
+            for j in sorted(use):
+                u, q, bs = cand[j]
+                try:
+                    rest = shapely.difference(S.geom[u], q)
+                except shapely.errors.GEOSException:
+                    rest = shapely.difference(_areal(S.geom[u]), _areal(q), grid_size=0.01)
+                if people[u] == 0 and shapely.area(shapely.buffer(rest, -0.02, join_style="mitre")) < MIN_GAP_M2:
+                    dist[u] = x  # (the whole unit is the district's empty land)
+                    given += 1
+                    say(f"{name} {x}: {S.P['geoid'][u] if u < S.n0 else 'new unit ' + str(u)} (no residents) given to it whole")
+                    continue
+                S.geom[u] = _polygonal(shapely.make_valid(rest))
+                k = S.new_unit(u, q, 0.0, bs)
+                S.tag_e.add(k)
+                dist[k] = x
+                cut += 1
+                say(f"{name} {x}: {len(bs)} empty blocks ({q.area / 1e6:.3f} km²) of {S.P['geoid'][S.root(u)]} now a unit of their own")
+    return cut, given, left
+
+
+def rebuild_graph(S, g_cut, g_fill, pop):
     """The graph from the final shapes. Returns (edges, number of borders, lines, old edge -> new, water, display pairs)."""
     st, d, P, geom, n0, n = STATES[S.code], S.d, S.P, S.geom, S.n0, len(S.geom)
     rd = lambda f, e: json.loads((d / f).read_text()) if (d / f).exists() else e  # noqa: E731
@@ -457,9 +594,18 @@ def rebuild_graph(S, g_cut, g_fill):
                 wet.add(k)
         elif k not in link:
             link[k] = e
+    # bridges, ferries and water links, looked for on the final shapes (user, 2026-12-15): two units that touched only through
+    # a piece that has gone to a neighbor no longer do, and the build had no reason to look for a bridge between them
+    near_link, near_kind = {}, {}
+    found, _ = find_links(S.code, geom, main_parts(S), pop, P["geoid"] + [""] * (n - n0), list(P["county"]) + [P["county"][S.root(x)] for x in range(n0, n)],
+                          [[*k, v] for k, v in border.items()] + [[*k, 0.0] for k in link])
+    for kind, a, b, line in found:
+        k = key(a, b)
+        if k not in border and k not in link:
+            near_link[k], near_kind[k] = line, kind
+            stats[f"{kind} links added"] += 1
     # a unit (an island whose shore pieces went to their neighbors) without any connection: over the water to the nearest
-    seen = {x for k in [*border, *link] for x in k}
-    near_link = {}
+    seen = {x for k in [*border, *link, *near_link] for x in k}
     for u in range(n):
         if u not in seen and not geom[u].is_empty:
             others = [int(x) for x in tree.query_nearest(geom[u], exclusive=True)]
@@ -532,9 +678,9 @@ def rebuild_graph(S, g_cut, g_fill):
             L = gpd.GeoSeries([shapely.LineString(v["seg"])], crs=4326).to_crs(S.crs).values[0]
             v["over"] = sorted({y for x in v["over"] for y in [x, *kids[x]] if not kids[x] or shapely.intersects(geom[y], L)})
     if near_link:
-        segs = gpd.GeoSeries(list(near_link.values()), crs=S.crs).to_crs(4326).values
+        segs = gpd.GeoSeries([shapely.simplify(x, 20.0) for x in near_link.values()], crs=S.crs).to_crs(4326).values
         for k, s in zip(near_link, segs):
-            new_links[str(at[k])] = {"seg": [[round(c[0], 5), round(c[1], 5)] for c in s.coords], "over": [], "kind": "line"}
+            new_links[str(at[k])] = {"seg": [[round(c[0], 5), round(c[1], 5)] for c in s.coords], "over": [], "kind": near_kind.get(k, "line")}
     files = {"links.json": new_links,
              "water_edges.json": new_water,
              # (a link through a separate piece no longer exists; what is left here are links the build barred for other reasons)
@@ -596,27 +742,43 @@ def main(code, d, arch=None, subs=None, before=None, plan=None):
     say(f"{specks} specks dropped; {k} gaps ({area / 1e6:.3f} km²) filled; open water kept: "
         f"{[(round(h.area / 1e6), ll(h)) for h in open_] or 'none'}")
     g_fill = S.geom.copy()
-    # 4 separate pieces
+    # 4 separate pieces, 5 enacted districts in pieces (and the pieces its cuts leave)
     moved, marea, fresh, trimmed = 0, 0.0, 0, {}
-    for _ in range(5):
-        m, a_, f = settle_pieces(S)
-        moved, marea, fresh = moved + m, marea + a_, fresh + f
-        # films left along a neighbor's border where a piece went (thinner than the joins' hair's width on each side): trimmed,
-        # or they would count as a shared border. A unit that held together only by one is in pieces then: settled again
-        todo = [i for i in range(len(S.geom)) if (i >= n0 or S.geom[i] is not S.old[i]) and trimmed.get(i) is not S.geom[i]]
-        if not todo:
+    maps = {}  # every enacted map: (district of each block, {unit: district})
+    for ch, e in S.E.items():
+        for nm, w_, c_ in ((ch, e, {}), (f"earlier {ch}", e.get("before") or {}, BEFORE_REDRAW.get(code, {}))):
+            if w_.get("district") and ch in STATES[code]["chambers"] and not (entry and ch == (before or plan) and (nm == ch) == bool(plan)):
+                maps[nm] = (plan_blocks(S, {**STATES[code]["chambers"][ch], "chamber": ch, **c_}), {i: int(x) for i, x in enumerate(w_["district"])})
+    if entry:
+        maps["new"] = (S.bl.district.values, {**{i: int(x) for i, x in enumerate(entry["district"])}, **{k_: int(v) for k_, v in S.new_district.items()}})
+    cuts, given, apart = 0, 0, []
+    for again in range(4):
+        for _ in range(5):
+            m, a_, f = settle_pieces(S)
+            moved, marea, fresh = moved + m, marea + a_, fresh + f
+            # films left along a neighbor's border where a piece went (thinner than the joins' hair's width on each side): trimmed,
+            # or they would count as a shared border. A unit that held together only by one is in pieces then: settled again
+            todo = [i for i in range(len(S.geom)) if (i >= n0 or S.geom[i] is not S.old[i]) and trimmed.get(i) is not S.geom[i]]
+            if not todo:
+                break
+            for i in todo:
+                g = shapely.buffer(shapely.buffer(S.geom[i], -0.02, join_style="mitre"), 0.02, join_style="mitre")
+                if not g.is_empty:
+                    S.geom[i] = _polygonal(shapely.make_valid(g))
+                trimmed[i] = S.geom[i]
+        if again == 3:
             break
-        for i in todo:
-            g = shapely.buffer(shapely.buffer(S.geom[i], -0.02, join_style="mitre"), 0.02, join_style="mitre")
-            if not g.is_empty:
-                S.geom[i] = _polygonal(shapely.make_valid(g))
-            trimmed[i] = S.geom[i]
+        c_, g_, apart = join_enacted(S, maps, say)
+        cuts, given = cuts + c_, given + g_
+        if not c_:
+            break
     say(f"separate pieces: {moved} without residents ({marea / 1e6:.3f} km²) joined to a neighbor, {fresh} with residents now units of their own")
+    say(f"enacted districts: {cuts} empty parts of other units split off to join them, {given} empty units given to them; still in pieces: {apart or 'none'}")
     n = len(S.geom)
-    edges, nt, lines, files, changed, deg0, deg1, stats = rebuild_graph(S, g_cut, g_fill)
+    edges, nt, lines, files, changed, deg0, deg1, stats = rebuild_graph(S, g_cut, g_fill, split_counts(P["pop"], S, {i: float(start_blocks[i]) for i in range(n0)}))
     say(f"{len(changed)} units changed, {n - n0} new; {nt} borders, {len(edges) - nt} links, {len(files['lake_borders.json']['pairs'])} "
         f"lines without a link; {stats}")
-    if n == n0 and not changed and len(edges) == len(json.loads((d / "graph.json").read_text())):
+    if n == n0 and not changed and not given and len(edges) == len(json.loads((d / "graph.json").read_text())):
         say("nothing to do")
         return
     # ---- unit data
@@ -635,7 +797,7 @@ def main(code, d, arch=None, subs=None, before=None, plan=None):
             P["geoid"][i] = f"{x}.{c}"
         used.add(P["geoid"][i])
     for j, u in enumerate(par):  # (~e: cut along an enacted line, ~s: a separate piece; numbered past the ones in use)
-        tag, c = "e" if n0 + j in S.new_district else "s", 1
+        tag, c = "e" if n0 + j in S.new_district or n0 + j in S.tag_e else "s", 1
         while f"{P['geoid'][u]}~{tag}{c}" in used:
             c += 1
         P["geoid"].append(f"{P['geoid'][u]}~{tag}{c}")
@@ -643,7 +805,7 @@ def main(code, d, arch=None, subs=None, before=None, plan=None):
         P["county"].append(P["county"][u])
     if "names" in P:
         P["names"] = piece_names(P["names"], par)
-    P["estimated"] = sorted(set(P.get("estimated", [])) | set(par) | set(range(n0, n)))
+    P["estimated"] = sorted(set(P.get("estimated", [])) | {x for u, (k_, w_) in zip(par, enumerate(S.share, n0)) if w_ > 0 for x in (u, k_)})
     A0, A1 = shapely.area(S.old), shapely.area(S.geom)
     L0, L1 = shapely.length(S.old), shapely.length(S.geom)
     new_area, new_outer = list(P["area"]) + [0.0] * (n - n0), list(P["outer_len"]) + [0.0] * (n - n0)
@@ -666,14 +828,15 @@ def main(code, d, arch=None, subs=None, before=None, plan=None):
             (d / f).write_text(json.dumps(v, separators=(",", ":")))
     (d / "water_cross.json").unlink(missing_ok=True)  # (which links cross: found again for the new numbers)
     # ---- maps
-    for c in S.E.values():
-        for e in (c, c.get("before") or {}):
-            if e.get("district"):
-                e["district"] = ext(e["district"]).tolist()
-    if entry:
-        dist = np.concatenate([entry["district"], np.zeros(n - n0, dtype=np.int64)])
+    for dist in (v for _, v in maps.values()):
         for x in range(n0, n):
-            dist[x] = S.new_district.get(x, dist[par[x - n0]])
+            dist.setdefault(x, dist[par[x - n0]])
+    for ch, c in S.E.items():
+        for nm, e in ((ch, c), (f"earlier {ch}", c.get("before") or {})):
+            if e.get("district"):
+                e["district"] = [maps[nm][1][x] for x in range(n)] if nm in maps else ext(e["district"]).tolist()
+    if entry:
+        dist = np.array([maps["new"][1][x] for x in range(n)], dtype=np.int64)
         H = nx.Graph((a, b) for a, b, _ in edges)
         for u in np.flatnonzero(dist <= 0):  # (no block of the plan: its neighbors' district)
             nb = [int(dist[v]) for v in H.neighbors(int(u)) if dist[v] > 0] if u in H else []

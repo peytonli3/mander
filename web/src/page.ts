@@ -10,7 +10,7 @@ import { drawCharts } from "./charts";
 import { render } from "./markdown";
 import "./doc.css";
 
-const SITE = "Redistricting simulator";
+const SITE = "Mandle";
 const PAGES: Record<string, { text: string; link: string; label: string }> = {
   home: { text: home, link: "./", label: "Home" },
   maps: { text: "", link: "./map.html", label: "Maps" },

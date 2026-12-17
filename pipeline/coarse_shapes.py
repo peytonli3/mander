@@ -3,7 +3,7 @@ counties instead of thousands of precincts (2026-12-04).
 
     .venv/bin/python pipeline/coarse_shapes.py <state folder> [...]
 
-For every map a page can show first in a setting -- the enacted plan, the most representative random map and each setting's best optimized map (rank 0) --
+For every map a page can show first in a setting -- the enacted plan, the 50th percentile random map and each setting's best optimized map (rank 0) --
 the precincts of each district are merged into one shape (they fit together exactly: a coverage union), and all of a
 map's districts are simplified together so neighboring districts keep a shared border (coverage simplification).
 Files are named by the map's content (coarse/<hash>.json), so only new best maps are computed, and files no longer
@@ -212,7 +212,7 @@ def update(d, code=None, chamber="congress"):
         h = plan_hash(ch["before"]["district"])
         wanted[h] = np.asarray(ch["before"]["district"])
         index["before"] = h
-    rep = representative.write(d)  # (the most representative random map: the national view's "random" choice)
+    rep = representative.write(d)  # (the 50th percentile random map: the national view's "random" choice)
     if rep is not None:
         h = plan_hash(rep)
         wanted.setdefault(h, rep)

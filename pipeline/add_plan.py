@@ -188,17 +188,23 @@ def settle_parts(geom, parent_of, new_units, n, district, bl, pts):
     return changed
 
 
+def plan_blocks(S, c):
+    """The plan's district of every block (-1: none), from the chamber's block file."""
+    code = S.code
+    bp = ROOT / c["baf"] if not c["baf"].startswith("local:") and (ROOT / c["baf"]).exists() else \
+        ROOT / c["baf"][len("local:"):] if c["baf"].startswith("local:") else \
+        next((ROOT / "data/raw" / code).glob(f"baf_{c['chamber']}.*"))  # (a downloaded file: as the build saved it)
+    baf = read_baf(bp, c.get("baf_member") if bp != ROOT / c["baf"] else None).set_index("block")["district"]
+    return S.bl.GEOID20.map(baf).fillna(-1).astype(int).values
+
+
 def plan_cuts(S, c, label):
     """Splits the units a plan's lines cut, with residents on more than one side: each other side with residents becomes a
     unit (its blocks in that district); empty parts follow settle_parts. S: finish_state.State (shapes, blocks; changed in
     place). Returns the plan's entry for enacted.json, its districts for the units there were (0: no block of the plan)."""
     n, code = len(S.geom), S.code
-    bp = ROOT / c["baf"] if not c["baf"].startswith("local:") and (ROOT / c["baf"]).exists() else \
-        ROOT / c["baf"][len("local:"):] if c["baf"].startswith("local:") else \
-        next((ROOT / "data/raw" / code).glob(f"baf_{c['chamber']}.*"))  # (a downloaded file: as the build saved it)
-    baf = read_baf(bp, c.get("baf_member") if bp != ROOT / c["baf"] else None).set_index("block")["district"]
     bl = S.bl
-    bl["district"] = bl.GEOID20.map(baf).fillna(-1).astype(int).values
+    bl["district"] = plan_blocks(S, c)
     bl["unit"] = S.unit
     tab = pd.DataFrame({"u": S.unit, "d": bl.district.values, "pop": S.pop, "area": shapely.area(S.bgeom)})
     by = tab[tab.d > 0].groupby(["u", "d"]).agg(pop=("pop", "sum"), area=("area", "sum")).reset_index()

@@ -11,7 +11,7 @@
 //                area = sum of precinct areas; perimeter = shared lengths of edges crossing
 //                district lines + outer-boundary lengths
 //   expectedSeats  Dem seats counted on the seat curve, Phi((share - 0.5) / EXPECTED_SPREAD) per district
-import type { StateData } from "./data";
+import { TRIAL, type StateData } from "./data";
 
 export const COMPETITIVE_LO = 0.45;
 export const COMPETITIVE_HI = 0.55;
@@ -192,8 +192,8 @@ export function lowQuarterMean(pp: ArrayLike<number>, seats: number): number {
   return seats / inv;
 }
 
-export interface TidyWeights { safety: number; pp_min: number; pp_mean: number; water: number; water_cap: number; water_cap_min: number; pp_all?: number; reach?: number; pp_cap?: number; pp_cap_slope?: number }
-export const DEFAULT_TIDY: TidyWeights = { safety: 0.4, pp_min: 0.3, pp_mean: 0.25, water: 0.25, water_cap: 2, water_cap_min: 30 };
+export interface TidyWeights { safety: number; pp_mean: number; water: number; water_cap: number; water_cap_min: number; pp_cap?: number; pp_zero?: number }
+export const DEFAULT_TIDY: TidyWeights = { safety: 0.4, pp_mean: 0.25, water: 0.25, water_cap: 2, water_cap_min: 30 };
 
 /** Detached pieces per district (index = district): land pieces beyond the first, whatever the landmass -- two parts
  *  joined only across water (a river, a bay, a bridge or ferry) count as separate. An island costs one piece to
@@ -217,13 +217,13 @@ export function waterCrossings(ctx: PlanContext, assign: ArrayLike<number>): num
   return landPartsByDistrict(ctx, assign, seats).reduce((a, b) => a + b, 0);
 }
 
-export interface GerryKey { expected: number; wins: number; winsCount: number; winsAny: number; value: number; safety: number; ppMin: number; ppMean: number; crossings: number; countySplits: number; maxDev: number }
+export interface GerryKey { expected: number; wins: number; winsCount: number; winsAny: number; value: number; safety: number; ppMean: number; crossings: number; countySplits: number; maxDev: number }
 
 /** Compactness as the tie-breaker counts it: smoothly diminishing returns, m (1 - e^(-c/m)), m = the chamber's
- *  bar (w.pp_cap, 30% of the most compact map), as in the pipeline. */
+ *  bar (w.pp_cap), as in the pipeline; a straight line below w.pp_zero (0% on the site's scale). */
 export function capped(c: number, w: TidyWeights): number {
-  const cap = w.pp_cap ?? 0;
-  return cap > 0 ? cap * (1 - Math.exp(-c / cap)) : c;
+  const cap = w.pp_cap ?? 0, z = w.pp_zero ?? 0;
+  return cap > 0 ? cap * (1 - Math.exp(-Math.max(c, z) / cap)) + Math.min(c - z, 0) * Math.exp(-z / cap) : c;
 }
 
 /** Compare two gerrymander keys: seats won by the margin, then total seats won, then the tie-breaker. > 0: a is better. */
@@ -235,14 +235,14 @@ export function compareKeys(a: GerryKey, b: GerryKey): number {
 
 /** Width of the seat curve behind the line settings and In reach (formerly "expected seats"). */
 export const EXPECTED_SPREAD = 0.002; // seat curve width: 0.2 points of two-party share (pipeline/metrics.py)
-/** Display only: a district's chance to win at the shown swing (normal curve, 1.7 points of two-party share wide). */
-export const WIN_PROB_SPREAD = 0.017;
+/** In reach (margin < 0) keeps a wider 2-point curve (pipeline/metrics.py REACH_SPREAD). */
+export const REACH_SPREAD = 0.02;
+/** A district's chance to win at the shown swing ("expected" seats, the gerrymander grade): the same 2-point curve
+ *  (user, 2026-12-17; trial first, 1.7 points on the live site). */
+export const WIN_PROB_SPREAD = TRIAL ? REACH_SPREAD : 0.017;
 export function winProb(demShare: number): number {
   return normCdf((demShare - 0.5) / WIN_PROB_SPREAD);
 }
-/** In reach (margin < 0) keeps the wider 2-point curve (pipeline/metrics.py REACH_SPREAD). */
-export const REACH_SPREAD = 0.02;
-
 /** Soft seat counts (In reach) rounded to 0.05 seats, so the tie-breakers still decide close calls. */
 export const quantSeats = (x: number) => Math.round(x / 0.05) * 0.05;
 
@@ -284,7 +284,7 @@ export function gerryKey(ctx: PlanContext, assign: ArrayLike<number>, seats: num
   margin: number, w: TidyWeights = DEFAULT_TIDY): GerryKey {
   const r = evaluatePlan(ctx, assign, seats, makeShares0(ctx));
   const thr = 0.5 + margin;
-  let wins = 0, winsCount = 0, winsAny = 0, nAny = 0, safe = 0, ppMin = Infinity, expected = 0; // safe: summed over won seats
+  let wins = 0, winsCount = 0, winsAny = 0, nAny = 0, safe = 0, expected = 0; // safe: summed over won seats
   for (let d = 1; d <= seats; d++) {
     const s = r.share[d];
     const t = target === "dem" ? s : 1 - s;
@@ -296,21 +296,18 @@ export function gerryKey(ctx: PlanContext, assign: ArrayLike<number>, seats: num
     if (t > 0.5) { nAny++; safe += Math.sqrt(Math.min((t - 0.5) / (margin + 0.1), 1)); }
     // second level: seats actually won (none for In reach: it would beat a better win-chance count)
     winsAny += t > 0.5 && margin === 0 ? 1 : 0;
-    ppMin = Math.min(ppMin, r.pp[d]);
   }
   const safety = nAny ? safe / nAny : 0;
   const ppMean = lowQuarterMean(r.pp, seats);
   const crossings = waterCrossings(ctx, assign);
   const cap = Math.max(1, Math.round(w.water_cap * seats), w.water_cap_min);
-  let ppAll = 0;
-  for (let d = 1; d <= seats; d++) ppAll += r.pp[d] / seats;
   // safety summed over won seats (per seat); In reach has no safety term (its own term rewards safer seats)
-  let value = (margin !== 0 ? 0 : w.safety * safe) + w.pp_min * ppMin + w.pp_mean * capped(ppMean, w) + (w.pp_all ?? 0) * ppAll +
+  let value = (margin !== 0 ? 0 : w.safety * safe) + w.pp_mean * capped(ppMean, w) +
     w.water * (1 - Math.min(crossings, cap) / cap);
   if (margin !== 0) wins += value; // a straight sum: seat score plus the tie-breakers (no levels)
   let maxDev = 0;
   for (let d = 1; d <= seats; d++) maxDev = Math.max(maxDev, Math.abs(r.pop[d] / r.ideal - 1));
-  return { expected: margin !== 0 ? expected : wins, wins, winsCount, winsAny, value, safety, ppMin, ppMean, crossings, countySplits: r.countySplits, maxDev };
+  return { expected: margin !== 0 ? expected : wins, wins, winsCount, winsAny, value, safety, ppMean, crossings, countySplits: r.countySplits, maxDev };
 }
 
 let shares0Cache: { ctx: PlanContext; shares: Float64Array } | null = null;

@@ -33,7 +33,7 @@ export interface OptInput {
   target: "dem" | "rep";
   margin: number; // two-party share above 50% (0.05 = 10-point margin; -0.05 = In reach)
   ppFloor: number; // 0 = no limit
-  tidy: { safety: number; pp_min: number; pp_mean: number; pp_all: number; reach: number; pp_cap: number; pp_cap_slope: number };
+  tidy: { safety: number; pp_mean: number; pp_cap: number };
   seconds: number;
   seed: number;
   usable: Uint8Array; // per CSR entry: 1 = a connection districts may rely on (the pipeline's water rules)
@@ -268,10 +268,9 @@ function run(I: OptInput) {
   /** [score, wins by the margin, feasible at the real tolerance] for the tallied plan. */
   const score = (): [number, number, boolean] => {
     // compactness: harmonic mean of the districts' PP (as metrics.ts lowQuarterMean)
-    let ppSum = 0, ppMin = Infinity;
     for (let d = 1; d <= seats; d++) {
       const v = P[d] > 0 ? 4 * Math.PI * A[d] / (P[d] * P[d]) : 0;
-      ppD[d - 1] = v; ppSum += v; ppMin = Math.min(ppMin, v);
+      ppD[d - 1] = v;
     }
     let inv = 0;
     for (let d = 0; d < seats; d++) inv += 1 / Math.max(ppD[d], 1e-12);
@@ -311,7 +310,7 @@ function run(I: OptInput) {
     const lv1 = I.unbiased ? 0 : I.margin !== 0 ? reach : wins;
     const safety = won ? safe / won : 0;
     const rest0 = (tidyMode
-      ? (I.margin !== 0 ? 0 : I.tidy.safety * safe) + I.tidy.pp_min * ppMin + I.tidy.pp_mean * (I.tidy.pp_cap > 0 ? I.tidy.pp_cap * (1 - Math.exp(-lowQ / I.tidy.pp_cap)) : lowQ) + I.tidy.pp_all * (ppSum / seats)
+      ? (I.margin !== 0 ? 0 : I.tidy.safety * safe) + I.tidy.pp_mean * (I.tidy.pp_cap > 0 ? I.tidy.pp_cap * (1 - Math.exp(-lowQ / I.tidy.pp_cap)) : lowQ)
       : SEAT_W.progress * (bestLoser / thr) + (I.margin !== 0 ? 0 : SEAT_W.safety * safety) + SEAT_W.packing * (lost ? packing / lost : 1))
       ;
     // fewer detached pieces (the pipeline's water term): weight x (1 - min(crossings, cap) / cap)

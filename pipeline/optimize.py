@@ -1035,7 +1035,6 @@ def assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov=None
     # all-district mean PP of the most compact map, and the tie-breaker weights on this map's scale
     max_pp_all = float(polsby_popper(np.asarray(best["compact"] if max_pp_plain >= max_pp_county else best["compact_county"],
                                                 dtype=np.int64), seats, ctx).mean())
-    tw_abs = absolute_tidy(cfg["tidy_weights"], max_pp, max_pp_all)
     min_splits = int(m_best["county_splits"][1])
     split_cap = math.ceil(min_splits * (1 + cfg["county_split_slack"]))
 
@@ -1045,6 +1044,7 @@ def assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov=None
         return [0.0] + [round(base_pp + fr * (top - base_pp), 4) for fr in cfg["pp_floor_fractions"]]
 
     levels = {False: floors(max_pp), True: floors(max_pp_county)}
+    tw_abs = absolute_tidy(cfg["tidy_weights"], max_pp, max_pp_all, base_pp)
     # match seats to the vote and highly competitive, plain and county-following: their own score plus the tie-breakers
     # every setting shares (compactness, detached pieces), at the fair settings' compactness level (cfg proportional
     # pp_fraction on the same scale as the levels); the county versions within the county-split cap
@@ -1830,7 +1830,7 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
     pc = cfg["proportional"]
     t_fair = time.time()
     max_pp_all = float(polsby_popper(np.asarray(compact_start, dtype=np.int64), seats, ctx).mean())
-    tw_fair = absolute_tidy(cfg["tidy_weights"], max_pp, max_pp_all)
+    tw_fair = absolute_tidy(cfg["tidy_weights"], max_pp, max_pp_all, base_pp)
     shared = {"pp_weight": tw_fair["pp_mean"], "pp_cap": tw_fair["pp_cap"], "water_weight": tw_fair.get("water", 0.0),
               "water_cap": tw_fair.get("water_cap", 1.0), "water_cap_min": tw_fair.get("water_cap_min", 0)}
     prop_floor = round(base_pp + pc["pp_fraction"] * (max_pp - base_pp), 4)

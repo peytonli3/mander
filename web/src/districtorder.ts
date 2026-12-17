@@ -3,6 +3,7 @@
 // box plots of Herschlag et al., "Quantifying Gerrymandering in North Carolina" (arXiv 1801.03783).
 import { DEM, REP, shareColor } from "./colors";
 import { type Ensemble, planAssignment } from "./ensemble";
+import { gerryBase } from "./gerryscore";
 
 /** Each random map's districts' Democratic shares in order, rows of `seats` (NaN row: a district without votes). */
 function sortedShares(ens: Ensemble, seats: number, shares: Float64Array, tp: Float64Array): Float64Array {
@@ -21,27 +22,30 @@ function sortedShares(ens: Ensemble, seats: number, shares: Float64Array, tp: Fl
   return out;
 }
 
-/** The most representative random map (user, 2026-12-15): among the maps whose Democratic seats equal the random maps'
- *  average, rounded (or the nearest count any map has), the one whose districts in order are closest (least squares) to the
- *  average at each rank. shares, tp: the 2024 votes. */
-export function representativePlan(ens: Ensemble, seats: number, shares: Float64Array, tp: Float64Array): number {
-  const N = ens.stats.n_plans, all = sortedShares(ens, seats, shares, tp), ds = ens.stats.dem_seats;
-  const mean = new Float64Array(seats);
-  let m = 0;
-  for (let k = 0; k < N; k++) if (!Number.isNaN(all[k * seats])) { m++; for (let r = 0; r < seats; r++) mean[r] += all[k * seats + r]; }
-  if (!m) return 0;
-  for (let r = 0; r < seats; r++) mean[r] /= m;
-  const want = Math.round(ds.reduce((x, y) => x + y, 0) / N);
-  let best = 0, off = Infinity, dist = Infinity;
+/** Puts the random maps in order for the percentile slider (user, 2026-12-15): Democratic seats, then the Democratic seat
+ *  score, then the sum of the districts' Democratic shares. The seat score adds up the districts, each the square root of
+ *  its winning margin over 20 points, at most 1 (the gerrymanders' safety curve), minus for a Republican district: safer
+ *  Democratic seats and closer Republican ones raise it. shares, tp: the 2024 votes.
+ *  pipeline/representative.py picks the 50th percentile by the same rule. */
+export function orderPlans(ens: Ensemble, seats: number, shares: Float64Array, tp: Float64Array): void {
+  const st = ens.stats, N = st.n_plans, ds = st.dem_seats, all = sortedShares(ens, seats, shares, tp);
+  let dv = 0, tv = 0;
+  for (let i = 0; i < tp.length; i++) if (tp[i] > 0) { dv += shares[i] * tp[i]; tv += tp[i]; }
+  ens.gerry = gerryBase(all, seats, dv / tv);
+  const score = new Float64Array(N), sum = new Float64Array(N);
   for (let k = 0; k < N; k++) {
-    if (Number.isNaN(all[k * seats])) continue;
-    const o = Math.abs(ds[k] - want);
-    if (o > off) continue;
-    let e = 0;
-    for (let r = 0; r < seats; r++) e += (all[k * seats + r] - mean[r]) ** 2;
-    if (o < off || e < dist) { best = k; off = o; dist = e; }
+    for (let r = 0; r < seats; r++) {
+      const m = all[k * seats + r] - 0.5;
+      if (Number.isNaN(m)) continue; // (a map with a district without votes: score 0)
+      score[k] += Math.sign(m) * Math.sqrt(Math.min(Math.abs(m) / 0.1, 1));
+      sum[k] += m;
+    }
+    score[k] = Math.round(score[k] * 1e9); // (rounding noise is no difference)
+    sum[k] = Math.round(sum[k] * 1e9);
   }
-  return best;
+  ens.order = Int32Array.from({ length: N }, (_, i) => i).sort((a, b) => ds[a] - ds[b] || score[a] - score[b] || sum[a] - sum[b] || a - b);
+  ens.rank = new Int32Array(N);
+  ens.order.forEach((k, r) => (ens.rank[k] = r));
 }
 
 /** The random maps' 5th percentile, median and 95th percentile of the Democratic share, per rank (0 = most Republican). */
@@ -72,7 +76,7 @@ export function districtOrderSvg(shares: number[], ranges: RankRanges | null): s
   const ds = shares.map((s, i) => ({ s, d: i + 1 })).filter((x) => x.s >= 0).sort((a, b) => a.s - b.s);
   if (!ds.length) return "";
   const rg = ranges && ranges.lo.length === ds.length ? ranges : null;
-  const W = 300, H = 150, left = 30, top = 5, bottom = 5;
+  const W = 300, H = 150, left = 37, top = 5, bottom = 5;
   const vals = [...ds.map((x) => x.s), ...(rg ? [...rg.lo, ...rg.hi] : []), 0.45, 0.55];
   const lo = Math.max(0, Math.floor(Math.min(...vals) * 20 - 0.2) / 20), hi = Math.min(1, Math.ceil(Math.max(...vals) * 20 + 0.2) / 20);
   const y = (v: number) => top + ((hi - v) / (hi - lo)) * (H - top - bottom);
@@ -82,7 +86,7 @@ export function districtOrderSvg(shares: number[], ranges: RankRanges | null): s
     if (g < lo - 1e-9 || g > hi + 1e-9) continue;
     const half = Math.abs(g - 0.5) < 1e-9;
     out.push(`<line x1="${left}" x2="${W}" y1="${y(g)}" y2="${y(g)}" stroke="${half ? "var(--ink-2)" : "var(--line)"}"/>` +
-      `<text x="${left - 5}" y="${y(g) + 3.5}" text-anchor="end">${Math.round(g * 100)}%</text>`);
+      `<text x="${left - 5}" y="${y(g) + 3.5}" text-anchor="end">${half ? "Even" : `${g > 0.5 ? "D" : "R"}+${Math.round(Math.abs(2 * g - 1) * 100)}`}</text>`);
   }
   if (rg) {
     const w = step > 6 ? Math.min(16, step * 0.72) : step + 0.3; // (many districts: the bars join into a band)
@@ -95,8 +99,8 @@ export function districtOrderSvg(shares: number[], ranges: RankRanges | null): s
   ds.forEach((c, r) => out.push(`<rect class="hit" x="${left + r * step}" y="0" width="${step}" height="${H}" fill="transparent" data-d="${c.d}" data-r="${r}"/>`));
   const dem = ds.filter((c) => c.s > 0.5).length;
   return `<div class="do">
-    <div class="mh-h">Districts in order: Democratic share of the two-party vote</div>
-    <svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Districts from most Republican to most Democratic: ${ds.length - dem} under 50% Democratic, ${dem} over">${out.join("")}</svg>
+    <div class="mh-h">Districts in order: winning margin</div>
+    <svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Districts from most Republican to most Democratic: ${ds.length - dem} Republican, ${dem} Democratic">${out.join("")}</svg>
     <div class="mh-axis"><span>Most Republican</span><span>Most Democratic</span></div>
     ${rg ? `<div class="do-key"><i></i>Middle 90% of random plans, with the median</div>` : ""}
   </div>`;

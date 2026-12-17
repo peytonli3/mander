@@ -40,6 +40,10 @@ page; tooltips on the site stay short and point here.
     gaps, separate pieces, then borders, links, lines and saved maps rewritten once from the final shapes. An empty piece
     goes to the neighbor in its own enacted districts (a tie: the longest border). Islands left without a link get one
     over the water to the nearest unit. The checks are a step of their own, last (pipeline/check_state.py).
+    Since 2026-12-15 (user) bridges, ferries and water links are looked for last, on the final shapes, just before the
+    checks (pipeline/missing_links.py, the build's own rules). Two precincts that touched only through a separate piece
+    stop touching when the piece goes to a neighbor, and the build had never looked for a bridge between them. Found on
+    Mustang Island, Texas: precincts 0019 and 0081 in Nueces County, either side of a channel about 50 m wide.
 - **Enclosed gaps (2026-12-15):** every hole in a state's shape is split among the precincts around it, except a lake or
   enclosed water over 200 km² and 5 km wide, and a hole over 5 km wide that is part of a body of water passing both limits
   (USGS water bodies): precincts that cross Tampa Bay cut off its mouth, which had been filled.
@@ -148,11 +152,20 @@ page; tooltips on the site stay short and point here.
   against a target of 4. Most competitive is the one fair setting scored at the 2024 vote alone.) Before 2026-12-12 there was no seat term and credit peaked only
   at exactly 50%: which party won the close seats was left to chance, and the best maps' seats looked like
   gerrymanders in several states (Pennsylvania 2 of 17 Democratic, North Carolina 11 of 14).
-- **Most representative random map** (user, 2026-12-15): the default of the Random plans view, one of the 1,000 random maps and
-  not an optimized one. Among the maps with the random average of Democratic seats, rounded, the one with the least
-  squared distance between its sorted district shares and the random maps' average sorted shares (2024 votes); computed
-  in the browser (`representativePlan`) and, for the national view's choice (user, 2026-12-15), by the same rule in
-  `pipeline/representative.py`. It takes over the role of the Average random map below.
+- **Random map shown first, and the percentile slider's order** (user, 2026-12-15): Random plans open on the 50th
+  percentile map, and the national view's random choice shows each state's. Order: Democratic seats; then the Democratic
+  seat score, the sum over districts of sqrt(min(winning margin / 20 points, 1)), plus for a Democratic district and minus
+  for a Republican one (the curve of the gerrymanders' safety term); then the sum of district shares. All at the 2024 vote
+  (`orderPlans` in the browser, `pipeline/representative.py` for the national view).
+  - Tried and dropped the same day: (1) a "Most representative random map", among the maps with the random average of
+    Democratic seats (rounded) the one with the least squared distance to the average sorted district shares. It sat
+    anywhere from the 4th to the 86th percentile of the slider's order then (seats, seats with near-ties split, sum of
+    shares). (2) The same with medians, and the slider ordered by distance from the medians so that this map was the
+    50th percentile by definition.
+  - Seats with near-ties split was replaced as the tiebreaker because it tells few maps apart: in 36 of 44 states over
+    half of the U.S. House maps with the median seats had the same value (seat score: 2 states, where every
+    district is past 20 points). The 50th percentile is an ordinary map, not the most typical one: its districts are
+    about 3.2 margin points from the medians, against 3.6 for the usual map with the median seats and 1.0 for the closest.
 - **Average random map** (internally "typical"; 2026-12-05 to 2026-12-12, dropped by the user's choice: it gave the
   same seats as the Symmetric random map in 36 of 44 states). Its target, the random maps' average sorted district
   shares, is still computed (`typical` in the metadata), and the Symmetric target is built from it: sort each map's
@@ -416,6 +429,7 @@ setting and compactness level.
   in the browser from the random plans (`web/src/districtorder.ts`). No ranges while a drawing is incomplete or where a
   chamber has no random plans. Considered and not added: the share of each party's voters living in districts it won
   (the efficiency gap says more). Mean–median stays, without party color: its sign misleads in lopsided states.
+  The chart's axis and hover show the two-party margin instead of the Democratic share (user, 2026-12-15).
 - **Metrics table** (user, 2026-12-14): the majority-minority, "Seats, near-ties split" and "Partisan bias at 50%" rows removed (efficiency gap and mean–median kept as the fairness measures); the optimized column is headed by its setting alone ("R gerrymander").
 - **Gerrymander seat line** (2026-12-14, display only; the ranking is unchanged): +5..+20 now read "9 D seats won by
   10+ points", counting whole districts with at least that margin (one won by 9.9 is left out); In reach reads

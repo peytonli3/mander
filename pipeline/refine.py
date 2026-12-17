@@ -917,6 +917,8 @@ def main():
                     help="only maps of these kinds (comma-separated, e.g. proportional,proportional_county)")
     ap.add_argument("--equalize", action="store_true",
                     help="only the last step on every served map: lower the mean population deviation (refine.equalize)")
+    ap.add_argument("--plans", default=None,
+                    help="only these positions in the optimized output (comma-separated); polished_<chamber>.json is left alone")
     a = ap.parse_args()
     if a.equalize:
         a.all_ranks, a.tidy_only = True, "equalize"
@@ -994,6 +996,9 @@ def main():
         tw_e = {**tw, "safety": 10 * tw["safety"], "reach": 3 * tw.get("reach", 1.0)} if e.get("safer") else tw
         jobs.append((i, plans[i], e["target"], e["margin"], e["pp_floor"], cap, seats, tol, seconds,
                      weights, tw_e, 1000 + i, data, a.tidy_only))
+    if a.plans:
+        only = {int(x) for x in a.plans.split(",")}
+        jobs = [j for j in jobs if j[0] in only]
     import hashlib
     cache_f = BUILD_ROOT / a.state / f"polished_{a.chamber}.json"
     sig = json.dumps([tw, bool(a.tidy_only)], sort_keys=True, default=str)  # a ranking change invalidates the cache
@@ -1024,7 +1029,8 @@ def main():
                            "moves_tried": tried, "moves_accepted": accepted})
     for j in jobs:  # every map this polish produced counts as polished
         done_h.add(hsh(plans[j[0]]))
-    cache_f.write_text(json.dumps({"sig": sig, "hashes": sorted(done_h)}))
+    if not a.plans:
+        cache_f.write_text(json.dumps({"sig": sig, "hashes": sorted(done_h)}))
     a.out.mkdir(parents=True, exist_ok=True)
     with gzip.open(a.out / f"optimized_{a.chamber}.bin.gz", "wb") as f:
         f.write(plans.tobytes())
