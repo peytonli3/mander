@@ -6,6 +6,18 @@ import { merge } from "topojson-client";
 import type { Topology, GeometryCollection } from "topojson-specification";
 import { dataUrl, type Precincts } from "./data";
 
+/** Carried in every file that has room for it (user, 2026-12-17). Block and precinct CSVs have none: a note line would
+ *  break imports into other programs, so the export dialog shows the terms instead. */
+export function termsNote(): string {
+  return "For noncommercial, nonpartisan use only, and never for gerrymandering: drawing a plan, district or community of " +
+    "interest map to favor or disfavor an incumbent, candidate, donor or political party, or to deny racial or language " +
+    "minorities an equal opportunity to participate and elect representatives of their choice. Anyone it is shared with must " +
+    "agree to the same terms; any other use needs written permission. Credit this site and the Redistricting Data Hub in any use. " +
+    `Terms of use: ${new URL("./terms.html", location.href).href}. ` +
+    "This map was created using data from the Redistricting Data Hub. Precinct boundaries: The New York Times " +
+    "(NYT Computational Use of Data Agreement, Non-Commercial).";
+}
+
 export type ExportFormat = "blocks" | "units" | "geojson" | "shapefile" | "kml";
 
 export const EXPORT_FORMATS: [ExportFormat, string][] = [
@@ -101,7 +113,7 @@ function kml(fc: GeoJSON.FeatureCollection, title: string): string {
     return `<Placemark><name>District ${pr.district}</name><ExtendedData>${data}</ExtendedData>` +
       `<MultiGeometry>${g.coordinates.map(poly).join("")}</MultiGeometry></Placemark>`;
   }).join("\n");
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>${title}</name>\n${marks}\n</Document></kml>\n`;
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>${title}</name><description>${termsNote().replace(/&/g, "&amp;").replace(/</g, "&lt;")}</description>\n${marks}\n</Document></kml>\n`;
 }
 
 /** Builds and downloads the file; returns a short note for the status line. */
@@ -140,7 +152,7 @@ export async function exportPlan(plan: ExportPlan, format: ExportFormat): Promis
   }
   const fc = await districtShapes(plan);
   if (format === "geojson") {
-    save(JSON.stringify(fc), `${base}.geojson`, "application/geo+json");
+    save(JSON.stringify({ ...fc, terms: termsNote() }), `${base}.geojson`, "application/geo+json");
     return `Saved the GeoJSON.${note}`;
   }
   if (format === "kml") {
@@ -150,6 +162,9 @@ export async function exportPlan(plan: ExportPlan, format: ExportFormat): Promis
   const shp = await import("@mapbox/shp-write");
   const zip = await shp.zip<"blob">(fc, { folder: base, filename: base, outputType: "blob", compression: "DEFLATE",
     types: { polygon: `${base}-single`, multipolygon: base } }); // (merged districts are all multipolygons)
-  save(zip, `${base}-shapefile.zip`, "application/zip");
+  const JSZip = (await import("jszip")).default;
+  const z = await JSZip.loadAsync(zip);
+  z.file(`${base}/TERMS.txt`, termsNote() + "\n");
+  save(await z.generateAsync({ type: "blob", compression: "DEFLATE" }), `${base}-shapefile.zip`, "application/zip");
   return `Saved the shapefile.${note}`;
 }

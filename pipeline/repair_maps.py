@@ -61,14 +61,17 @@ def setup(code, chamber, src_meta=None):
     p = json.loads((web / "precincts.json").read_text())
     edges = json.loads((web / "graph.json").read_text())
     ctx, n = PlanContext(p, edges), p["n"]
+    from water_cross import crossing_pairs, piece_land_edges
+    cr, pl = crossing_pairs(code, edges, np.asarray(ctx.land, bool)), piece_land_edges(code)
+    blocked = set(int(k) for k in pl)  # (links no district may rely on: not links for the repair either, 2026-12-19)
     nbrs, elen = [[] for _ in range(n)], [[] for _ in range(n)]
     land = [[] for _ in range(n)]
     for k, (u, v, ln) in enumerate(edges):
+        if k in blocked:
+            continue
         nbrs[u].append(v); elen[u].append(ln); nbrs[v].append(u); elen[v].append(ln)
         if ctx.land[k]:
             land[u].append(v); land[v].append(u)
-    from water_cross import crossing_pairs, piece_land_edges
-    cr, pl = crossing_pairs(code, edges, np.asarray(ctx.land, bool)), piece_land_edges(code)
     if cr or pl:
         refine.data_crosses.append((cr, ctx.ea, ctx.eb, np.asarray(ctx.land, bool), pl))
     meta, plans = load_maps(web, chamber, n)
@@ -84,7 +87,8 @@ def setup(code, chamber, src_meta=None):
     W.update(code=code, chamber=chamber, cfg=cfg, ch=ch, p=p, edges=edges, ctx=ctx, n=n, nbrs=nbrs, elen=elen, land=land,
              seats=ch["seats"], tol=ch["pop_tolerance"], pop=np.asarray(p["pop"], float), meta=meta, plans=plans, level=level,
              tidy={**tidy_from_meta(cfg, meta, plans, ctx), "water": 0.0}, profs=opt.profile_targets(code, chamber, ch["seats"], ctx),
-             statewide=float(ctx.dem.sum() / ctx.tp.sum()), border_len=sum(x[2] for x in edges))
+             statewide=float(ctx.dem.sum() / ctx.tp.sum()), border_len=sum(x[2] for x in edges),
+             usable=np.array([k not in blocked for k in range(len(edges))]))
 
 
 def rules(e):
@@ -152,7 +156,7 @@ def broken(a):
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
     ea, eb, n = W["ctx"].ea, W["ctx"].eb, W["n"]
-    q = a[ea] == a[eb]
+    q = (a[ea] == a[eb]) & W["usable"]
     return connected_components(coo_matrix((np.ones(q.sum()), (ea[q], eb[q])), shape=(n, n)), directed=False)[0] > W["seats"]
 
 

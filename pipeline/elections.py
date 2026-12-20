@@ -114,7 +114,7 @@ def write(code, eid, meta, per_block, n):
     (web / f"election_{eid}.json").write_text(json.dumps(data, separators=(",", ":")))
     idx_path = web / "elections.json"
     idx = json.loads(idx_path.read_text()) if idx_path.exists() else []
-    idx = [e for e in idx if e["id"] != eid] + [{"id": eid, **{k: meta[k] for k in ("label", "dem_name", "rep_name")},
+    idx = [e for e in idx if e["id"] != eid] + [{"id": eid, **{k: meta[k] for k in ("label", "dem_name", "rep_name", "dem_party") if k in meta},
                                                   "file": f"election_{eid}.json"}]
     idx_path.write_text(json.dumps(sorted(idx, key=lambda e: e["id"]), indent=1))
     d, r = sum(data["dem"]), sum(data["rep"])
@@ -372,6 +372,57 @@ def rdh_pres2020(code):
     return per, meta
 
 
+def rdh2026(code, office):
+    """2026 U.S. Senate (office "USS") or governor ("GOV") results from the Redistricting Data Hub (user, 2026-12-18):
+    "<State> 2026 General Election Results Disaggregated to the 2020 Block", saved as
+    data/raw/<STATE>/rdh/<st>_2026_gen_2020_blocks.zip. The Democrat against the Republican; where no Democrat ran, the
+    independent with the most votes in the Democrat's place (dem_party "I"). Candidate names from the file's README."""
+    import re
+    import zipfile
+    f = ROOT / "data/raw" / code / "rdh" / f"{code.lower()}_2026_gen_2020_blocks.zip"
+    if not f.exists():
+        raise SystemExit(f"{code}: no RDH 2026 block file at {f}")
+    z = zipfile.ZipFile(f)
+    csv_name = next(n for n in z.namelist() if n.lower().endswith(".csv"))
+    head = pd.read_csv(z.open(csv_name), nrows=0).columns
+    cols = [c for c in head if c.startswith(f"G26{office}")]
+    if not cols:
+        raise SystemExit(f"{code}: no {office} race in {f.name}")
+    df = pd.read_csv(z.open(csv_name), usecols=["GEOID20"] + cols, dtype={"GEOID20": str})
+    tot = df[cols].sum()
+    rep = [c for c in cols if c[6] == "R"]
+    dem = [c for c in cols if c[6] == "D"]
+    ind = not dem
+    if ind:
+        dem = sorted([c for c in cols if c[6] == "I"], key=lambda c: -tot[c])[:1]
+    if not rep or not dem:
+        raise SystemExit(f"{code} {office}: no two main candidates among {cols}")
+    rep, dem = max(rep, key=lambda c: tot[c]), max(dem, key=lambda c: tot[c])
+    readme = z.read(next(n for n in z.namelist() if n.lower().startswith("readme"))).decode("utf-8", "replace")
+
+    def name(c):
+        m = re.search(rf"^{c}\s+[^\n]*?-:-([^\n]*?)-:-", readme, re.M) or re.search(rf"{c} records votes for ([^\n]*?) for ", readme) \
+            or re.search(rf"^{c}\s+[^,\n]*,\s*([^,\n]+),", readme, re.M)  # (Vermont: "Governor, Name, Party, ...")
+        full = re.split(r"(?i) and |/", m.group(1))[0].strip() if m else c[7:].title()  # (the governor, not the running mate)
+        full = re.sub(r"^(DEM|REP|GRN|UNC|LIB|IND|CON) ", "", full)  # (South Carolina puts the party first)
+        return full.split()[-1].rstrip(",").title() if full.split()[-1].lower() not in ("jr.", "sr.", "ii", "iii") else full.split()[-2]
+
+    bu = block_units(code)[["GEOID20", "pid"]]
+    j = df.merge(bu, on="GEOID20", how="left")
+    lost = j.pid.isna()
+    if lost.any():
+        print(f"warning: {int(lost.sum())} blocks not among the state's blocks ({int(j.loc[lost, [dem, rep]].sum().sum()):,} votes left out)")
+        j = j[~lost]
+    per = pd.DataFrame({"pid": j.pid.astype(int), "dem": j[dem].astype(float), "rep": j[rep].astype(float),
+                        "total": j[cols].astype(float).sum(axis=1)})
+    meta = {"label": f"{'U.S. Senate' if office == 'USS' else 'Governor'} 2026", "dem_name": name(dem), "rep_name": name(rep),
+            "note": "Redistricting Data Hub, 2026 General Election Results Disaggregated to the 2020 Block",
+            "source": "https://redistrictingdatahub.org/"}
+    if ind:
+        meta["dem_party"] = "I"
+    return per, meta
+
+
 LOADERS = {("NC", "sen2026"): nc_sen2026, ("MA", "sen2026"): ma_sen2026, ("ME", "sen2026"): me_sen2026}
 
 
@@ -381,7 +432,8 @@ def main():
     ap.add_argument("election", help="e.g. sen2026")
     a = ap.parse_args()
     out = rdh_pres2020(a.state) if a.election == "pres2020" \
-        else LOADERS[(a.state, a.election)]()
+        else LOADERS[(a.state, a.election)]() if (a.state, a.election) in LOADERS \
+        else rdh2026(a.state, {"sen2026": "USS", "gov2026": "GOV"}[a.election])
     n = json.loads((WEB_ROOT / a.state / "precincts.json").read_text())["n"]
     if len(out) == 2:  # results already on the map's precincts
         write(a.state, a.election, out[1], out[0], n)

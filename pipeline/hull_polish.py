@@ -42,7 +42,7 @@ def lib():
         _lib.pieces.argtypes = [i, I32, I32, I32, i]
         _lib.anneal.restype = d
         _lib.anneal.argtypes = [i, i, I32, I32, F64, I32, I32, I32, I32, F64, F64, F64, F64, F64, I32, i, i, d, d, F64, F64, d, d, d, d,
-                                d, d, U8, I32, l, d, d, u, d]
+                                d, d, U8, I32, l, d, d, u, d, d]
     return _lib
 
 
@@ -135,21 +135,30 @@ class Polish:
 
     def drop_seat(self, seconds=1.5):
         """The polish has stalled: give up the won seat whose release lets the map become most compact (each is tried with
-        a short whole-map smoothing). False if there is none left to give up, or nothing gained."""
-        won = [d for d in np.flatnonzero(self.t > 0.5 + min(self.margin, 0.0)) if d not in self.free]
+        a short whole-map smoothing). The polish after it shows what it gains: the short smoothing alone is often still less
+        compact than the polished map (2026-12-17; climbs used to end there). False if there is none left to give up."""
+        # (only seats the map holds to: a district already let go, or lost, frees nothing; each is tried around itself, its
+        # neighbors and theirs, 2026-12-18: a whole-map smoothing per seat took 15 minutes a round in Texas)
+        won = [d for d in np.flatnonzero((self.t > 0.5 + min(self.margin, 0.0)) & (self.thr > 0)) if d not in self.free]
         start, cur, old = self.a, self.cur, self.thr.copy()
         best = None
+        cut = start[self.src] != start[self.nadj]
+        pa, pb = start[self.src[cut]], start[self.nadj[cut]]
         for d in won:
             self.thr = old.copy()
             self.thr[d] = 0.0
             self.zbase = 0.0
-            b = self.anneal(start.copy(), np.ones(self.k, np.uint8), 10_000 * self.k, 5e-4, 3e-6)
+            act = np.zeros(self.k, np.uint8)
+            act[d] = 1
+            for _ in range(2):
+                act[np.unique(pb[np.isin(pa, np.flatnonzero(act))])] = 1
+            b = self.anneal(start.copy(), act, self.per_d * int(act.sum()), 5e-4, 3e-6)
             if self.ok(b) and self.rules(b + 1) <= self.base_rules:
                 c = self.compact(b)
                 if best is None or c > best[0]:
                     best = (c, d, b)
         self.thr = old
-        if best is None or best[0] <= self.compact(start):
+        if best is None:
             self.a, self.cur = start, cur
             return False
         self.free.append(int(best[1]))
@@ -172,11 +181,22 @@ class Polish:
         lib().anneal(self.n, self.k, self.nx, self.nadj, self.nlen, self.lx, self.ladj, self.jx, self.jadj, self.pop, self.own,
                      self.tp, self.area, self.outer, self.county, self.nc, self.cap, self.lo, self.hi,
                      np.ascontiguousarray(self.thr, dtype=np.float64), np.ascontiguousarray(self.top, dtype=np.float64),
-                     self.tidy["safety"] * 10 if self.margin == 0 and self.target and not self.free else 0.0,
-                     self.zbase if self.target else 0.0,
-                     self.margin + 0.10, self.tidy["pp_mean"], self.tidy.get("pp_cap", 0.0), self.floor,
-                     np.ascontiguousarray(active, dtype=np.uint8), a, int(steps), T0, T1, self.seed, pen)
+                     *self.seat_term(),
+                     self.tidy["pp_mean"], self.tidy.get("pp_cap", 0.0), self.floor,
+                     np.ascontiguousarray(active, dtype=np.uint8), a, int(steps), T0, T1, self.seed, pen,
+                     0.025 if self.target and self.margin > 0 and not self.free else 0.0)
         return a
+
+    def seat_term(self):
+        """(weight, center, span) of the ranking's seat term for the repair (2026-12-19, user: safer seats count as in the
+        ranking): Any: safety summed over won seats (sqrt, capped 10 points over 50%) at the ranking's weight; other
+        margins: win chances on the seat score's curve (In reach its main term); none once a climb gives seats up."""
+        if not self.target or self.free:
+            return 0.0, 0.0, 1.0
+        if self.margin == 0:
+            return self.tidy["safety"], 0.0, self.margin + 0.10
+        from metrics import EXPECTED_SPREAD, REACH_SPREAD
+        return (0.9, 0.5 + self.margin, -REACH_SPREAD) if self.margin < 0 else (0.95, 0.5 + self.margin, -EXPECTED_SPREAD)
 
     def safety(self, a):  # summed over won seats, as in metrics.gerry_key
         t = np.bincount(a, self.own, self.k) / np.bincount(a, self.tp, self.k)
@@ -197,8 +217,9 @@ class Polish:
             self.kept += 1
             self.kept_by[kind] = self.kept_by.get(kind, 0) + 1
             return True
-        # (the ranking would also trade compactness for safer seats: a polish never does)
-        if kb is None or kb <= self.cur or self.compact(b) <= self.compact(self.a) or self.rules(b + 1) > self.base_rules:
+        # (user, 2026-12-18: the site's ranking decides, safer seats against compactness at its exchange rate; until then a
+        # polish also required more compactness and never made a seat safer at any cost to it)
+        if kb is None or kb <= self.cur or self.rules(b + 1) > self.base_rules:
             return False
         self.a, self.cur = b, kb
         self.kept += 1

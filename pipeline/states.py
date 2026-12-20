@@ -683,3 +683,20 @@ if __import__("os").environ.get("MANDER_TRIAL") == "1":
                                              _BEF24 if _y24 else _BEF22, _file, _member, 0.05)
             _st["ensemble"][_key] = _ens_leg[_key]
             _st["optimize"]["steps"][_key] = 200_000
+
+# Veto override (power gerrymanders, trial; user, 2026-12-20): the share of a chamber needed to override the governor, from
+# NCSL's table of state constitutions (pasted by the user; ncsl.org refuses automated access). Counted as a share of seats
+# (members present or elected alike). 1/2: an override by majority, so the "supermajority" is the majority itself
+# (power.thresholds). Alaska overrides in joint session (2/3; 3/4 for revenue and appropriations): 2/3 per chamber here.
+VETO_OVERRIDE = {
+    "AL": 1 / 2, "AK": 2 / 3, "AZ": 2 / 3, "AR": 1 / 2, "CA": 2 / 3, "CO": 2 / 3, "CT": 2 / 3, "DE": 3 / 5, "FL": 2 / 3,
+    "GA": 2 / 3, "HI": 2 / 3, "ID": 2 / 3, "IL": 3 / 5, "IN": 1 / 2, "IA": 2 / 3, "KS": 2 / 3, "KY": 1 / 2, "LA": 2 / 3,
+    "ME": 2 / 3, "MD": 3 / 5, "MA": 2 / 3, "MI": 2 / 3, "MN": 2 / 3, "MS": 2 / 3, "MO": 2 / 3, "MT": 2 / 3, "NE": 3 / 5,
+    "NV": 2 / 3, "NH": 2 / 3, "NJ": 2 / 3, "NM": 2 / 3, "NY": 2 / 3, "NC": 3 / 5, "ND": 2 / 3, "OH": 3 / 5, "OK": 2 / 3,
+    "OR": 2 / 3, "PA": 2 / 3, "RI": 3 / 5, "SC": 2 / 3, "SD": 2 / 3, "TN": 1 / 2, "TX": 2 / 3, "UT": 2 / 3, "VT": 2 / 3,
+    "VA": 2 / 3, "WA": 2 / 3, "WV": 1 / 2, "WI": 2 / 3, "WY": 2 / 3,
+}
+for _ab, _st in STATES.items():
+    for _key, _ch in _st["chambers"].items():
+        if _key != "congress" and _ab in VETO_OVERRIDE:
+            _ch.setdefault("supermajority", VETO_OVERRIDE[_ab])

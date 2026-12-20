@@ -8,24 +8,24 @@ The oldest test is whether a district looks strange. It can be put in numbers: t
 
 Courts have taken shapes seriously. In *Shaw v. Reno* (1993), a case about a winding North Carolina district drawn by race, the Supreme Court wrote that redistricting is an area ["in which appearances do matter."](https://www.law.cornell.edu/supct/html/92-357.ZO.html)
 
-A bad score is a reason to look closer. It isn't proof, since coastlines, rivers and city limits make ugly districts too. And a good score proves little, because [tidy maps can still be strong gerrymanders](./findings.html).
+A bad score is a reason to look closer, but it isn't proof since coastlines, rivers and city limits make ugly districts too. And a good score proves little, because [tidy maps can still be strong gerrymanders](./findings.html).
 
 ## Comparing seats with votes
 
-If a party gets half the votes and a quarter of the seats, something seems wrong. But single-member districts don't promise proportional results. Massachusetts has nine districts, and Trump won 37% of its two-party vote in 2024. Republican voters there are spread so evenly that 998 of our 1,000 random maps give them no seats at all.
+If a party gets half the votes and a quarter of the seats, something seems wrong. But single-member districts don't promise proportional results. Massachusetts has nine districts, and Trump won 37% of its two-party vote in 2024. Republican voters there are spread so evenly that 999 of our 1,000 random maps give them no seats at all.
 
 ## Formulas based on votes
 
 Several formulas boil a map down to one number.
 
-- **Efficiency gap.** Count each party's wasted votes: every vote for a loser, and every vote for a winner beyond what they needed. The gap is the difference divided by all votes cast.
+- **Efficiency gap.** Count each party's wasted votes: every vote for a loser, and every vote for a winner beyond what they needed. The gap is the difference divided by the total number of votes cast.
 - **Mean–median difference.** Take a party's vote share in each district and compare the average with the middle value. If the median is below the mean, the party's voters may be packed into a few districts.
 - **Partisan bias.** Shift every district by the same amount until the statewide vote is tied, then see whether the seats are tied too.
 - **Declination.** Line up the districts from least to most favorable and compare the ones a party wins with the ones it loses. A [sharp bend](https://arxiv.org/abs/1803.04799) at the 50% line suggests that someone was working around it.
 
 They're quick to compute, but they can point the wrong way. [One comparison of these measures](https://arxiv.org/pdf/1805.12572) found the efficiency gap among the more reliable and the mean–median difference and partisan bias among the less reliable.
 
-Tennessee shows why. Its current map splits the Democrats of Memphis and Nashville among several districts, and Harris carries none of the nine. Yet the mean–median difference says the map favors Democrats by 2.8 points. Splitting the cities left most districts at 37 to 40% Democratic, which raised the median. The formula assumes the middle district is close to being won, and in a state this lopsided it isn't. On our strongest Democratic gerrymander of Tennessee, which wins four seats, the same measure says the map favors Republicans.
+Tennessee shows why. Its current map splits the Democrats of Memphis and Nashville among several districts, and Harris carries none of the nine. However, the mean–median difference says the map favors Democrats by 2.8 points. Splitting the cities left most districts at 37 to 40% Democratic, which raised the median. The formula assumes the middle district is close to being won, and in a state this lopsided it isn't. On our strongest Democratic gerrymander of Tennessee, which wins four seats, the same measure says the map favors Republicans.
 
 A mapmaker can also aim for a good score. [One study](https://arxiv.org/abs/2409.17186) had a computer search for lopsided maps that still looked fine on a given formula. It worked for all four formulas they tried, including the efficiency gap, mean–median and declination.
 
@@ -41,10 +41,10 @@ The usual way to draw them is called [ReCom](https://mggg.org/ReCom). It picks t
 
 Each chart shows how many Democratic seats 1,000 random maps give, and where the current map falls. Texas, Florida, California and Illinois sit at or past the edge. Pennsylvania's map was chosen by its state supreme court and sits well inside. Massachusetts elects only Democrats and is completely ordinary.
 
-This has become the main kind of statistical evidence in court:
+This has become the main kind of statistical evidence used in court:
 
-- **North Carolina, 2019.** In the case that reached the Supreme Court as *Rucho v. Common Cause*, one expert drew 3,000 maps using the state's own criteria. [Every one of them](https://www.law.cornell.edu/supremecourt/text/18-422) elected at least one more Democrat than the real map. The Court ruled that federal judges couldn't act on it.
-- **Pennsylvania, 2018.** The state supreme court threw out the congressional map. The real map followed the traditional rules, such as compactness and keeping counties whole, worse than any of the simulated ones. That was arguably ["the most compelling evidence"](https://statedemocracy.law.wisc.edu/2024-partisan-gerrymandering-explainer/2024/New-York-2/), it said.
+- **North Carolina, 2019.** In the case that reached the Supreme Court as *Rucho v. Common Cause*, one expert drew 3,000 maps using the state's own criteria. [Every one of them](https://www.law.cornell.edu/supremecourt/text/18-422) elected at least one more Democrat than the real map. The Court ruled, however, that federal judges couldn't act on it.
+- **Pennsylvania, 2018.** The state supreme court threw out the congressional map when it followed the traditional rules, such as compactness and keeping counties whole, worse than any of the simulated ones. That was arguably ["the most compelling evidence"](https://statedemocracy.law.wisc.edu/2024-partisan-gerrymandering-explainer/2024/New-York-2/), it said.
 - **Ohio, New York and Maryland, 2022.** State courts in all three [relied partly on outlier analysis](https://statedemocracy.law.wisc.edu/2024-partisan-gerrymandering-explainer/2024/New-York-2/) to strike down congressional maps, one drawn by Republicans and two by Democrats.
 
 Researchers publish their own sets. The [ALARM Project](https://alarm-redist.org/fifty-states/) has 5,000 simulated congressional maps per state that try to follow each state's actual rules. The Princeton Gerrymandering Project [grades maps](https://gerrymander.princeton.edu/redistricting-report-card-methodology/) partly by where they fall among simulated ones.
@@ -67,17 +67,17 @@ Diluting the votes of a racial group is a separate legal question with its own t
 
 People who agree that gerrymandering is bad often disagree about what should replace it. Some goals pull against each other, so it helps to say which one you're after. The maps page has a version of each of these for every state with more than one seat.
 
-- **Most compact.** Ignores politics altogether. It's easy to explain and hard to manipulate, but it keeps whatever advantage geography gives. Nationally these maps give Democrats 202 of 429 seats.
-- **Proportional to votes.** Seats track votes as closely as possible, including when the statewide vote shifts. Someone has to look at election results to draw it, and some states can't get close.
+- **Most compact.** Ignores politics altogether. It's easy to explain and hard to manipulate, but it keeps whatever advantage geography gives. Nationally these maps give Democrats 211 of 435 seats.
+- **Proportional to votes.** Seats track votes as closely as possible, including when the statewide vote shifts. These maps, however, are drawn with reference to election results, have fewer competitive districts than random maps, and some states can't get close.
 - **Symmetric.** Starts from what random maps look like, then evens it out so both parties would get the same number of seats for the same share of the vote.
 - **Highly competitive.** As many close districts as possible. Elections matter more, but a small swing can flip a lot of seats at once.
 
 ## Changing the process
 
-Most reforms are about who holds the pen.
+Most reforms are about who draws the districts.
 
 - **Independent commissions** take the job away from the legislature. How well that works depends on who picks the members and what happens when they tie.
 - **Strict criteria** set the rules in advance. Our results suggest that compactness and county rules help, but leave plenty of room for a determined mapmaker.
 - **Public scrutiny.** Software is now good enough that anyone can draw an alternative and show that a fairer map was possible. You can [do it here](./map.html): open a state and choose Draw.
 - **Dividing the work.** In one [proposed method](https://arxiv.org/abs/1710.08781), one party draws a map, the other freezes one district and redraws the rest, and they take turns until every district is frozen. Neither side has to be trusted.
-- **Larger districts.** If each district elected several members by proportional representation, the lines would matter much less. Federal law currently requires single-member House districts.
+- **A different electoral system.** If each district elected several members by proportional representation, the lines would matter much less. Federal law currently requires single-member House districts, but this is not constitutionally mandated.

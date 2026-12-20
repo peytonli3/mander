@@ -3,7 +3,7 @@
 // Red arm: hand-matched to the blue arm's OKLab lightness at each step (within 0.02).
 // Midpoint: neutral gray. Symmetric around 50%.
 
-export const STOPS: [number, string][] = [
+const DEM_STOPS: [number, string][] = [
   [0.2, "#7c1616"],
   [0.32, "#b8302d"],
   [0.4, "#e65a52"],
@@ -16,6 +16,28 @@ export const STOPS: [number, string][] = [
   [0.68, "#1b64be"],
   [0.8, "#0e3d7e"],
 ];
+
+// An independent in the Democrat's place (user, 2026-12-18: Nebraska's and South Dakota's 2026 Senate races, an
+// independent against a Republican): the blue arm becomes a yellow one at the same lightness steps.
+const IND_STOPS: [number, string][] = [
+  ...DEM_STOPS.filter(([s]) => s <= 0.5),
+  [0.51, "#fbeeb8"],
+  [0.54, "#f4d66c"],
+  [0.6, "#e0b52a"],
+  [0.68, "#b38a12"],
+  [0.8, "#73570a"],
+];
+
+export let STOPS = DEM_STOPS;
+/** The non-Republican side of the race shown: its letter, word and color (Democratic unless an independent). */
+export let DEM_LETTER = "D", DEM_WORD = "Democratic";
+
+export function setOpponent(independent: boolean) {
+  STOPS = independent ? IND_STOPS : DEM_STOPS;
+  DEM = independent ? "#b38a12" : "#1b64be";
+  DEM_LETTER = independent ? "I" : "D";
+  DEM_WORD = independent ? "Independent" : "Democratic";
+}
 
 export const NO_DATA = "#c8c8c8";
 
@@ -38,7 +60,7 @@ export function legendGradientCss(): string {
   return `linear-gradient(to right, ${parts.join(", ")})`;
 }
 
-export const DEM = "#1b64be";
+export let DEM = "#1b64be";
 export const REP = "#b8302d";
 
 /** The map's color for a two-party Democratic share (the same diverging scale, linearly interpolated). */

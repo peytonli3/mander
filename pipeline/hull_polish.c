@@ -27,18 +27,22 @@ int pieces(i32 n,const i32*x,const i32*adj,const i32*a,i32 d){room(n);stamp+=2;i
     while(h<t){i32 v=queue[h++];for(i32 e=x[v];e<x[v+1];e++){i32 w=adj[e];if(a[w]==d&&mark[w]!=S){mark[w]=S;queue[t++]=w;}}}}
   return c;}
 static double WP=20,WP2=2000,WV=20,WV2=2000;
+// splits over the cap (user, 2026-12-18: may be crossed along the way; finished maps must meet it): each costs what a
+// district 1% of the ideal population out of range costs
+static inline double f_spl(i32 s,i32 cap){return cap>=0&&s>cap?(s-cap)*(WP*0.01+WP2*0.0001):0;}
 static inline double f_pop(double P,double lo,double hi,double id){double e=P>hi?(P-hi)/id:P<lo?(lo-P)/id:0;return WP*e+WP2*e*e;}
 static inline double f_vote(double D,double V,double thr,double top){double t=D/V,e=t>top?t-top:thr-t;return e>0?WV*e+WV2*e*e:0;}
-static inline double safe(double D,double V,double span){double m=D/V-0.5;return m<=0?0:sqrt(m>=span?1:m/span);}
-// safety summed over won seats may not fall under base (w: weight of any shortfall; 0: not used)
-static inline double f_safe(double Z,double base,double w){return Z<base?w*(base-Z):0;}
+// the ranking's seat term (2026-12-19, user: the repair rewards safer seats as the site's ranking does): span > 0: "Any",
+// sqrt of the margin over 50% capped at span; span < 0: win chance on the normal curve of width -span centered on c
+static inline double safe(double D,double V,double span,double c){double t=D/V;
+  if(span<0)return 0.5*(1+erf((t-c)/(-span)*M_SQRT1_2)); double m=t-0.5;return m<=0?0:sqrt(m>=span?1:m/span);}
 static inline double f_comp(double S,i32 k,double w,double cap,double floor){double c=k/S;
   return -w*(cap>0?cap*(1-exp(-c/cap)):c)+(c<floor?100*(floor-c)+0.01:0);}
 // a: districts 0..k-1. nx/nadj/nlen: all links (lengths); lx/ladj: land links; jx/jadj: links that count for staying joined.
 double anneal(i32 n,i32 k,const i32*nx,const i32*nadj,const double*nlen,const i32*lx,const i32*ladj,const i32*jx,const i32*jadj,
   const double*pop,const double*dem,const double*tp,const double*area,const double*outer,const i32*county,i32 nc,i32 split_cap,
   double lo,double hi,const double*thr,const double*top,double wsafe,double zbase,double span,double wcomp,double ccap,double floor,
-  const unsigned char*active,i32*a,int64_t steps,double T0,double T1,uint64_t seed,double pen){
+  const unsigned char*active,i32*a,int64_t steps,double T0,double T1,uint64_t seed,double pen,double wsafe2){
   room(n); s0=seed*0x9E3779B97F4A7C15ULL+1; s1=seed^0xD1B54A32D192ED03ULL; for(int i=0;i<20;i++)rnd();
   WP=WV=20*pen; WP2=WV2=2000*pen;
   double id=(lo+hi)/2,*P=calloc(5*(size_t)k,8),*D=P+k,*V=D+k,*A=V+k,*R=A+k; i32*cc=calloc((size_t)k*nc,4),*pr=calloc(nc,4);
@@ -46,7 +50,8 @@ double anneal(i32 n,i32 k,const i32*nx,const i32*nadj,const double*nlen,const i3
     if(cc[(size_t)d*nc+county[u]]++==0)pr[county[u]]++;
     for(i32 e=nx[u];e<nx[u+1];e++)if(a[nadj[e]]!=d)R[d]+=nlen[e];}
   i32 spl=0; for(i32 c=0;c<nc;c++)if(pr[c]>1)spl+=pr[c]-1;
-  double S=0,Z=0; for(i32 d=0;d<k;d++){S+=R[d]*R[d]/(4*M_PI*A[d]);Z+=safe(D[d],V[d],span);}
+  // wsafe2 (+5..+20, user 2026-12-20): "Any"'s safety curve for every seat won, on top of the win chances
+  double S=0,Z=0,Z2=0; for(i32 d=0;d<k;d++){S+=R[d]*R[d]/(4*M_PI*A[d]);Z+=safe(D[d],V[d],span,zbase);Z2+=safe(D[d],V[d],0.1,0);}
   // the land links between two active districts (both directions), kept up to date: only those are drawn
   i32 M=lx[n],*pos=malloc(4*(size_t)M+4),*lst=malloc(4*(size_t)M+4),*own=malloc(4*(size_t)M+4),*rev=malloc(4*(size_t)M+4),m=0;
   for(i32 u=0;u<n;u++)for(i32 e=lx[u];e<lx[u+1];e++){own[e]=u;pos[e]=-1;rev[e]=-1;i32 v=ladj[e];
@@ -61,15 +66,16 @@ double anneal(i32 n,i32 k,const i32*nx,const i32*nadj,const double*nlen,const i3
     double Rs=R[s]+rs,Rt=R[t]+rt;
     double Sn=S+(Rs*Rs/As-R[s]*R[s]/A[s]+Rt*Rt/At-R[t]*R[t]/A[t])/(4*M_PI);
     i32 c=county[u],dp=0; if(split_cap>=0){i32 np=pr[c]-(cc[(size_t)s*nc+c]==1)+(cc[(size_t)t*nc+c]==0);
-      dp=(np>1?np-1:0)-(pr[c]>1?pr[c]-1:0); if(dp>0&&spl+dp>split_cap)continue;}
-    double dE=f_comp(Sn,k,wcomp,ccap,floor)-f_comp(S,k,wcomp,ccap,floor);
+      dp=(np>1?np-1:0)-(pr[c]>1?pr[c]-1:0);}
+    double dE=f_comp(Sn,k,wcomp,ccap,floor)-f_comp(S,k,wcomp,ccap,floor)+f_spl(spl+dp,split_cap)-f_spl(spl,split_cap);
     dE+=f_pop(P[s]-pop[u],lo,hi,id)+f_pop(P[t]+pop[u],lo,hi,id)-f_pop(P[s],lo,hi,id)-f_pop(P[t],lo,hi,id);
     double Ds=D[s]-dem[u],Dt=D[t]+dem[u],Vs=V[s]-tp[u],Vt=V[t]+tp[u];
     dE+=f_vote(Ds,Vs,thr[s],top[s])+f_vote(Dt,Vt,thr[t],top[t])-f_vote(D[s],V[s],thr[s],top[s])-f_vote(D[t],V[t],thr[t],top[t]);
-    double Zn=Z; if(wsafe>0){Zn+=safe(Ds,Vs,span)+safe(Dt,Vt,span)-safe(D[s],V[s],span)-safe(D[t],V[t],span);dE+=f_safe(Zn,zbase,wsafe)-f_safe(Z,zbase,wsafe);}
+    double Zn=Z; if(wsafe>0){Zn+=safe(Ds,Vs,span,zbase)+safe(Dt,Vt,span,zbase)-safe(D[s],V[s],span,zbase)-safe(D[t],V[t],span,zbase);dE-=wsafe*(Zn-Z);}
+    double Z2n=Z2; if(wsafe2>0){Z2n+=safe(Ds,Vs,0.1,0)+safe(Dt,Vt,0.1,0)-safe(D[s],V[s],0.1,0)-safe(D[t],V[t],0.1,0);dE-=wsafe2*(Z2n-Z2);}
     if(dE>0&&ru()>=exp(-dE/T))continue;
     if(!holds(lx,ladj,a,u,s,1)||!holds(jx,jadj,a,u,s,1))continue;
-    a[u]=t;P[s]-=pop[u];P[t]+=pop[u];D[s]=Ds;D[t]=Dt;V[s]=Vs;V[t]=Vt;A[s]=As;A[t]=At;R[s]=Rs;R[t]=Rt;S=Sn;Z=Zn;acc++;
+    a[u]=t;P[s]-=pop[u];P[t]+=pop[u];D[s]=Ds;D[t]=Dt;V[s]=Vs;V[t]=Vt;A[s]=As;A[t]=At;R[s]=Rs;R[t]=Rt;S=Sn;Z=Zn;Z2=Z2n;acc++;
     if(--cc[(size_t)s*nc+c]==0)pr[c]--; if(cc[(size_t)t*nc+c]++==0)pr[c]++; spl+=dp;
     for(i32 e=lx[u];e<lx[u+1];e++){i32 w=a[ladj[e]],on=w!=t&&active[w]; for(int z=0;z<2;z++){i32 g=z?rev[e]:e; if(g<0)continue;
       if(on&&pos[g]<0){pos[g]=m;lst[m++]=g;}else if(!on&&pos[g]>=0){i32 l=lst[--m];lst[pos[g]]=l;pos[l]=pos[g];pos[g]=-1;}}}

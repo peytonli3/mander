@@ -40,6 +40,7 @@ export interface ElectionMeta {
   label: string; // e.g. "U.S. Senate 2026"
   dem_name: string;
   rep_name: string;
+  dem_party?: "I"; // an independent in the Democrat's place
   file: string;
 }
 

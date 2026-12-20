@@ -2,8 +2,10 @@
 
     .venv/bin/python pipeline/climb.py FL congress --seconds 60 --out DIR [--only compact|gerry|fair]
 
-Every distinct map served (not the alternatives) is polished until it stalls (at most --seconds), then gerrymanders and
-compact maps get redraws and bursts (burst_polish.py, at most --seconds more). A gerrymander that
+Every distinct map served (not the alternatives) is polished until it stalls, at most --seconds (user, 2026-12-18: 150, so a round of polish and bursts takes at most
+5 minutes; 60 s cut big states off while still improving, no limit at all was too long), then gerrymanders and
+compact maps get redraws and bursts (burst_polish.py, at most --seconds more). A gerrymander without a compactness level
+(user, 2026-12-17: the unrestricted map leads, the more compact ones follow from it; the others are only polished) that
 stalls under the top compactness level gives up the seat that frees the most compactness and is polished again, and so on
 until it reaches the top level; the map before each give-up is kept too. All of them are written as an optimized-format
 folder for `optimize.py --merge`, which picks the best map per setting as always: a map with fewer seats is only shown
@@ -90,7 +92,7 @@ def one(job):
     if not gerry and not compact and score is None:
         return i, [], "no score for this kind"
     P = Burst(G["B"][i], G["ch"]["seats"], e["target"] if gerry else None, e.get("margin") or 0.0 if gerry else 0.0,
-               0.0 if gerry or compact else e.get("pp_floor") or 0.0, cap, G["ch"]["pop_tolerance"], G["tidy"], G["data"], G["xy"],
+               0.0 if compact else e.get("pp_floor") or 0.0, cap, G["ch"]["pop_tolerance"], G["tidy"], G["data"], G["xy"],
                refine.rule_breaks, G["flagged"], seed, score)
     if P.cur is None:
         return i, [], "breaks a rule as served; left alone"
@@ -99,13 +101,18 @@ def one(job):
     won = lambda: int((P.t > 0.5 + P.margin).sum())  # noqa: E731
     while True:
         P.run(seconds, until_stall=True)
+        if G.get("quick"):  # (one polish round, no redraws or bursts, no seats given up: 2026-12-19, user)
+            P.t = np.bincount(P.a, P.own, P.k) / np.bincount(P.a, P.tp, P.k)
+            out.append((P.a + 1).astype(np.uint8))
+            path.append(f"{won()}@{P.compact(P.a):.4f}" if gerry else f"{P.compact(P.a):.4f}")
+            break
         if gerry or compact:  # (fair maps: redrawn districts rarely keep the shares their score needs)
             P.escape(seconds)
         P.t = np.bincount(P.a, P.own, P.k) / np.bincount(P.a, P.tp, P.k)
         c = P.compact(P.a)
         out.append((P.a + 1).astype(np.uint8))
         path.append(f"{won()}@{c:.4f}" if gerry else f"{c:.4f}")
-        if not gerry or c >= top or won() <= 1 or not P.drop_seat():
+        if not gerry or e.get("pp_floor") or c >= top or won() <= 1 or not P.drop_seat():
             break
     return i, out, f"{c0:.4f} -> {' '.join(path)} ({time.time() - t0:.0f} s)"
 
@@ -117,16 +124,21 @@ def main():
     ap.add_argument("--seconds", type=float, default=60)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--only", choices=("compact", "gerry", "fair"))
+    ap.add_argument("--quick", action="store_true", help="one polish round per map, no redraws, bursts or seats given up")
     ap.add_argument("--plans", default=None, help="only these positions (comma-separated)")
     a = ap.parse_args()
     setup(a.state, a.chamber)
+    G["quick"] = a.quick
     group = lambda e: "gerry" if e["kind"] == "gerrymander" else "compact" if e["kind"].startswith("compact") else "fair"  # noqa: E731
     jobs, seen = [], set()
-    for i, e in enumerate(G["meta"]["plans"]):
+    # (Any first: a map shared with other margins is then climbed by plain seats won)
+    for i, e in sorted(enumerate(G["meta"]["plans"]), key=lambda x: bool(x[1].get("margin"))):
         if e.get("rank") or (a.only and group(e) != a.only) or (a.plans and str(i) not in a.plans.split(",")):
             continue
         # a map serving several settings is polished once per party, margin and county setting
-        k = (G["B"][i].tobytes(), e["kind"], e.get("target"), e.get("margin"), bool(e.get("county")))
+        # (2026-12-18: the same map under several margins, as Any and In reach often are, is polished once; the pick tries
+        # every map in every setting. Maps with a compactness level keep one per margin: their polish keeps the margin's seats)
+        k = (G["B"][i].tobytes(), e["kind"], e.get("target"), e.get("margin") if e.get("pp_floor") else None, bool(e.get("county")))
         if k not in seen:
             seen.add(k)
             jobs.append((i, a.seconds, 7919 * i + 1))

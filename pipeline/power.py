@@ -1,16 +1,16 @@
 """Legislative power gerrymanders (trial; user, 2026-12-14): maps scored by the chance of holding power, not by seats.
 
-Score = 1 x P(majority) + 0.5 x P(supermajority) + 0.5 x P(blocking the other party's supermajority).
+Score = 2 x P(majority) + 0.5 x P(supermajority) + 0.5 x P(blocking the other party's supermajority) (2026-12-20; was 1).
 Ranked like the +5..+20 gerrymander settings (user, 2026-12-14): the score in seat units (x the chamber's seats, so
 one extra safe seat is worth about 1-6 on NC's maps in both chambers) plus the tie-breakers every setting shares
 (compactness, detached pieces), one straight sum.
 
 Chances over two layers of uncertainty:
-  - a statewide swing S ~ Student's t (4 df) x the site's swing spread (states.py proportional "swing_range", 0.05
-    share = 10 margin points), the same curve as the site's expected seats;
-  - on top, each district's own shift, independent, normal with sd POWER_SD = 0.055 share (11 margin points; Gelman &
-    King 1990, state legislative districts, one election to the next).
-So at swing S a district with target share t is held with chance Phi((t - 0.5 + S) / 0.055); the seats held are a sum
+  - a statewide swing S ~ Student's t (4 df) x twice the site's swing spread (states.py proportional "swing_range",
+    0.05 share, x POWER_SWING = 2: 10 points of share, 20 margin points; user, 2026-12-20);
+  - on top, each district's own shift, independent, normal with sd POWER_SD = 0.0205 share (4.1 margin points; measured
+    on the enacted statehouse maps, 2020 -> 2024 presidential results, user 2026-12-20; was 0.055 from Gelman & King 1990).
+So at swing S a district with target share t is held with chance Phi((t - 0.5 + S) / 0.0205); the seats held are a sum
 of independent coin flips (Poisson-binomial).
 
 The search (Rust mander objective, goal "power") approximates that sum as normal (with a continuity correction) at
@@ -23,21 +23,26 @@ import math
 import numpy as np
 from scipy.stats import norm, t as student_t
 
-POWER_WEIGHTS = (1.0, 0.5, 0.5)  # majority, supermajority, blocking the other party's supermajority
-POWER_SD = 0.055                  # per-district shift, share (11 margin points)
+POWER_WEIGHTS = (2.0, 0.5, 0.5)  # majority, supermajority, blocking the other party's supermajority (majority 2: user,
+                                  # 2026-12-20, so keeping the majority comes first)
+POWER_SD = 0.0205                 # per-district shift, share (4.1 margin points): measured (user, 2026-12-20) as the spread
+                                  # of 6,175 enacted statehouse districts' 2020->2024 presidential shift around their
+                                  # state's; was 0.055 (Gelman & King 1990), far above today's nationalized elections
 POWER_POINTS = 64                 # swing points (numerical: equally likely quantiles of the swing curve)
+POWER_SWING = 2.0                 # (user, 2026-12-20) the statewide swing twice the site's spread (10 points of share): a
+                                  # wave like NC's 2026 Senate result counts, so holding the majority weighs more
 
 
 def thresholds(seats, supermajority):
     """Seats needed for [majority, supermajority, blocking]: floor(k/2)+1, ceil(f*k), k - supermajority + 1."""
-    sup = math.ceil(supermajority * seats - 1e-9)
+    sup = max(math.ceil(supermajority * seats - 1e-9), seats // 2 + 1)  # (an override by majority: the majority itself)
     return [seats // 2 + 1, sup, seats - sup + 1]
 
 
 def swing_points(sigma, n=POWER_POINTS):
     """n equally likely statewide swings: the t(4) quantiles at (i + 0.5) / n, times sigma."""
     q = (np.arange(n) + 0.5) / n
-    return [round(float(x), 6) for x in student_t.ppf(q, 4) * sigma]
+    return [round(float(x), 6) for x in student_t.ppf(q, 4) * sigma * POWER_SWING]
 
 
 def objective(target, seats, supermajority, sigma):

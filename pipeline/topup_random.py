@@ -43,7 +43,7 @@ def main(code, chamber):
     assert p["n"] == s["n_precincts"], "precincts changed since the maps were drawn"
     new, tried = [], 0
     with tempfile.TemporaryDirectory() as tmp:
-        while len(new) < need and tried < 16:
+        while len(new) < need and tried - len(new) < 16:  # (at most 16 runs without a starting map; 2026-12-20: CA needed 18 runs)
             # (seeds after the first draw's: seed x 1000 + 0..15)
             jobs = [(g, s["seed"] * 1000 + asked + tried + q, tried + q, per, s["burn_in"], s["thin"], seats, tol, np.dtype(s["dtype"]).type,
                      f"{chamber}/rust", en.rustrecom_binary(), tmp) for q in range(4)]
@@ -67,7 +67,7 @@ def main(code, chamber):
     dev = max(float(np.abs(np.bincount(a, pop, seats + 1)[1:] / (pop.sum() / seats) - 1).max()) for a in plans)
     m = plan_metrics(plans, seats, PlanContext(p, json.loads((web / "graph.json").read_text())))
     cid, dem = np.asarray(chain), np.asarray(m["dem_seats"], float)
-    means = [round(float(dem[cid == k].mean()), 3) for k in range(cid.max() + 1)]
+    means = [round(float(dem[cid == k].mean()), 3) for k in sorted(set(cid.tolist()))]  # (runs whose maps were all dropped: none)
     sd = float(dem.std())
     d = {**s["diagnostics"], "chain_mean_dem_seats": means, "max_pop_deviation": round(dev, 4),
          "chain_mean_spread_in_sd": round((max(means) - min(means)) / sd, 3) if sd else 0}

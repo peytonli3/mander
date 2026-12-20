@@ -216,7 +216,11 @@ def reach_count(t, margin):
     if margin < 0:  # In reach: 90% better-year win chances + 7.5% win chances today (2-point curve) + 2.5% won today
         return (0.9 * _win_chances(t, 0.5 + margin, REACH_SPREAD) + 0.075 * _win_chances(t, 0.5, REACH_SPREAD)
                 + 0.025 * int((np.asarray(t, dtype=float) > 0.5).sum()))
-    return 0.95 * _win_chances(t, 0.5 + margin) + 0.05 * int((np.asarray(t, dtype=float) > 0.5).sum())
+    # (user, 2026-12-20) the last 5%: 2.5% for each seat won today, 2.5% for how safe it is ("Any"'s curve: the square root of
+    # its margin over 50%, full at 10 points), so seats short of the line aren't parked just past 50%
+    t = np.asarray(t, dtype=float)
+    over = t[t > 0.5] - 0.5
+    return 0.95 * _win_chances(t, 0.5 + margin) + 0.025 * len(over) + 0.025 * float(np.sqrt(np.minimum(over / 0.10, 1)).sum())
 
 
 def first_level(t, margin):

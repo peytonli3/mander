@@ -527,7 +527,7 @@ def add_existing(cands, folder, chamber, n, prov=None):
     for e, plan in zip(meta["plans"], plans):
         if prov is not None and (e.get("author") or e.get("based_on")):
             prov.setdefault(plan_key(plan), e.get("author") or e.get("based_on"))
-        if e["kind"] in ("compact", "compact_county") + FAIR_KINDS:
+        if e["kind"] in ("compact", "compact_county", "fewest_splits") + FAIR_KINDS:
             cands.setdefault(e["kind"], []).append(plan.copy())
         if not e["kind"].startswith("proportional"):
             cands["gerry"].append(plan.copy())  # any valid plan can be a gerrymander candidate
@@ -1021,12 +1021,19 @@ def assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov=None
     chosen = {}
     # the most compact maps compete with every map found (a polished gerrymander can be more compact than the
     # Compact search's best), so no map is ever more compact than "the most compact" and the levels come from it
-    every = cands["compact"] + cands["compact_county"] + cands["gerry"] + [pl for kd in FAIR_KINDS for pl in cands.get(kd, [])]
+    every = cands["compact"] + cands["compact_county"] + cands.get("fewest_splits", []) + cands["gerry"] + \
+        [pl for kd in FAIR_KINDS for pl in cands.get(kd, [])]
     m = plan_metrics(every, seats, ctx)
     chosen["compact"] = choose(every, list(m["pp_mean"]),
                                lambda k, b: k >= b * (1 - base_slack["compact"]))
-    chosen["compact_county"] = choose(every, list(zip(-m["county_splits"], m["pp_mean"])),
-                                      lambda k, b: k[0] == b[0] and k[1] >= b[1] * (1 - base_slack["compact"]))
+    # (user, 2026-12-18) two county maps: the fewest county splits (then most compact), which sets the split limit; and the
+    # most compact map within that limit (until then "most compact, counties" was the fewest-splits map)
+    chosen["fewest_splits"] = choose(every, list(zip(-m["county_splits"], m["pp_mean"])),
+                                     lambda k, b: k[0] == b[0] and k[1] >= b[1] * (1 - base_slack["compact"]))
+    min_splits = int(plan_metrics([chosen["fewest_splits"][0][0]], seats, ctx)["county_splits"][0])
+    split_cap = math.ceil(min_splits * (1 + cfg["county_split_slack"]))
+    chosen["compact_county"] = choose(every, [p if s <= split_cap else p - 1000 for p, s in zip(m["pp_mean"], m["county_splits"])],
+                                      lambda k, b: k > -500 and k >= b * (1 - base_slack["compact"]))
     best = {kind: chosen[kind][0][0] for kind in chosen}
 
     m_best = plan_metrics([best["compact"], best["compact_county"]], seats, ctx)
@@ -1035,8 +1042,6 @@ def assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov=None
     # all-district mean PP of the most compact map, and the tie-breaker weights on this map's scale
     max_pp_all = float(polsby_popper(np.asarray(best["compact"] if max_pp_plain >= max_pp_county else best["compact_county"],
                                                 dtype=np.int64), seats, ctx).mean())
-    min_splits = int(m_best["county_splits"][1])
-    split_cap = math.ceil(min_splits * (1 + cfg["county_split_slack"]))
 
     base_pp = random_baseline(code, chamber, seats, ctx)
 
@@ -1092,7 +1097,7 @@ def assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov=None
         # limits before 2026-12-09), average and symmetric random map 0.25 (average random map scores about -1)
         gap = base_slack[kind.removesuffix("_county")]
         chosen[kind] = choose(pool_k, keys, lambda k, b, g=gap: k > -500 and k >= b - g, list(mk["pp_mean"]))
-    pool = cands["gerry"] + [best["compact"], best["compact_county"]] + [chosen[kd][0][0] for kd in FAIR_KINDS if chosen[kd]]
+    pool = cands["gerry"] + [best["compact"], best["compact_county"], best["fewest_splits"]] + [chosen[kd][0][0] for kd in FAIR_KINDS if chosen[kd]]
     pm = plan_metrics(pool, seats, ctx)
     share_all = [np.bincount(pl, weights=ctx.dem, minlength=seats + 1)[1:] /
                  np.bincount(pl, weights=ctx.tp, minlength=seats + 1)[1:] for pl in pool]
@@ -1111,7 +1116,7 @@ def assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov=None
         entries.append({"kind": kind, **params})
         plans.append(plan)
 
-    for kind in ("compact", "compact_county") + FAIR_KINDS:
+    for kind in ("compact", "compact_county", "fewest_splits") + FAIR_KINDS:
         for plan, rank, differs in chosen.get(kind, []):
             extra = {} if rank == 0 else {"rank": rank, "differs": differs}
             if kind in fair_floor:
@@ -1122,7 +1127,8 @@ def assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov=None
     # statehouses) serves no gerrymander settings, rather than the most lopsided random maps on file; the flag turns on
     # with the first gerrymander search and stays on (files from before the flag: on)
     gerry_on = meta_extra.get("gerrymanders", True)
-    for target in (("rep", "dem") if gerry_on else ()):
+    # (user, 2026-12-20) statehouses get power gerrymanders only: the seat-count gerrymander settings are U.S. House only
+    for target in (("rep", "dem") if gerry_on and chamber == "congress" else ()):
         for margin in margins_for(cfg, seats):
             for county in (False, True):
                 for floor in levels[county]:

@@ -84,11 +84,8 @@
           <h2>Start from</h2>
           <div class="seg small" id="draw-start">
             <button type="button" data-start="current">Plan on View tab</button>
-            <button type="button" data-start="enacted">Enacted</button>
-            <button type="button" data-start="random">Random plan</button>
             <button type="button" data-start="blank">Blank</button>
           </div>
-          <select id="draw-alt" aria-label="Start from a near-optimal map" hidden></select>
           <h2 class="sub-h"><span>Brush <span class="info" tabindex="0" role="button" aria-label="About the brush"
             data-tip="Paint with the selected district; right-click a precinct to pick its district. Brush size and whole-county painting change how much one stroke covers."></span></span>
             <span id="brush-label" class="value"></span></h2>
@@ -106,6 +103,7 @@
             <button type="button" role="radio" data-color="partisan" title="Each district colored by its total for what &quot;Shown&quot; picks (votes or a group&#39;s share)">District totals</button>
             <button type="button" role="radio" data-color="precinct" title="Each precinct colored by what &quot;Shown&quot; picks">Precinct totals</button>
           </div>
+          <p class="planline terms-line">Noncommercial, nonpartisan use only; not for gerrymandering. <a href="./terms.html" target="_blank" rel="noopener">Terms of use</a></p>
           <div class="seg small draw-actions">
             <button type="button" id="undo">Undo</button>
             <button type="button" id="redo">Redo</button>
@@ -203,6 +201,7 @@
     <div id="export-dialog" class="modal-backdrop" hidden>
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="export-title">
       <h2 id="export-title">Export plan</h2>
+      <p class="planline">For noncommercial, nonpartisan use only; not for gerrymandering. Credit this site and the Redistricting Data Hub. <a href="./terms.html" target="_blank" rel="noopener">Terms of use</a></p>
       <div id="export-menu" class="export-menu"></div>
       <div class="modal-actions"><button type="button" id="export-cancel">Cancel</button></div>
     </div>

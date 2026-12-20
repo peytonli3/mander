@@ -11,13 +11,13 @@ import type { Optimized } from "./optimized";
 export interface NatSetting {
   plan: "enacted" | "before" | "random" | "optimized"; // before: the 2024 map where a state redrew mid-decade, else the
   // enacted one; random: each state's 50th percentile random map (pipeline/representative.py)
-  kind: "gerrymander" | "proportional" | "competitive" | "typical" | "symmetric" | "compact";
+  kind: "gerrymander" | "proportional" | "competitive" | "typical" | "symmetric" | "compact" | "fewest_splits";
   target: "dem" | "rep";
   margin: number;
   county: boolean;
   level: number; // compactness level index (0 = no limit)
 }
-export const DEFAULT_NAT: NatSetting = { plan: "enacted", kind: "gerrymander", target: "rep", margin: 0, county: false, level: 0 };
+export const DEFAULT_NAT: NatSetting = { plan: "enacted", kind: "gerrymander", target: "rep", margin: 0, county: false, level: 1 }; // (≥ 40% compact by default, user 2026-12-19)
 
 export type NatView = "house" | "precincts" | "counties";
 /** One House seat of the shown maps: its state, district number (0: at large) and two-party Democratic share. */

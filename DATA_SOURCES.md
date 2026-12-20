@@ -481,6 +481,32 @@ presidential results. Built by `pipeline/elections.py <STATE> <id>`, which write
 | ME | U.S. Senate 2026 (Jackson–Collins) | Maine Secretary of State, "US Senate - FINAL.xlsx" (town tabulation, saved by hand to `data/raw/ME/2026/us_senate_2026.xlsx`; the site refuses automated downloads) | First-choice votes (the race ended in round one). The map's units are AP reporting units (towns with the townships that vote in them), so each row joins the unit of its lead town ("Ashland/T11 R4 WELS" → Ashland) by name within its county; 17 townships, plantations and tribal voting districts that AP files under another code are paired by hand (`me_sen2026`). Towns split by district lines share their votes over their parts by 2024 votes. Overseas ballots (4,823, statewide only) and two rows with no unit (T22 MD, Moxie Gore: 12 votes) are allocated statewide. Totals match the state's (Jackson 379,629, Collins 338,596). |
 
 
+### 2026 U.S. Senate and governor from RDH block files (trial, 2026-12-18)
+
+Built by `pipeline/elections.py <STATE> sen2026|gov2026` (`rdh2026`), on trial only. Source: the Redistricting Data Hub,
+"<State> 2026 General Election Results Disaggregated to the 2020 Block" (used with permission), saved as
+`data/raw/<STATE>/rdh/<st>_2026_gen_2020_blocks.zip` through `pipeline/rdh.py`. Blocks join the map's precincts by GEOID20, as
+for 2020. The Democrat against the Republican (the candidate with the most votes in each party's columns); names from
+each file's README (the governor, not the running mate). Where no Democrat ran (Nebraska's Senate race: Osborn,
+independent), the independent with the most votes takes the Democrat's place and the page shows "I" in yellow. "Total"
+counts every candidate and write-ins.
+
+| state | Senate 2026 | Governor 2026 |
+|---|---|---|
+| DE | Coons 240,587 – Katz 137,837 | — |
+| FL | Nixon 3,975,372 – Moody 4,211,726 | Jolly 4,030,572 – Donalds 4,135,948 |
+| LA | Davis 720,516 – Letlow 746,466 | — |
+| MD | — | Moore 1,477,881 – Cox 684,056 |
+| MS | Colom 480,153 – Hyde-Smith 472,121 | — |
+| NE | Osborn (I) 338,741 – Ricketts 382,401 | Walz 328,306 – Pillen 385,502 |
+| NM | Lujan 459,017 – Marker 266,499 | Haaland 416,400 – Hull 309,528 |
+| SC | Andrews 1,043,999 – Graham 952,193 | Johnson 960,532 – Wilson 1,051,335 |
+| VT | — | Janoo 141,631 – Scott 162,048 |
+| WY | Byrd 65,106 – Hageman 122,175 | Casner 27,472 – Barlow 128,498 |
+
+RDH also has 2026 precinct results without block files for AL, GA, NC and SD (not used yet); no other state's 2026
+results were on RDH on 2026-12-18. Not yet checked against the certified statewide counts.
+
 ### President 2020 (all states)
 
 Built by `pipeline/elections.py <STATE> pres2020` (`rdh_pres2020`); shown as "President 2020" (Biden–Trump).
@@ -572,3 +598,16 @@ Not yet available (checked 2026-11-29):
   (e.g. OpenElections or the Redistricting Data Hub).
 - **New York governor 2026 (Hochul–Blakeman):** New York has no 2026 U.S. Senate race. Election-district results
   come from the county boards (NYC Board of Elections after certification); no statewide file yet.
+
+## Veto override thresholds (power gerrymanders, trial; 2026-12-20)
+
+The share of a chamber needed to override the governor's veto, for the power gerrymanders' "supermajority": NCSL's table of
+state constitutional provisions (e.g. Ala. Const. Art. 5, § 125: 1/2 of elected members; N.C. Const. Art. 2, § 22: 3/5 of
+present and voting members), copied by hand from ncsl.org (the site refuses automated access), in `pipeline/states.py`
+(`VETO_OVERRIDE`).
+
+- 2/3: 37 states; 3/5: Delaware, Illinois, Maryland, Nebraska, North Carolina, Ohio, Rhode Island; 1/2 (a majority):
+  Alabama, Arkansas, Indiana, Kentucky, Tennessee, West Virginia.
+- Counted as a share of the chamber's seats, whether the constitution counts members elected or present.
+- Alaska overrides in joint session (2/3; 3/4 for revenue and appropriations bills); applied as 2/3 of each chamber.
+- Virginia: 2/3 of members present, including a majority of members elected; applied as 2/3.

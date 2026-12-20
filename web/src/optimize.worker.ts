@@ -291,11 +291,11 @@ function run(I: OptInput) {
       return [w >= balWins ? -exReal : -1000 - exReal + w, w, w >= balWins && real];
     }
     if (ppShort > 0 && !seatFirst) return [-2000 - 100 * (I.ppFloor - lowQ) - 100 * excess, 0, false];
-    let wins = 0, won = 0, safe = 0, bestLoser = 0, packing = 0, lost = 0, any = 0, good = 0;
+    let wins = 0, won = 0, safe = 0, safe10 = 0, bestLoser = 0, packing = 0, lost = 0, any = 0, good = 0;
     for (let d = 1; d <= seats; d++) {
       const s = D[d] + R[d] > 0 ? D[d] / (D[d] + R[d]) : 0.5;
       const t = I.target === "dem" ? s : 1 - s;
-      if (t > 0.5) { won++; safe += Math.sqrt(Math.min((t - 0.5) / (I.margin + SAFETY_CAP), 1)); }
+      if (t > 0.5) { won++; safe += Math.sqrt(Math.min((t - 0.5) / (I.margin + SAFETY_CAP), 1)); safe10 += Math.sqrt(Math.min((t - 0.5) / 0.1, 1)); }
       if (t > thr) wins++;
       else { lost++; bestLoser = Math.max(bestLoser, t); packing += Math.min(1, Math.max(0, ((1 - t) - 0.5) / PACKING_CAP)); }
       if (I.margin < 0) { any += normCdf((t - 0.5) / REACH_SPREAD); good += normCdf((t - thr) / REACH_SPREAD); }
@@ -306,7 +306,8 @@ function run(I: OptInput) {
     if (wins < seatFloor) return [-3000 + wins - excess, wins, false];
     // seat score (every setting but "Any"), as the pipeline: In reach 0.9 x better-year chances + 0.075 x chances today
     // + 0.025 x districts won today; +5..+20 0.95 x win chances at the setting's line + 0.05 x districts won today
-    const reach = I.margin < 0 ? 0.9 * good + 0.075 * any + 0.025 * won : 0.95 * good + 0.05 * won;
+    // (user, 2026-12-20: +5..+20's last 5% is 2.5% won today + 2.5% safety on "Any"'s curve)
+    const reach = I.margin < 0 ? 0.9 * good + 0.075 * any + 0.025 * won : 0.95 * good + 0.025 * won + 0.025 * safe10;
     const lv1 = I.unbiased ? 0 : I.margin !== 0 ? reach : wins;
     const safety = won ? safe / won : 0;
     const rest0 = (tidyMode
@@ -1041,7 +1042,7 @@ function run(I: OptInput) {
     };
     const reachOf = (t: number) => (I.margin < 0
       ? 0.9 * normCdf((t - thr) / REACH_SPREAD) + 0.075 * normCdf((t - 0.5) / REACH_SPREAD) + (t > 0.5 ? 0.025 : 0)
-      : I.margin > 0 ? 0.95 * normCdf((t - thr) / SEAT_SPREAD) + (t > 0.5 ? 0.05 : 0) : 0);
+      : I.margin > 0 ? 0.95 * normCdf((t - thr) / SEAT_SPREAD) + (t > 0.5 ? 0.025 + 0.025 * Math.sqrt(Math.min((t - 0.5) / 0.1, 1)) : 0) : 0);
     const bound = new Float64Array(seats + 1);
     let maxBound = I.tol;
     for (let d = 1; d <= seats; d++) {

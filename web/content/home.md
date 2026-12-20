@@ -1,53 +1,50 @@
-# Who draws the map matters
+# Mandle
 
-Every ten years the states redraw their congressional districts. The same voters, grouped differently, can elect very different delegations. This site lets you see how different, in every state with more than one seat.
+Every ten years, each US state redraws their congressional districts. The same voters, grouped differently, can elect very different delegations. To show how different, this site displays a variety of gerrymandered and fair maps for the US House and for state legislatures.
 
 [Open the maps](./map.html)
 
-## How redistricting works
-
-The Constitution requires a census every ten years. After each one, the 435 House seats are divided among the states by population, and every state with more than one seat has to draw new districts with equal numbers of people. Right now that's 44 states. The other six elect a single representative statewide.
-
-State law decides who draws the lines. In most states it's the legislature, which passes a map like any other bill, usually subject to the governor's veto. As of March 2026, commissions had the main responsibility for congressional maps in [11 of the 44 states](https://www.congress.gov/crs_external_products/IN/PDF/IN11053/IN11053.6.pdf). When a legislature deadlocks or a map is struck down, a court often ends up choosing one.
-
-There are fewer rules than you might expect:
-
-- Congressional districts must have [almost exactly equal populations](https://www.ncsl.org/elections-and-campaigns/2020-redistricting-criteria). State legislative districts get more leeway.
-- Most states require each district to be in one connected piece. Many also ask for compact shapes, or for counties and cities to be kept together where possible.
-- The Voting Rights Act limits maps that dilute the votes of racial minorities. In April 2026 the Supreme Court [sharply narrowed](https://www.congress.gov/crs-product/LSB11431) that protection in *Louisiana v. Callais*.
-- Federal courts won't hear claims that a map is unfair to a political party. The Supreme Court decided that in 2019, in [*Rucho v. Common Cause*](https://www.law.cornell.edu/supremecourt/text/18-422). Some state courts still will.
-
-States can also redraw between censuses. By the count of the National Conference of State Legislatures, [ten have done so](https://www.ncsl.org/redistricting-and-census/changing-the-maps-tracking-mid-decade-redistricting) since the summer of 2025. Missouri's new map was then [rejected by its voters](https://missouriindependent.com/2026/11/03/missouri-voters-reject-trump-backed-congressional-map-dealing-gop-redistricting-defeat/).
-
 ## What gerrymandering is
 
-Gerrymandering is drawing districts to help a party, a group or a particular politician. The word is from 1812, when a Boston newspaper drew a salamander-shaped state senate district signed into law by Governor Elbridge Gerry and [called it a Gerry-mander](https://blogs.loc.gov/loc/2024/07/gerrymandering-the-origin-story/).
+Gerrymandering is drawing districts to help a party, a group or a particular politician. The term dates back to 1812, when a Boston newspaper called a salamander-shaped state senate district signed into law by Governor Elbridge Gerry [a Gerry-mander](https://blogs.loc.gov/loc/2024/07/gerrymandering-the-origin-story/).
 
-It works by wasting the other side's votes, and there are two ways to do that. You can pack their voters into a few districts they win by huge margins, or crack a group of them across several districts where they always fall a bit short. Most gerrymanders do both.
+Every ten years, after the US census, the 435 seats of the US House of Representatives are re-divided among the states by population, and new congressional maps are drawn. The maps are drawn at the state level, and each state does so differently: in most states, the legislature passes a map like any other bill. As an alternative, as of March 2026, independent commissions have the main responsibility for congressional maps in [11 of the 44 states](https://www.congress.gov/crs_external_products/IN/PDF/IN11053/IN11053.6.pdf). Meanwhile, when a legislature deadlocks or a map is struck down, a court often ends up choosing one.
+
+States can also redraw between censuses, though this was historically a rare practice. Since the summer of 2025, however, [ten have done so](https://www.ncsl.org/redistricting-and-census/changing-the-maps-tracking-mid-decade-redistricting) for the purpose of partisan advantage.
+
+There are few laws and rules regarding redistricting:
+
+- Congressional districts must have [almost exactly equal populations](https://www.ncsl.org/elections-and-campaigns/2020-redistricting-criteria), while state legislative districts get more leeway.
+- Most states require each district to be in one connected piece. Many also ask for compact shapes, or for counties and cities to be kept together where possible.
+- The Voting Rights Act limits maps that dilute the votes of racial minorities. In April 2026, the Supreme Court [significantly narrowed](https://www.congress.gov/crs-product/LSB11431) this protection in *Louisiana v. Callais*.
+
+Notably, in 2019, the Supreme Court ruled in [*Rucho v. Common Cause*](https://www.law.cornell.edu/supremecourt/text/18-422) that federal courts cannot hear claims that a map is unfair to a political party.
+
+As such, in many states where one political party has unilateral control over the redistricting process (usually through controlling the state legislature), district maps are drawn strategically in a way that increases the safety of the seats that they hold, while reducing the number of opponent-held districts and competitive districts. As the redistricting process applies to state legislatures themselves, gerrymandering could effectively lock in partisan advantages long-term.
+
+## How gerrymandering works
+
+Gerrymandering works by wasting the other side's votes through packing and cracking: You can "pack" their voters into a few districts they win by huge margins, or "crack" a group of them across several districts where they always fall a bit short. Most gerrymanders do both.
 
 Here are fifty voters, 30 blue and 20 red, divided into five districts of ten. No voter moves from one picture to the next.
 
 [[chart: packing]]
 
-In the third picture, blue has 60% of the voters and loses three of the five seats. Twenty blue voters are packed into two districts where nobody votes red. The other ten are cracked across three districts that red wins 6–4 or 8–2.
+In the third picture, blue has 60% of the voters but only wins two of the five seats. Twenty blue voters are packed into two districts where nobody votes red, while the other ten are cracked across three districts that red wins 6–4 or 8–2.
 
-## Why it matters
+## Why gerrymandering matters
 
-The most direct harm is that votes stop changing anything. If the lines are drawn so that a district is safe, the general election there is a formality and the contest that counts is the primary, which far fewer people vote in. A party can lose ground with voters across the state and keep all its seats.
+The most direct harm of gerrymandering is that it lets politicians strategically choose their voters. With gerrymandered maps, a party may keep all of its seats comfortably even when it loses ground with voters across the state. If the lines are drawn so that districts are safe, individual voters lose much of their influence over elected officials.
 
-It also lets politicians choose their voters. In 2011 Maryland Democrats wanted one more seat. Their target district needed to lose about 10,000 people. They [moved 360,000 out and 350,000 in](https://www.law.cornell.edu/supremecourt/text/18-422), and a Republican district became a Democratic one. In North Carolina, Republicans drew a map in 2016 to elect ten Republicans and three Democrats in a closely divided state.
+Nationally, the two parties' gerrymanders partly cancel out. A [2023 study](https://pubmed.ncbi.nlm.nih.gov/37310996/) of the maps drawn after the 2020 census put the net effect at about two extra Republican seats. However, the same study found that gerrymandering had made elections less competitive and the House slower to respond when voters change their minds. A Democrat in Texas isn't represented any better because Illinois is gerrymandered the other way.
 
-Nationally, the two parties' gerrymanders partly cancel out. A [2023 study](https://pubmed.ncbi.nlm.nih.gov/37310996/) of the maps drawn after the 2020 census put the net effect at about two extra Republican seats. The same study found that gerrymandering had made elections less competitive and the House slower to respond when voters change their minds. A Democrat in Texas isn't represented any better because Illinois is gerrymandered the other way.
-
-A lopsided result doesn't prove that someone rigged the map, though. Democrats cluster in cities, and that alone can cost them seats. Massachusetts Republicans win about a third of the vote and no seats, and it would be hard to draw them one. [Telling the two apart](./detecting.html) takes some work.
+A lopsided result doesn't prove that someone rigged the map, though. Democrats cluster in cities, and that alone can cost them seats. On the other hand, although Massachusetts Republicans win about a third of the vote, it would be difficult to draw them even a single seat due to how spread out they are. [Telling whether a disproportional map is a gerrymander](./detecting.html) itself takes some work.
 
 ## What you can do here
 
-The maps page has the current districts for every state, 1,000 random maps for each state with more than one seat, the strongest gerrymanders we could find for either party, and several kinds of fair map.
-
-You can also draw your own. Open a state, choose Draw, and paint precincts into districts. The page keeps count of population and seats as you go. When the map is finished, it shows how yours compares with the current map and the random ones.
+The maps page has the current districts for every state, 1,000 random maps for each legislative chamber covered, the strongest gerrymanders we could find for either party, and several kinds of fair maps. You can also draw your own map. Open a state, choose Draw, and paint precincts into districts.
 
 - [Findings](./findings.html): what we learned from trying to gerrymander the whole country.
 - [Detecting gerrymanders](./detecting.html): how people test whether a map is rigged, and how to draw a fair one.
 - [Methodology](./methodology.html): the data, rules and scoring behind every map.
-- [Sources](./sources.html): where the data comes from, and credits.
+- [Sources](./sources.html): credits and data sources.

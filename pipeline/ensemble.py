@@ -67,7 +67,10 @@ def load_graph(web, with_edges=False):
         return p, edges
     g = nx.Graph()
     g.add_nodes_from((i, {"pop": p["pop"][i]}) for i in range(p["n"]))
-    g.add_edges_from((a, b) for a, b, _ in edges)
+    # (2026-12-20) not the links no district may rely on (corners, overlapping precincts: piece_land_edges.json)
+    pf = web / "piece_land_edges.json"
+    blocked = set(json.loads(pf.read_text())) if pf.exists() else set()
+    g.add_edges_from((a, b) for k, (a, b, _) in enumerate(edges) if k not in blocked)
     return p, g
 
 

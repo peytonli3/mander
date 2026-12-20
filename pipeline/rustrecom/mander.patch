@@ -69,10 +69,10 @@ index a634c0f..a0ddacd 100644
  }
 diff --git a/src/objectives/mander.rs b/src/objectives/mander.rs
 new file mode 100644
-index 0000000..82bd962
+index 0000000..7f46dae
 --- /dev/null
 +++ b/src/objectives/mander.rs
-@@ -0,0 +1,1238 @@
+@@ -0,0 +1,1241 @@
 +//! `mander` objective: goal-seeking redistricting scores for the `mander` simulator
 +//! (seats with a durability margin, competitiveness, proportionality, compactness),
 +//! with an optional Polsby-Popper floor and county-split penalty / cap.
@@ -868,8 +868,11 @@ index 0000000..82bd962
 +                    + 0.075 * shares.iter().map(|&s| norm_cdf(((if p.target_rep { 1.0 - s } else { s }) - 0.5) / REACH_SPREAD)).sum::<f64>()
 +                    + 0.025 * won_any
 +            } else if p.margin > 0.0 {
++                // (user, 2026-12-20) the last 5%: 2.5% won today + 2.5% safety ("Any"'s curve, full at 10 points over 50%)
 +                0.95 * shares.iter().map(|&s| norm_cdf(((if p.target_rep { 1.0 - s } else { s }) - thr) / SEAT_SPREAD)).sum::<f64>()
-+                    + 0.05 * won_any
++                    + 0.025 * won_any
++                    + 0.025 * shares.iter().map(|&s| { let t = if p.target_rep { 1.0 - s } else { s };
++                        if t > 0.5 { ((t - 0.5) / 0.1).min(1.0).sqrt() } else { 0.0 } }).sum::<f64>()
 +            } else {
 +                wins
 +            };

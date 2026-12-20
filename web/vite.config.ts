@@ -137,6 +137,6 @@ export default defineConfig({
   base: "./",
   plugins: [submitPlan()],
   server: { fs: { allow: [ROOT] } }, // the methodology page reads docs/how-it-works.md
-  build: { rollupOptions: { input: Object.fromEntries(["index", "map", "findings", "detecting", "methodology", "sources"]
+  build: { rollupOptions: { input: Object.fromEntries(["index", "map", "findings", "detecting", "methodology", "sources", "terms"]
     .map((p) => [p, resolve(ROOT, `web/${p}.html`)])) } },
 });

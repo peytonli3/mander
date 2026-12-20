@@ -1,6 +1,7 @@
 // Charts on the text pages, placed by a line "[[chart: name]]" in web/content/*.md. Numbers come from
 // data/US/findings.json (pipeline/site_findings.py), except the packing diagram, which is drawn from GRID below.
 import { DEM, REP } from "./colors";
+import { TRIAL } from "./data";
 
 type Pair = { rep: number; dem: number };
 interface Example { name: string; seats: number; enacted: number; vote: number; maps: number; counts: Record<string, number> }
@@ -118,7 +119,7 @@ export async function drawCharts(root: HTMLElement) {
   const rest = figs.filter((el) => el.dataset.chart! in CHARTS);
   if (!rest.length) return;
   try {
-    const f = (await (await fetch("data/US/findings.json")).json()) as Findings;
+    const f = (await (await fetch(TRIAL ? "data-trial/US/findings.json" : "data/US/findings.json")).json()) as Findings;
     for (const el of rest) el.innerHTML = CHARTS[el.dataset.chart!](f);
   } catch (err) {
     console.error(err);

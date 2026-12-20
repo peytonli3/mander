@@ -5,9 +5,11 @@ import detecting from "../content/detecting.md?raw";
 import findings from "../content/findings.md?raw";
 import home from "../content/home.md?raw";
 import sources from "../content/sources.md?raw";
+import terms from "../content/terms.md?raw";
 import methodology from "../../docs/how-it-works.md?raw";
 import { drawCharts } from "./charts";
 import { render } from "./markdown";
+import { DATA_QS } from "./data";
 import "./doc.css";
 
 const SITE = "Mandle";
@@ -18,18 +20,21 @@ const PAGES: Record<string, { text: string; link: string; label: string }> = {
   detecting: { text: detecting, link: "./detecting.html", label: "Detecting gerrymanders" },
   methodology: { text: methodology, link: "./methodology.html", label: "Methodology" },
   sources: { text: sources, link: "./sources.html", label: "Sources" },
+  terms: { text: terms, link: "./terms.html", label: "Terms" },
 };
 
 const page = document.body.dataset.page!;
-const nav = Object.entries(PAGES).filter(([k]) => k !== "home").map(([k, p]) =>
-  `<a href="${p.link}"${k === page ? ' aria-current="page"' : ""}>${p.label}</a>`).join("");
+const keep = (l: string) => (DATA_QS ? `${l}${l.includes("?") ? "&" : "?"}${DATA_QS.slice(0, -1)}` : l); // (trial pages stay trial)
+const nav = Object.entries(PAGES).filter(([k]) => k !== "home" && k !== "terms").map(([k, p]) =>
+  `<a href="${keep(p.link)}"${k === page ? ' aria-current="page"' : ""}>${p.label}</a>`).join("");
 document.body.insertAdjacentHTML("afterbegin",
-  `<header id="site"><a class="name" href="./">${SITE}</a><nav aria-label="Pages">${nav}</nav></header>`);
+  `<header id="site"><a class="name" href="${keep("./")}">${SITE}</a><nav aria-label="Pages">${nav}</nav></header>`);
 const doc = document.getElementById("doc")!;
 doc.innerHTML = render(PAGES[page].text);
 // a paragraph holding only a link to the maps is shown as a button
 for (const a of doc.querySelectorAll<HTMLAnchorElement>('p > a[href="./map.html"]:only-child')) {
   if (a.parentElement!.textContent === a.textContent) a.className = "button";
 }
+doc.insertAdjacentHTML("afterend", `<footer id="site-foot"><a href="./terms.html">Terms of use</a></footer>`);
 void drawCharts(doc);
 if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();

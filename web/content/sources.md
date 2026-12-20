@@ -1,7 +1,5 @@
 # Sources and credits
 
-This is a personal, non-commercial project. It depends on data and software that other people collected, cleaned and gave away.
-
 ## Votes
 
 - **2024 presidential results:** [Redistricting Data Hub](https://redistrictingdatahub.org/), 2024 General Election Results Disaggregated to the 2020 Block. Used with permission. California, Louisiana and Washington, D.C. use The New York Times' precinct results instead.
@@ -33,13 +31,13 @@ Everything here is from the U.S. Census Bureau and is in the public domain.
 
 ## Current district maps
 
-Most plans come from the Census Bureau, as each state submitted them. Maps redrawn in 2025 and 2026 come from the states themselves or the Redistricting Data Hub.
+Most enacted plan maps come from the Census Bureau. Maps redrawn in 2025 and 2026 come from the states themselves or the Redistricting Data Hub.
 
 [[chart: plans]]
 
 ## Maps by others
 
-The compact maps by Brian Olson at [BDistricting](https://bdistricting.com/2020/) were starting points for some of our searches, and they compete with our own for most compact. They are licensed under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).
+The compact maps by Brian Olson at [BDistricting](https://bdistricting.com/2020/) were starting points for some of our searches. They are licensed under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).
 
 ## Software
 

@@ -37,7 +37,8 @@ This page lists the data, the rules every map follows, and the exact scoring and
 - **Population:** every district within ±1% of the ideal population. After the search, a last step lowers the
   average deviation without changing anything else.
 - **Contiguity:**
-  - **Land:** precincts are neighbors if they share at least 10 m of border. Touching at a corner doesn't count.
+  - **Land:** precincts are neighbors if they share at least 10 m of border. Touching at a corner doesn't count, also
+    where a precinct was cut along a district line or trimmed where it overlapped another.
   - **Water a precinct owns** connects like land.
   - **Bridges and tunnels:** any road crossing open water that runs at most 1.6 × the straight-line distance + 50 m
     between its ends. Parallel decks and ramps at one crossing count once.
@@ -66,7 +67,8 @@ A district is won by the candidate with more of the two-party vote.
     it 0.84, and 0.5 points past it 0.99.
   - In reach: 2 points wide.
 - **Seat score:**
-  - +5 to +20: 95% × seats past the line + 5% × districts won today.
+  - +5 to +20: 95% × seats past the line + 2.5% × districts won today + 2.5% × their safety (the square root of the
+    margin over 50%, full at 10 points).
   - In reach: 90% × seats past its line + 7.5% × the district's win chance today (on the 2-point curve) + 2.5% ×
     districts won today.
 - **Shown under the map:** +5 to +20: the districts won by at least that many points, counted whole. In reach: the
@@ -155,6 +157,8 @@ Each fair setting also has a version that keeps counties whole (see below).
 ## Keeping counties whole
 
 - A map in a county setting may split at most ⌈1.25 × the fewest splits of any map found⌉ counties.
+- **Fewest county splits** is shown as its own map. **Most compact** with counties is the most compact map within the
+  limit.
 - A county divided among n districts counts as n − 1 splits.
 
 ## Searching for maps
@@ -178,6 +182,13 @@ Each fair setting also has a version that keeps counties whole (see below).
 - **Cracking:** a lost district next to the party's won districts is merged with 1–2 of its safest won neighbors,
   then re-split many ways, keeping a split that wins every new district. If none does, the lost district is regrown
   precinct by precinct, kept just above the line.
+- **Seat push:** for each party and margin below its upper limit, precincts move until one more seat is won, from the
+  previous margin's map or the map shown, whichever has more seats past the line. A try stops after 30 seconds without
+  progress, or at 30 seconds if it is still more than 5 points short.
+- **Polish:** every map is polished until it stalls, at most 5 minutes a round: bays and arms of each district's convex
+  hull are filled or cut, pairs of districts are redrawn, and a change is kept if the map ranks higher. A gerrymander
+  with no compactness level then gives up the seat that frees the most compactness and repeats, up to the top level.
+  The maps it replaces stay as alternatives if they meet the rules for alternatives.
 - **Reaching out:** a setting with no gain for 2 rounds starts a third of its tries by extending the party's safest
   district toward favorable precincts in a district it doesn't win.
 - **Polish:**

@@ -17,7 +17,9 @@ import limits  # noqa: E402,F401  (memory cap)
 
 import numpy as np  # noqa: E402
 
-WEB = Path(__file__).resolve().parent.parent / "web/public/data"
+import os  # noqa: E402
+# (2026-12-20) MANDER_TRIAL=1: the trial maps, written to data/trial/US/findings.json (the trial page reads that copy)
+WEB = Path(__file__).resolve().parent.parent / ("data/trial" if os.environ.get("MANDER_TRIAL") else "web/public/data")
 LEVELS = ["0", "40", "60", "80"]  # compactness levels, % of the state's scale
 EXAMPLES = ["TX", "FL", "NC", "CA", "IL", "TN", "PA", "MA"]  # the small charts (web/src/charts.ts picks from these)
 
@@ -94,6 +96,7 @@ def main():
            "margin": margin, "winners": {"gerrymander": {t: {w: avg(v) for w, v in x.items()} for t, x in won.items()},
                                          "random": {t: avg(v) for t, v in won_random.items()}},
            "examples": {s: examples[s] for s in EXAMPLES if s in examples}, "missing": missing}
+    (WEB / "US").mkdir(exist_ok=True)
     (WEB / "US/findings.json").write_text(json.dumps(out, indent=1))
     print(f"wrote US/findings.json: {states} states, {tot['seats']} seats; {len(missing)} settings without a map")
 

@@ -61,3 +61,5 @@ body.doc-page { margin: 0; background: #fff; }
 #doc th, #doc td { text-align: left; vertical-align: top; padding: 5px 10px; }
 #doc thead th { position: sticky; top: 0; background: #f6f6f6; }
 #doc tr.first > * { border-top: 1px solid var(--line); }
+#site-foot { max-width: 52rem; margin: 0 auto; padding: 8px 20px 32px; font-size: 0.85rem; }
+#site-foot a { color: var(--ink-3); }

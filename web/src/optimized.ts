@@ -1,7 +1,7 @@
 // Goal-seeking plans from pipeline/optimize.py.
 import { dataUrl } from "./data";
 
-export type OptKind = "gerrymander" | "power" | "proportional" | "competitive" | "typical" | "symmetric" | "compact" | "compact_county";
+export type OptKind = "gerrymander" | "power" | "proportional" | "competitive" | "typical" | "symmetric" | "compact" | "compact_county" | "fewest_splits";
 /** Settings that come in a county-following version too (served as "<kind>_county"). */
 export const COUNTY_KINDS = new Set<string>(["proportional", "competitive", "typical", "symmetric", "compact"]); // (county version: <kind>_county)
 
@@ -93,6 +93,7 @@ export const OPT_KINDS: [OptKind | "gerry_rep" | "gerry_dem", string][] = [
   ["symmetric", "Symmetric random map"],
   ["competitive", "Highly competitive"], // (the Average random map was dropped, 2026-12-12)
   ["compact", "Most compact"], // (the county toggle picks the county-following version)
+  ["fewest_splits", "Fewest county splits"], // (user, 2026-12-18: its own map; it sets the county-split limit)
 ];
 
 const cache = new Map<string, Promise<Optimized | null>>();
@@ -166,8 +167,9 @@ export function choiceLabel(c: OptChoice): string {
     case "typical":
     case "symmetric":
     case "compact":
-    case "compact_county": {
-      const name = { proportional: "proportional to votes", competitive: "competitive", typical: "average random map", symmetric: "symmetric random map", compact: "most compact", compact_county: "most compact, counties" }[c.kind];
+    case "compact_county":
+    case "fewest_splits": {
+      const name = { proportional: "proportional to votes", competitive: "competitive", typical: "average random map", symmetric: "symmetric random map", compact: "most compact", compact_county: "most compact, counties", fewest_splits: "fewest county splits" }[c.kind];
       const counties = COUNTY_KINDS.has(c.kind) && c.county ? ", counties" : "";
       return `${name}${counties}${c.alt ? ` (alternative ${c.alt + 1})` : ""}`;
     }

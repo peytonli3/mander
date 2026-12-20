@@ -257,7 +257,7 @@ export function winChance(t: number, margin: number): number {
  *  In reach 90% its better-year win chance + 7.5% its win chance today (both on the 2-point curve) + 2.5% if won today. */
 export function seatValue(t: number, margin: number): number {
   return margin < 0 ? 0.9 * winChance(t, margin) + 0.075 * normCdf((t - 0.5) / REACH_SPREAD) + (t > 0.5 ? 0.025 : 0)
-    : 0.95 * winChance(t, margin) + (t > 0.5 ? 0.05 : 0);
+    : 0.95 * winChance(t, margin) + (t > 0.5 ? 0.025 + 0.025 * Math.sqrt(Math.min((t - 0.5) / 0.1, 1)) : 0); // (user, 2026-12-20)
 }
 
 /** Seats past the line of a plan (every setting but "Any"): the sum over districts on the seat curve, as the site shows it. */

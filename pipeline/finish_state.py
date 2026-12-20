@@ -533,7 +533,9 @@ def rebuild_graph(S, g_cut, g_fill, pop):
             was = old_ln.get(k)
             if was is not None:
                 before = border_len(S.old[k[0]], S.old[k[1]])
-                if after >= MIN_SHARED or before < MIN_SHARED:
+                # (2026-12-19, user: a piece cut along a line keeps a link only where it still shares a real border;
+                # water and island links (no shared border) keep theirs. Corner links had kept 0.1 m and let districts cross)
+                if after >= MIN_SHARED or k in was_water or not was:
                     border[k] = round(max(0.1, was + after - before), 1)
                     redraw[k] = True
                     if k in was_water:
