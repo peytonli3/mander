@@ -257,7 +257,7 @@ export function winChance(t: number, margin: number): number {
  *  In reach 90% its better-year win chance + 7.5% its win chance today (both on the 2-point curve) + 2.5% if won today. */
 export function seatValue(t: number, margin: number): number {
   return margin < 0 ? 0.9 * winChance(t, margin) + 0.075 * normCdf((t - 0.5) / REACH_SPREAD) + (t > 0.5 ? 0.025 : 0)
-    : 0.95 * winChance(t, margin) + (t > 0.5 ? 0.025 + 0.025 * Math.sqrt(Math.min((t - 0.5) / 0.1, 1)) : 0); // (user, 2026-12-20)
+    : 0.95 * winChance(t, margin) + (t > 0.5 ? 0.025 + 0.025 * Math.sqrt((t - 0.5) / 0.1) : 0); // (user, 2026-12-20)
 }
 
 /** Seats past the line of a plan (every setting but "Any"): the sum over districts on the seat curve, as the site shows it. */
@@ -292,8 +292,8 @@ export function gerryKey(ctx: PlanContext, assign: ArrayLike<number>, seats: num
     // every setting but "Any": expected seats (seatValue); "Any": seats won
     wins += margin !== 0 ? seatValue(t, margin) : t > thr ? 1 : 0;
     if (margin !== 0) expected += winChance(t, margin);
-    // safety: every seat won, by its overall margin over 50% (capped at margin + 10 points)
-    if (t > 0.5) { nAny++; safe += Math.sqrt(Math.min((t - 0.5) / (margin + 0.1), 1)); }
+    // safety: every seat won, by its overall margin over 50% (no cap)
+    if (t > 0.5) { nAny++; safe += Math.sqrt((t - 0.5) / (margin + 0.1)); } // (uncapped: user, 2026-12-21)
     // second level: seats actually won (none for In reach: it would beat a better win-chance count)
     winsAny += t > 0.5 && margin === 0 ? 1 : 0;
   }
@@ -301,8 +301,8 @@ export function gerryKey(ctx: PlanContext, assign: ArrayLike<number>, seats: num
   const ppMean = lowQuarterMean(r.pp, seats);
   const crossings = waterCrossings(ctx, assign);
   const cap = Math.max(1, Math.round(w.water_cap * seats), w.water_cap_min);
-  // safety summed over won seats (per seat); In reach has no safety term (its own term rewards safer seats)
-  let value = (margin !== 0 ? 0 : w.safety * safe) + w.pp_mean * capped(ppMean, w) +
+  // safety averaged over won seats (user, 2026-12-21); In reach has no safety term (its own term rewards safer seats)
+  let value = (margin !== 0 ? 0 : w.safety * safety) + w.pp_mean * capped(ppMean, w) +
     w.water * (1 - Math.min(crossings, cap) / cap);
   if (margin !== 0) wins += value; // a straight sum: seat score plus the tie-breakers (no levels)
   let maxDev = 0;

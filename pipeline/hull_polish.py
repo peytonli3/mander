@@ -189,18 +189,20 @@ class Polish:
 
     def seat_term(self):
         """(weight, center, span) of the ranking's seat term for the repair (2026-12-19, user: safer seats count as in the
-        ranking): Any: safety summed over won seats (sqrt, capped 10 points over 50%) at the ranking's weight; other
+        ranking): Any: safety averaged over won seats (sqrt, no cap) at the ranking's weight; other
         margins: win chances on the seat score's curve (In reach its main term); none once a climb gives seats up."""
         if not self.target or self.free:
             return 0.0, 0.0, 1.0
         if self.margin == 0:
-            return self.tidy["safety"], 0.0, self.margin + 0.10
+            # (the C code sums over won seats: the weight is divided by their number, so it is the ranking's average)
+            won = int((np.bincount(self.a, self.own, self.k) / np.bincount(self.a, self.tp, self.k) > 0.5).sum())
+            return self.tidy["safety"] / max(won, 1), 0.0, self.margin + 0.10
         from metrics import EXPECTED_SPREAD, REACH_SPREAD
         return (0.9, 0.5 + self.margin, -REACH_SPREAD) if self.margin < 0 else (0.95, 0.5 + self.margin, -EXPECTED_SPREAD)
 
-    def safety(self, a):  # summed over won seats, as in metrics.gerry_key
+    def safety(self, a):  # summed over won seats, as the C code does (seat_term divides by their number)
         t = np.bincount(a, self.own, self.k) / np.bincount(a, self.tp, self.k)
-        return float(np.sqrt(np.clip((t - 0.5) / (self.margin + 0.10), 0, 1)).sum())
+        return float(np.sqrt(np.clip((t - 0.5) / (self.margin + 0.10), 0, None)).sum())
 
     def compact(self, a):
         A, per = self.sums(a)

@@ -2,13 +2,13 @@
 // Seats: each district counts half as won or lost and half as its chance to win (the page's "expected" curve), so a seat that
 // barely flips doesn't move the score by a whole seat. A party's extra seats are the ones beyond the random maps' median, each
 // weighted by how rarely random maps have it, 1 - 2 x the share that do; the part that brings the party up to its share of the
-// statewide vote counts half. Half the score is the 2024 result, half the extra seats left as the vote shifts against the party
-// (the fair maps' swing curve: Student t, 4 degrees of freedom, 5 points of vote share wide). 100 = a fifth of the state's seats.
+// statewide vote counts a quarter. Half the score is the 2024 result, half the extra seats left as the vote shifts against the party
+// (the fair maps' swing curve: Student t, 4 degrees of freedom, 5 points of vote share wide). 100 = extra seats as many as the random maps' spread, 5th to 95th percentile, at least 1 seat (user, 2026-12-20; was a fifth of the seats).
 // Competitive districts: up to 10 points more when random maps rarely have as few (no bonus for many).
 import { COMPETITIVE_HI, COMPETITIVE_LO, winProb } from "./metrics";
 
 const STEP = 0.005, SIDE = 40, SPREAD = 0.05; // shifts: half a point of vote share apart, up to 20 points each way
-const TOWARD_VOTE = 0.5, FULL = 0.2, FEW_COMPETITIVE = 10;
+const TOWARD_VOTE = 0.25, FEW_COMPETITIVE = 10; // quarter credit toward the vote share (user, 2026-12-20; was half)
 const CELLS = 20; // tables in steps of 0.05 seats
 const N = 2 * SIDE + 1;
 const W = Float64Array.from({ length: SIDE + 1 }, (_, i) => (i ? (1 + ((i * STEP) / SPREAD) ** 2 / 4) ** -2.5 : 0));
@@ -22,6 +22,7 @@ const worth = (x: number) => (x > 0.5 ? 0.5 : 0) + CHANCE[Math.round(clip(x) * F
 
 export interface GerryBase {
   seats: number;
+  spread: number; // the random maps' seats, 5th to 95th percentile apart
   dem: Float64Array; rep: Float64Array; // weighted extra seats at shift i with c / CELLS Democratic seats: [i * (seats * CELLS + 1) + c]
   random: number; // the random maps' median Democratic seats at the 2024 result
   competitive: Int32Array; // each random map's competitive districts, sorted
@@ -59,7 +60,10 @@ export function gerryBase(rows: Float64Array, seats: number, vote: number): Gerr
     for (let c = C - 1; c >= 0; c--) rep[o + c] = rep[o + c + 1] + (clip((2 * count[c + 1]) / M - 1) * toward(c, false)) / CELLS;
   }
   const won = Int32Array.from(maps, (m) => m.reduce((n, x) => n + (x > 0.5 ? 1 : 0), 0)).sort(), h = M >> 1;
-  return { seats, dem, rep, random: M % 2 ? won[h] : (won[h - 1] + won[h]) / 2, competitive: Int32Array.from(maps, countCompetitive).sort() };
+  // how far apart the random maps run: 5th to 95th percentile of their seats (user, 2026-12-20)
+  const sp = Float64Array.from(maps, (m) => seatsAt(m, SIDE)).sort();
+  const spread = sp[Math.floor(0.95 * (M - 1))] - sp[Math.floor(0.05 * (M - 1))];
+  return { spread, seats, dem, rep, random: M % 2 ? won[h] : (won[h - 1] + won[h]) / 2, competitive: Int32Array.from(maps, countCompetitive).sort() };
 }
 
 export function gerryScore(b: GerryBase, shares: ArrayLike<number>): GerryScore {
@@ -72,7 +76,7 @@ export function gerryScore(b: GerryBase, shares: ArrayLike<number>): GerryScore 
   for (let j = 1; j <= SIDE; j++) { d += W[j] * at(b.dem, SIDE - j); r += W[j] * at(b.rep, SIDE + j); }
   d = (at(b.dem, SIDE) + d / WSUM) / 2;
   r = (at(b.rep, SIDE) + r / WSUM) / 2;
-  const lean = (100 * (d >= r ? d : -r)) / (b.seats * FULL);
+  const lean = (100 * (d >= r ? d : -r)) / Math.max(b.spread, 1);
   const competitive = countCompetitive(shares);
   let few = 0;
   while (few < b.competitive.length && b.competitive[few] <= competitive) few++;

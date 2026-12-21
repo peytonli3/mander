@@ -5,7 +5,7 @@ import { dataUrl } from "./data";
 export const GROUPS = ["hisp", "black", "asian", "native", "pacific"] as const;
 export type Group = (typeof GROUPS)[number] | "white" | "minority";
 /** The groups the "Shown" selector offers, in its order (non-Hispanic white added, user 2026-12-10). */
-export const SELECTABLE: Group[] = ["white", ...GROUPS, "minority"];
+export const SELECTABLE: Group[] = ["white", ...GROUPS]; // (user, 2026-12-21: no "Non-white" view; every group on its own)
 export const GROUP_LABELS: Record<Group, string> = {
   white: "White (non-Hispanic)", black: "Black", hisp: "Hispanic", asian: "Asian", native: "Native American",
   pacific: "Pacific Islander", minority: "Non-white",

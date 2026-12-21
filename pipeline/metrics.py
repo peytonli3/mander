@@ -220,7 +220,7 @@ def reach_count(t, margin):
     # its margin over 50%, full at 10 points), so seats short of the line aren't parked just past 50%
     t = np.asarray(t, dtype=float)
     over = t[t > 0.5] - 0.5
-    return 0.95 * _win_chances(t, 0.5 + margin) + 0.025 * len(over) + 0.025 * float(np.sqrt(np.minimum(over / 0.10, 1)).sum())
+    return 0.95 * _win_chances(t, 0.5 + margin) + 0.025 * len(over) + 0.025 * float(np.sqrt(over / 0.10).sum())  # (uncapped: user, 2026-12-21)
 
 
 def first_level(t, margin):
@@ -380,18 +380,19 @@ def gerry_key(share, target, margin, pp, tidy, crossings=0):
 
     share: Dem two-party share per district; pp: Polsby-Popper per district; tidy: absolute weights
     {"safety", "pp_mean" (compactness), "water", "reach"}. Safety is the mean over won seats of sqrt(margin above the
-    threshold / 10 points), capped at 1 (as in the Rust `mander` objective).
+    threshold / 10 points), uncapped (as in the Rust `mander` objective).
     """
     t = share if target == "dem" else 1 - share
     thr = 0.5 + margin
     won = t > thr
     any_won = t > 0.5
-    # safety: every seat won, by its overall margin over 50% (capped at margin + 10 points), as in the Rust objective
-    per_seat = np.sqrt(np.minimum((t[any_won] - 0.5) / (margin + 0.10), 1))
+    # safety: every seat won, by its overall margin over 50% (no cap since 2026-12-21), as in the Rust objective
+    per_seat = np.sqrt((t[any_won] - 0.5) / (margin + 0.10))  # (uncapped: user, 2026-12-21)
     safety = float(per_seat.mean()) if any_won.any() else 0.0  # returned for reference (e.g. "safer" alternatives)
-    # tie-breaker: safety summed over won seats (each seat counts the same in every state); In reach has none, its
+    # tie-breaker: safety averaged over won seats (user, 2026-12-21; was summed, so in big states it outweighed
+    # compactness, which counts once per map); In reach has none, its
     # own term already rewards safer seats
-    value = (0.0 if margin != 0 else tidy["safety"] * float(per_seat.sum()))
+    value = (0.0 if margin != 0 else tidy["safety"] * safety)
     value += tidy_terms(pp, tidy, crossings, len(share))
     if margin != 0:  # a straight sum: seat score plus the tie-breakers (one exchange rate, no levels)
         return round(reach_count(t, margin) + value, 9), 0, value, safety

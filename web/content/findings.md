@@ -38,6 +38,16 @@ There is a tradeoff here between more seats and safer seats: if a mapmaker would
 
 On the current maps, 76 of the 429 districts are decided by a margin under 10%. Random maps, meanwhile, average 114. When we ask for as many close districts as possible, we get 262. Many of today's safe seats are safe because of how the lines are drawn.
 
+## In statehouses, the smaller party can draw itself a majority
+
+In a legislature, what matters most is who holds the majority, and whether it's large enough to override a veto. So for state legislatures, we looked for the map that gives a party the best chance of holding that power as the statewide vote swings, not the one with the most seats. We did this for both parties in 77 chambers.
+
+- **Fewer votes can still mean control.** In 43 of the 77 chambers, the party with fewer votes statewide can win a majority on the 2024 vote. With under 39% of the vote, Democrats could win 20 of the 39 seats in Louisiana's senate. With about 40%, Republicans could win 25 of 49 districts in Washington.
+- **Those majorities are shaky.** A party with 40 to 45% of the vote typically has about a 50% chance of holding its majority once we allow for swings. The larger party's own map typically has about a 90% chance.
+- **Overriding a veto is much harder.** On the 2024 vote, the larger party can draw itself a veto-proof majority in 71 of the 77 chambers. The smaller party can do it only in North Carolina's two chambers, where the vote is nearly even and three-fifths of the seats is enough.
+
+These chances compare maps under our model of how votes swing. They aren't forecasts.
+
 ## Some current maps are far outside the random range
 
 In California, Illinois and Florida, none of 1,000 random maps is as lopsided as the one in use, and in Texas and Tennessee only one and two are. North Carolina is close behind: about 1 in 100 random maps match its map.
@@ -45,3 +55,27 @@ In California, Illinois and Florida, none of 1,000 random maps is as lopsided as
 [[chart: outliers]]
 
 Our random maps only follow the population and connection rules. A state's own rules and considerations can push a map away from this average for legitimate reasons, so a small gap shouldn't necessarily be read as proof. The [detecting page](./detecting.html) covers how to read this kind of chart.
+
+## Who draws the map matters
+
+We grade every current map by how many seats it gives one party beyond what random maps do, and how few competitive districts it leaves. Of the 44 states with more than one district, 26 had their map drawn by a legislature controlled by one party. All six maps that get an F are among them: Florida, North Carolina, Tennessee and Texas for Republicans, and California and Illinois for Democrats.
+
+Maps drawn by courts, independent commissions or both parties together score far better, mostly an A or a B, and none gets an F. That doesn't make every one-party map a gerrymander: in small, lopsided states such as Arkansas or Oklahoma there's little to gain, and many of those maps get an A.
+
+## The mid-decade redraws
+
+Since 2025, several states redrew their congressional maps without a new census. On the same 2024 votes, the new maps in California, Texas, Florida and Tennessee all get an F. California's redraw gives Democrats 47 seats instead of 41. Texas's gives them 8 instead of 11, Florida's 4 instead of 8, and Tennessee's none instead of one. Utah went the other way: a court replaced a map that gave Democrats no seats with one that gives them one.
+
+Across the nine states that redrew, the changes add up to about four more seats for Republicans.
+
+## Gerrymanders break in a wave
+
+A gerrymander wins many seats by narrow margins, so a big enough swing can flip them all at once. Mapmakers call a map that collapses this way a dummymander.
+
+The 2026 Senate races give a preview. In North Carolina, South Carolina, Florida, Louisiana and Mississippi, Democrats did 5 to 12 points better than Harris did in 2024. We applied those Senate votes to the same maps:
+
+- Our strongest Republican gerrymanders, which give Democrats no seats on the 2024 vote, give them all 14 seats in North Carolina, 13 of 28 in Florida and most of the seats in the other three states. Even the maps built to hold every seat by 10 points fail in North Carolina.
+- Our strongest Democratic gerrymanders gain almost nothing. Their seats were already spread as far as they go, so a good year can't add more.
+- The most compact maps move with the vote, from 6 to 12 Democratic seats in North Carolina and from 8 to 11 in Florida.
+
+This is a preview: Senate votes stand in for House votes, and strong candidates like Roy Cooper run ahead of their party. We'll revisit it as more 2026 results come in.

@@ -645,7 +645,7 @@ def refine_one(job):
         won = t > thr
         any_won = t > 0.5
         levels = (first_level(t, margin), second_level(t, margin))
-        safety = float(np.sqrt(np.minimum((t[any_won] - 0.5) / (margin + 0.10), 1)).mean()) if any_won.any() else 0.0
+        safety = float(np.sqrt((t[any_won] - 0.5) / (margin + 0.10)).mean()) if any_won.any() else 0.0
         lost = ~won
         progress = float(t[lost].max() / thr) if lost.any() else 0.0
         packing = float(np.clip(((1 - t[lost]) - 0.5) / 0.30, 0, 1).mean()) if lost.any() else 1.0

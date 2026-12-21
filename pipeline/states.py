@@ -76,7 +76,10 @@ STATES = {
             # 2026-11-30, after a comparison of maps at 30% and 50%) x the most
             # compact map (was: in full up to that bar, pp_cap_slope of it above -- maps piled up at the bar; the
             # slope is unused since 2026-11-30)
-            "tidy_weights": {"safety": 0.1, "pp_mean": 3.0, "pp_cap_fraction": 0.5, "pp_cap_slope": 0.1,
+            # "Any" ranks safety : compactness : detached pieces 3 : 1 : 1 (user, 2026-12-21). Safety is the average per
+            # won seat, uncapped (was 0.1 x the sum, capped at R+20). Compactness 0-100% is worth pp_worth = 0.2, so
+            # safety is 0.6 and pieces 0.2; every other setting keeps 0.2 and 0.2, in seats
+            "tidy_weights": {"safety": 0.6, "pp_mean": 3.0, "pp_cap_fraction": 0.5, "pp_cap_slope": 0.1,
                              "pp_min": 0.0, "pp_all": 0.0, "reach": 1.0,
                              "water": 0.2, "water_cap": 2.0, "water_cap_min": 30},
             # near-optimal alternatives kept per gerrymander setting (the viewer's "1 of N" arrows): same seats,
@@ -94,7 +97,7 @@ STATES = {
             # min_pp_ratio of the best map's (and the setting's floor)
             "alternatives": {"max": 5, "value_slack": 0.25, "min_difference": 0.15, "min_pp_ratio": 0.85,
                              "safer": {"max": 2, "min_pp_ratio": 0.3},
-                             "base_slack": {"compact": 0.02, "competitive": 0.5, "proportional": 0.1,
+                             "base_slack": {"compact": 0.02, "competitive": 0.5, "proportional": 0.1, "minority": 0.1,
                                             "typical": 0.25, "symmetric": 0.25}},
             "min_improvement": 1e-4,
             "patience": 2,  # consecutive non-improving chunks before stopping
@@ -661,7 +664,7 @@ _LEG_TRIAL = {
     "WY": [("senate", 31), ("house", 62)],
 }
 if __import__("os").environ.get("MANDER_TRIAL") == "1":
-    # (user, 2026-12-17; trial first) going from 0% to 100% compact is worth 2 fully safe seats (safety 0.1 each) in every state
+    # (user, 2026-12-17; trial first) going from 0% to 100% compact is worth the same in every state (0.2 seats)
     for _st in STATES.values():
         if "optimize" in _st:
             _st["optimize"] = {**_st["optimize"], "tidy_weights": {**_st["optimize"]["tidy_weights"], "pp_worth": 0.2}}
@@ -700,3 +703,7 @@ for _ab, _st in STATES.items():
     for _key, _ch in _st["chambers"].items():
         if _key != "congress" and _ab in VETO_OVERRIDE:
             _ch.setdefault("supermajority", VETO_OVERRIDE[_ab])
+
+# (user, 2026-12-21) Proportional minority representation (optimize.py minority kinds): pilot states first
+for _c in ("CA", "TX", "GA", "NY"):
+    STATES[_c]["minority"] = True

@@ -274,6 +274,14 @@ check (`pipeline/parity.py`) confirms all three give the same scores.
 - Then up to 2 safer maps: same seats, safer won seats than the best, average compactness at least 30% of the
   best's, and still meeting the setting's compactness level.
 
+- 2026-12-21, "Any" gerrymanders: safety was 0.1 x the sum over won seats of sqrt(margin / 20 points), capped at 20
+  points, so Oklahoma's Republican map kept seats at R+20 when R+27 was possible. The cap was removed. A weight of 0.5
+  on the sum then cost big states too much compactness (California D 13% to -3%), since the sum grows with the seats
+  and compactness counts once per map. Safety became the average per won seat.
+  At equal weights the pick kept Alabama's weakest Republican seat at R+15 (94% compact) over R+22 (80%), since the
+  average hardly moves when margin shifts from strong seats to weak ones. Weights: safety 3, compactness 1, detached
+  pieces 1 (as before).
+
 ## Searching for maps
 
 - **Random plans:** 1,000 per chamber from a ReCom Markov chain (merge two neighboring districts, re-split along a
@@ -457,6 +465,26 @@ setting and compactness level.
   Act work. Voting-age population, not citizen voting-age population.
 - None of the maps use it: the optimizer, the random plans and the ranking ignore race. The counts describe a map;
   they say nothing about what the Voting Rights Act requires in a state.
+
+## Gerrymander grade
+
+- 2026-12-17: points from 0 to 100, shown as a letter (A+ to F, no D). Extra seats beyond the random maps' median,
+  weighted by rarity, half credit toward the party's vote share, half at the 2024 result and half over vote shifts,
+  plus up to 10 points for few competitive districts. 100 points = extra seats equal to a fifth of the chamber.
+- 2026-12-20: 100 points = extra seats equal to the random maps' spread (5th to 95th percentile of seats, at least
+  1 seat). The fifth-of-the-chamber scale was too mild on big chambers (a rare map in a 99-seat statehouse topped out
+  near a B) and too harsh on small ones (ordinary random maps in 2- and 3-seat states reached an F). On the new scale
+  the random maps' 99th percentile is about 30 to 40 points in most chambers. Letter cutoffs unchanged.
+- 2026-12-20: seats that bring a party toward its share of the statewide vote count a quarter (was half), so maps
+  drawn closer to proportional, such as Wisconsin's 2024 legislative maps, aren't graded as gerrymanders as harshly.
+
+## Proportional minority representation
+
+- 2026-12-21 (pilot: GA, NY, TX, CA U.S. House): each group's districts over half the voting-age population (Hispanic,
+  Black, Asian, Native American, Pacific Islander, white) as close as possible to its share of the state's adults x
+  seats. Overshoot penalized like shortfall (user: counting white voters too). Targets rounded to whole districts after
+  a test run parked a district at exactly 50% to count it in part. 50% follows Bartlett v. Strickland's test for a
+  Voting Rights Act district; voting-age, not citizen voting-age, population.
 
 ## Display only
 

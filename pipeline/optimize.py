@@ -124,8 +124,10 @@ def coarsen(p, edges, water, seats, tol, per_district):
     return cp, cedges, cwater, f2c
 
 
-def graph_dict(p, edges, water=None):
+def graph_dict(p, edges, water=None, skip=()):
+    """skip: indices of blocked links (piece_land_edges.json) the search may not use, as in the random maps."""
     water = water_edge_mask(p, len(edges)) if water is None else water
+    skip = set(skip)
     counties = sorted(set(p["county"]))
     cid = {c: i for i, c in enumerate(counties)}
     g = nx.Graph()
@@ -134,8 +136,12 @@ def graph_dict(p, edges, water=None):
                    outer=p["outer_len"][i], county=cid[p["county"][i]], landmass=0, start=0)
         # (one landmass for all: the engine counts every land piece of a district beyond its first -- parts joined
         # only across a river count; an island costs the same in every plan, so it doesn't change the choice)
+    for name, col in p.get("grp", {}).items():  # (minority searches: each group's voting-age population)
+        for i in range(p["n"]):
+            g.nodes[i][name] = col[i]
     for k, (a, b, length) in enumerate(edges):
-        g.add_edge(a, b, shared_perim=length, water=float(water[k]))
+        if k not in skip:
+            g.add_edge(a, b, shared_perim=length, water=float(water[k]))
     return nx.readwrite.json_graph.adjacency_data(g)
 
 
@@ -331,13 +337,14 @@ def run_job(job):
         job = {**job, "start": repair_plan(cstart, cg, job["seats"], job["tol"], seed=job["seed"], label=job["id"])}
         gdata = graph_dict(coarse["p"], coarse["edges"], coarse["water"])
     else:
-        gdata = graph_dict(job["p"], job["edges"], job.get("water"))  # water: for a sub-graph, its own edge mask
+        gdata = graph_dict(job["p"], job["edges"], job.get("water"), job.get("blocked", ()))  # water: for a sub-graph, its own edge mask
         # a start with a district in pieces (e.g. an archived map from before precincts were split) can't load:
         # reattach the pieces and rebalance first
         s = np.asarray(job["start"], dtype=np.int64)
         fg = nx.Graph()
         fg.add_nodes_from((i, {"pop": job["p"]["pop"][i]}) for i in range(len(s)))
-        fg.add_edges_from((a, b) for a, b, _ in job["edges"])
+        skip = set(job.get("blocked", ()))
+        fg.add_edges_from((a, b) for k, (a, b, _) in enumerate(job["edges"]) if k not in skip)
         if any(not nx.is_connected(fg.subgraph(np.flatnonzero(s == d).tolist())) for d in range(1, job["seats"] + 1)):
             try:
                 job = {**job, "start": repair_plan(s, fg, job["seats"], job["tol"], seed=job["seed"], label=job["id"])}
@@ -536,7 +543,51 @@ def add_existing(cands, folder, chamber, n, prov=None):
 
 # (the Average random map, kind "typical", was dropped on 2026-12-12 (user): it matched the Symmetric random map's seats in
 # 36 of 44 states; its target is still computed, the Symmetric target is built from it, and its maps stay in the pools)
-FAIR_KINDS = ("competitive", "competitive_county", "proportional", "proportional_county", "symmetric", "symmetric_county")
+FAIR_KINDS = ("competitive", "competitive_county", "proportional", "proportional_county", "symmetric", "symmetric_county",
+              "minority", "minority_county")
+
+# Proportional minority representation (user, 2026-12-21; U.S. House, states with "minority": True in states.py): minus
+# the sum over groups of |districts where the group is over half the voting-age population - its share of the state's
+# adults x seats|; each district counts on the seat curve (0.2 points of share wide) around 50%
+GROUP_COLS = ("hisp", "black", "asian", "native", "pacific", "white")
+GROUP_SPREAD = 0.002
+_MINORITY = {}
+
+
+def minority_on(code, chamber):
+    return chamber == "congress" and bool(STATES[code].get("minority")) and (WEB_ROOT / code / "demographics.json").exists()
+
+
+def minority_profile(code, chamber, seats):
+    """{'vap': array, 'g': groups x precincts, 'targets': [share of adults x seats per group]} or None."""
+    if not minority_on(code, chamber):
+        return None
+    key = (code, chamber)
+    if key not in _MINORITY:
+        d = json.loads((WEB_ROOT / code / "demographics.json").read_text())
+        vap = np.asarray(d["vap"], dtype=float)
+        g = np.asarray([d[c] for c in GROUP_COLS], dtype=float)
+        share = [float(x.sum() / vap.sum() * seats) for x in g]
+        # targets: the nearest whole number of districts (user, 2026-12-21: fractional targets had the search park a
+        # district at exactly 50% to count it in part; with whole districts the best map is the same either way)
+        _MINORITY[key] = {"vap": vap, "g": g, "share": [round(x, 4) for x in share], "targets": [float(round(x)) for x in share]}
+    return _MINORITY[key]
+
+
+def minority_counts(plan, mp, seats):
+    """Per group, the soft count of districts where it is over half the voting-age population."""
+    from scipy.special import erf
+    pl = np.asarray(plan, dtype=np.int64)
+    vap = np.bincount(pl, weights=mp["vap"], minlength=seats + 1)[1:]
+    out = []
+    for x in mp["g"]:
+        sh = np.bincount(pl, weights=x, minlength=seats + 1)[1:] / np.maximum(vap, 1e-9)
+        out.append(float((0.5 * (1 + erf((sh - 0.5) / GROUP_SPREAD / np.sqrt(2))))[vap > 0].sum()))
+    return out
+
+
+def minority_value(plan, mp, seats):
+    return -sum(abs(n - t) for n, t in zip(minority_counts(plan, mp, seats), mp["targets"]))
 # fair kinds scored by distance to a sorted-share profile (Average random map, Symmetric random map)
 PROFILE_KINDS = ("typical", "symmetric")
 
@@ -624,7 +675,8 @@ def symmetric_target(code, chamber, seats, ctx, n_max=2000):
 
 def profile_targets(code, chamber, seats, ctx):
     """{'typical': target or None, 'symmetric': target or None}."""
-    return {"typical": typical_target(code, chamber, seats, ctx), "symmetric": symmetric_target(code, chamber, seats, ctx)}
+    return {"typical": typical_target(code, chamber, seats, ctx), "symmetric": symmetric_target(code, chamber, seats, ctx),
+            "minority": minority_profile(code, chamber, seats)}
 
 
 _TYPICAL = {}
@@ -647,9 +699,11 @@ def typical_value(s, typ):
     return v
 
 
-def fair_value(kind, s, statewide, pc, typ=None):
+def fair_value(kind, s, statewide, pc, typ=None, plan=None):
     """A fair map's own score (the tie-breakers come on top): competitive, proportional, or a profile kind (typical,
-    symmetric: `typ` is that kind's target)."""
+    symmetric: `typ` is that kind's target); minority: `typ` its profile, `plan` the map."""
+    if kind.startswith("minority"):
+        return minority_value(plan, typ, len(s))
     if kind.startswith("competitive"):
         return competitive_value(s, typ)
     if profile_base(kind):
@@ -659,6 +713,9 @@ def fair_value(kind, s, statewide, pc, typ=None):
 
 def fair_goal(kind, pc, typ=None):
     """The Rust objective's goal fields for a fair kind."""
+    if kind.startswith("minority"):
+        return {"goal": "minority", "group_cols": ["g_" + c for c in GROUP_COLS], "group_vap_col": "g_vap",
+                "group_targets": typ["targets"], "group_spread": GROUP_SPREAD}
     if kind.startswith("competitive"):
         g = {"goal": "competitive", "band": [0.45, 0.55], "flat_band": COMPETITIVE_FLAT}
         if typ and typ.get("seat_target") is not None:  # (the Symmetric random map's seat target)
@@ -682,7 +739,7 @@ def fair_fraction(pc, kind):
         return None if v == "none" else float(v)
     if profile_base(kind):
         return pc.get("typical_pp_fraction", pc["pp_fraction"])
-    return pc["pp_fraction"] if kind.startswith("proportional") else pc.get("competitive_pp_fraction", pc["pp_fraction"])
+    return pc["pp_fraction"] if kind.startswith(("proportional", "minority")) else pc.get("competitive_pp_fraction", pc["pp_fraction"])
 
 
 COMPETITIVE_FLAT = 0.005  # (user, 2026-12-12) full credit under a 1-point margin: the search doesn't chase exact ties
@@ -719,6 +776,8 @@ def fair_target(kind, profs):
     maps the Symmetric random map's (its seat target, 2026-12-12); None otherwise or without random maps."""
     if kind.startswith("competitive"):
         return profs.get("symmetric")
+    if kind.startswith("minority"):
+        return profs.get("minority")
     return profs.get(profile_base(kind) or "")
 
 
@@ -1074,7 +1133,7 @@ def assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov=None
     for kind in FAIR_KINDS:
         pool_k = every_u
         tgt_k = fair_target(kind, profs)
-        if profile_base(kind) and tgt_k is None:
+        if (profile_base(kind) or kind.startswith("minority")) and tgt_k is None:
             chosen[kind] = []
             continue
         county = kind.endswith("_county")
@@ -1086,7 +1145,7 @@ def assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov=None
         mk = m_every
         keys = []
         for j, pl in enumerate(pool_k):
-            core = fair_value(kind, sh_every[j], statewide, pc, tgt_k)
+            core = fair_value(kind, sh_every[j], statewide, pc, tgt_k, plan=pl)
             tie = tie_every[j]
             bad = mk["pp_mean"][j] + 1e-9 < fair_floor[kind] or (county and mk["county_splits"][j] > split_cap)
             keys.append(core + tie - (1000 if bad else 0))
@@ -1095,7 +1154,7 @@ def assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov=None
         # compact), each at the setting's compactness level and county-split cap
         # fair alternatives within a score gap of #1 (user, 2026-12-10): competitive 0.5, proportional 0.1 (the
         # limits before 2026-12-09), average and symmetric random map 0.25 (average random map scores about -1)
-        gap = base_slack[kind.removesuffix("_county")]
+        gap = base_slack.get(kind.removesuffix("_county"), 0.0)
         chosen[kind] = choose(pool_k, keys, lambda k, b, g=gap: k > -500 and k >= b - g, list(mk["pp_mean"]))
     pool = cands["gerry"] + [best["compact"], best["compact_county"], best["fewest_splits"]] + [chosen[kd][0][0] for kd in FAIR_KINDS if chosen[kd]]
     pm = plan_metrics(pool, seats, ctx)
@@ -1490,7 +1549,8 @@ def tidy_up(code, chamber, folder, out_dir, steps, tmp=None, margins=None, compa
     own_tmp = tmp is None
     tmp = tmp or tempfile.mkdtemp(prefix="mander-tidy-")
     tw = tidy_from_meta(cfg, meta, sel, PlanContext(p, edges))
-    base = dict(p=p, edges=edges, tol=tol, seats=meta["seats"], burst_length=cfg["burst_length"], binary=rustrecom_binary(), tmp=tmp,
+    bf = web / "piece_land_edges.json"
+    base = dict(p=p, edges=edges, blocked=json.loads(bf.read_text()) if bf.exists() else [], tol=tol, seats=meta["seats"], burst_length=cfg["burst_length"], binary=rustrecom_binary(), tmp=tmp,
                 chunk_steps=min(cfg["chunk_steps"], steps), level_max_steps=steps,
                 min_improvement=cfg["min_improvement"], patience=cfg["patience"])
     jobs, rows = [], []
@@ -1529,7 +1589,7 @@ def tidy_up(code, chamber, folder, out_dir, steps, tmp=None, margins=None, compa
             continue  # (power_only: a power run re-polishes only the power maps)
         obj = {"objective": "mander", "goal": "seats", "target": e["target"], "margin": e["margin"],
                "pp_floor": e["pp_floor"], "progress_weight": 0.0, "packing_weight": 0.0,
-               "safety_weight": 0.0 if e["margin"] < 0 else tw["safety"], "safety_per_seat": 1,
+               "safety_weight": 0.0 if e["margin"] < 0 else tw["safety"], "safety_per_seat": 0,
                "pp_min_weight": tw["pp_min"], "pp_weight": tw["pp_mean"],
                "pp_all_weight": tw.get("pp_all", 0.0), "reach_weight": tw.get("reach", 1.0),
                "pp_cap": tw.get("pp_cap", 0.0), "pp_cap_slope": tw.get("pp_cap_slope", 0.1),
@@ -1567,6 +1627,9 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
     seats, tol = ch["seats"], ch["pop_tolerance"]
     web = WEB_ROOT / code
     p = json.loads((web / "precincts.json").read_text())
+    mprof = minority_profile(code, chamber, seats)
+    if mprof is not None:  # (minority searches read each group's voting-age population from the graph)
+        p["grp"] = {"g_vap": mprof["vap"].tolist(), **{"g_" + c: x.tolist() for c, x in zip(GROUP_COLS, mprof["g"])}}
     edges = json.loads((web / "graph.json").read_text())
     ctx = PlanContext(p, edges)
     with gzip.open(web / f"ensemble_{chamber}.bin.gz") as f:
@@ -1648,8 +1711,12 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
     g.add_edges_from((a, b) for a, b, _ in edges)
     enacted = json.loads((web / "enacted.json").read_text()).get(chamber, {}).get("district")
     # (no enacted plan: a random plan takes its place as a starting point)
-    enacted_start = repair_plan(enacted, g, seats, tol, seed=7, label=chamber) if enacted is not None else \
-        np.asarray(ens[0], dtype=np.int64)
+    enacted_start = np.asarray(ens[0], dtype=np.int64)
+    if enacted is not None:
+        try:
+            enacted_start = repair_plan(enacted, g, seats, tol, seed=7, label=chamber)
+        except SystemExit as err:  # (MA house, 2026-12-21: ~17 units per district, one could not be balanced)
+            print(f"{err}: the enacted map is no starting point, a random map takes its place", flush=True)
     # plans submitted from the viewer's Draw tab (data/submissions/<STATE>/<chamber>*.json): extra starting
     # points for gerrymander sweeps of the party they favor (more Democratic seats than the median random
     # plan -> Democratic sweeps), so a good drawn map seeds the searches at every compactness floor
@@ -1676,13 +1743,17 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
         if not focus:  # not close to any of the site's maps: no quick run (the dev server then drops the submission)
             print("SUBMISSION_FOLLOWUP " + json.dumps({"ran": False, "credited": 0}), flush=True)
             return
+    bf = web / "piece_land_edges.json"  # links no district may rely on: the search leaves them out, as the random maps do
+    blocked = set(json.loads(bf.read_text())) if bf.exists() else set()
     coarse = None
     if coarse_units:
-        cp, cedges, cwater, f2c = coarsen(p, edges, water_edge_mask(p, len(edges)), seats, tol, coarse_units)
+        keep = [k for k in range(len(edges)) if k not in blocked]  # merged units never join across a blocked link
+        cp, cedges, cwater, f2c = coarsen(p, [edges[k] for k in keep], water_edge_mask(p, len(edges))[keep], seats, tol,
+                                          coarse_units)
         coarse = {"p": cp, "edges": cedges, "water": cwater, "f2c": f2c}
         print(f"[{chamber}] searching on {cp['n']:,} merged units ({p['n']:,} precincts; ~{coarse_units} per district, "
               f"each <= {tol:.0%} of a district's population)", flush=True)
-    base = dict(p=p, edges=edges, tol=tol, seats=seats, coarse=coarse, burst_length=cfg["burst_length"], binary=binary, tmp=tmp,
+    base = dict(p=p, edges=edges, blocked=sorted(blocked), tol=tol, seats=seats, coarse=coarse, burst_length=cfg["burst_length"], binary=binary, tmp=tmp,
                 water_weight=water_weight, water_cap=water_cap, water_cap_min=water_cap_min,
                 seed_offset=1_000_003 * pass_no, **search)
     county_obj = {"county_col": "county"}
@@ -1872,12 +1943,12 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
                 continue
             s_ = np.bincount(pl, weights=ctx.dem, minlength=seats + 1)[1:] / \
                 np.maximum(np.bincount(pl, weights=ctx.tp, minlength=seats + 1)[1:], 1e-9)
-            scored.append((fair_value(kind, s_, dem_share, pc, tgt), j))
+            scored.append((fair_value(kind, s_, dem_share, pc, tgt, plan=pl), j))
         scored.sort(reverse=True)
         return [pls[j] for _, j in scored[:k]]
     only_fair = [k for k in os.environ.get("MANDER_FAIR_ONLY", "").split(",") if k]  # (tests: only these fair kinds)
     for kf, kind in enumerate(FAIR_KINDS):
-        if reuse_base:
+        if reuse_base and not only_fair:  # (MANDER_FAIR_ONLY with --reuse-base: only those fair searches, user 2026-12-21)
             break
         if only_fair and kind not in only_fair:
             continue
@@ -1885,8 +1956,8 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
         ff = fair_fraction(pc, kind)
         floor = 0.0 if ff is None else round(base_pp + ff * ((max_pp_county if county else max_pp) - base_pp), 4)
         typ_run = fair_target(kind, profs_run)
-        if profile_base(kind) and typ_run is None:
-            continue  # (no random maps yet)
+        if (profile_base(kind) or kind.startswith("minority")) and typ_run is None:
+            continue  # (no random maps yet; minority: not on for this state)
         goal = fair_goal(kind, pc, typ_run)
         obj = {"objective": "mander", **goal, "pp_floor": floor, **shared}
         if county:
@@ -1897,13 +1968,13 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
             # county -- the county compact map for half, the best random maps for the other half. No enacted plan.
             # (Typical has no targeted first move yet: random first moves)
             obj.update(soft_floor=True)
-            if not profile_base(kind):
+            if not profile_base(kind) and not kind.startswith("minority"):
                 obj.update(target_first="competitive" if kind.startswith("competitive") else "proportional")
             vals = []
             for pl in ens:
                 s_ = np.bincount(pl, weights=ctx.dem, minlength=seats + 1)[1:] / \
                     np.maximum(np.bincount(pl, weights=ctx.tp, minlength=seats + 1)[1:], 1e-9)
-                vals.append(fair_value(kind, s_, dem_share, pc, typ_run))
+                vals.append(fair_value(kind, s_, dem_share, pc, typ_run, plan=pl))
             ranked = [ens[int(i)] for i in np.argsort(-np.asarray(vals))]
             if profile_base(kind) == "symmetric":
                 # Symmetric random map (user, 2026-12-10): the 1-2 maps on file closest to the target (its own score, at the
@@ -1955,8 +2026,8 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
                 "kind": kind, "id": jid, "steps": fair_steps.get(jid), "pp": float(mm["pp_mean"][0]),
                 "splits": int(mm["county_splits"][0]), "floor": fl, "split_cap": split_cap if county else None,
                 "feasible": bool(mm["pp_mean"][0] + 1e-9 >= fl and (not county or mm["county_splits"][0] <= split_cap)),
-                "value": float(fair_value(kind, s_, dem_share, pc, fair_target(kind, profs_run))),
-                "key": float(fair_value(kind, s_, dem_share, pc, fair_target(kind, profs_run))
+                "value": float(fair_value(kind, s_, dem_share, pc, fair_target(kind, profs_run), plan=plan)),
+                "key": float(fair_value(kind, s_, dem_share, pc, fair_target(kind, profs_run), plan=plan)
                              + tidy_terms(polsby_popper(plan, seats, ctx), tw_fair, water_crossings(plan, seats, ctx), seats))})
         Path(os.environ["MANDER_BASE_TEST"]).write_text(json.dumps(summary, indent=1))
         if os.environ.get("MANDER_BASE_TEST_SAVE"):
@@ -1973,7 +2044,7 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
         shutil.rmtree(tmp)
         return
     fair_results = {kind: [] for kind in FAIR_KINDS}
-    if not reuse_base:
+    if not reuse_base or only_fair:
         for kind in FAIR_KINDS:
             fair_results[kind] = [gres.pop(j)[0][1] for j in [j for j in gres if j.startswith(kind + "#")]]
 
@@ -1981,7 +2052,7 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
     # (so reruns never lose a better plan), then select and write
     cands = {kind: (base_results[kind] if not reuse_base else [best[kind]]) for kind in kinds}
     for kind in FAIR_KINDS:
-        cands[kind] = fair_results[kind] if not reuse_base else ([best[kind]] if kind in best else [])
+        cands[kind] = fair_results[kind] if (not reuse_base or kind in only_fair) else ([best[kind]] if kind in best else [])
     cands["gerry"] = [plan for results in gres.values() for _, plan, _ in results]
     prov = {}
     for jid, results in gres.items():  # maps found by searches that started from a submitted map

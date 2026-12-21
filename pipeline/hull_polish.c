@@ -33,9 +33,9 @@ static inline double f_spl(i32 s,i32 cap){return cap>=0&&s>cap?(s-cap)*(WP*0.01+
 static inline double f_pop(double P,double lo,double hi,double id){double e=P>hi?(P-hi)/id:P<lo?(lo-P)/id:0;return WP*e+WP2*e*e;}
 static inline double f_vote(double D,double V,double thr,double top){double t=D/V,e=t>top?t-top:thr-t;return e>0?WV*e+WV2*e*e:0;}
 // the ranking's seat term (2026-12-19, user: the repair rewards safer seats as the site's ranking does): span > 0: "Any",
-// sqrt of the margin over 50% capped at span; span < 0: win chance on the normal curve of width -span centered on c
+// sqrt of the margin over 50% over span (no cap since 2026-12-21); span < 0: win chance on the normal curve of width -span centered on c
 static inline double safe(double D,double V,double span,double c){double t=D/V;
-  if(span<0)return 0.5*(1+erf((t-c)/(-span)*M_SQRT1_2)); double m=t-0.5;return m<=0?0:sqrt(m>=span?1:m/span);}
+  if(span<0)return 0.5*(1+erf((t-c)/(-span)*M_SQRT1_2)); double m=t-0.5;return m<=0?0:sqrt(m/span);} // (uncapped: user, 2026-12-21)
 static inline double f_comp(double S,i32 k,double w,double cap,double floor){double c=k/S;
   return -w*(cap>0?cap*(1-exp(-c/cap)):c)+(c<floor?100*(floor-c)+0.01:0);}
 // a: districts 0..k-1. nx/nadj/nlen: all links (lengths); lx/ladj: land links; jx/jadj: links that count for staying joined.

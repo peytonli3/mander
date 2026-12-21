@@ -94,7 +94,6 @@ input[type="range"] { width: 100%; accent-color: var(--ink); }
 #gerry-controls { margin-top: 12px; }
 #gerry-controls .sub-h { margin: 12px 0 4px; }
 #margin-buttons button { flex: 1 1 0; }
-.metrics-h { margin-top: 16px; }
 #seat-hero { margin: 2px 0 12px; }
 #gerry-hero { display: flex; align-items: baseline; gap: 8px; margin: 2px 0 14px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
 #gerry-hero[hidden] { display: none; }
@@ -110,9 +109,7 @@ input[type="range"] { width: 100%; accent-color: var(--ink); }
 .hero-lbl { font-size: 12px; color: var(--ink-2); margin-top: 4px; }
 .hero-mid { font-size: 12px; color: var(--ink-3); padding-bottom: 18px; }
 .hero-bar { margin-top: 8px; height: 12px; }
-.hero-caption { font-size: 12px; color: var(--ink-3); margin-top: 6px; }
 .planline { margin: 8px 0 0; font-size: 13px; color: var(--ink-2); }
-.served-note { font-size: 12px; color: var(--ink-3); }
 .info {
   display: inline-flex; align-items: center; justify-content: center;
   width: 15px; height: 15px; margin-left: 3px; vertical-align: -2px;
@@ -249,6 +246,7 @@ footer a { color: inherit; }
 .nat-controls { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
 .nat-controls select { font: inherit; font-size: 13px; padding: 3px 4px; }
 .nat-county { font-size: 13px; display: flex; align-items: center; gap: 4px; }
+#county-label { margin-top: 8px; } /* (user, 2026-12-21: room above the state view's checkbox) */
 .nat-basis { flex-basis: 100%; font-size: 12px; }
 
 #loadbar { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 5; background: rgba(255,255,255,0.95);
@@ -268,8 +266,6 @@ footer a { color: inherit; }
 .do { margin: 10px 0 4px; }
 .do svg { display: block; }
 .do text { font-size: 10px; fill: var(--ink-2); font-variant-numeric: tabular-nums; }
-.do-key { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--ink-2); margin-top: 4px; }
-.do-key i { width: 12px; height: 12px; border-radius: 2px; background: linear-gradient(#d9d9d9 43%, #8a8a8a 43% 57%, #d9d9d9 57%); }
 .mh-axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--ink-2); margin-top: 3px; }
 
 /* floating box over the map, top right (left of the zoom buttons): uniform swing and the statewide / national vote */
@@ -326,3 +322,7 @@ footer a { color: inherit; }
 .modal-actions { display: flex; justify-content: flex-end; margin-top: 12px; }
 .modal-actions button { font: inherit; padding: 6px 12px; border: 1px solid var(--line); background: var(--surface);
   border-radius: 6px; cursor: pointer; }
+/* the district hovered on the map, marked in the ordered chart (user, 2026-12-21) */
+.do rect.hit.on { fill: rgba(0, 0, 0, 0.07); }
+.do circle.on { stroke: #111; stroke-width: 2; }
+.served-note { font-size: 12px; color: var(--ink-3); } /* TEMPORARY (user, 2026-12-21) */

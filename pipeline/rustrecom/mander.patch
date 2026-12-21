@@ -69,10 +69,10 @@ index a634c0f..a0ddacd 100644
  }
 diff --git a/src/objectives/mander.rs b/src/objectives/mander.rs
 new file mode 100644
-index 0000000..7f46dae
+index 0000000..44de413
 --- /dev/null
 +++ b/src/objectives/mander.rs
-@@ -0,0 +1,1241 @@
+@@ -0,0 +1,1434 @@
 +//! `mander` objective: goal-seeking redistricting scores for the `mander` simulator
 +//! (seats with a durability margin, competitiveness, proportionality, compactness),
 +//! with an optional Polsby-Popper floor and county-split penalty / cap.
@@ -160,6 +160,10 @@ index 0000000..7f46dae
 +    /// w_super P(supermajority) + w_block P(opponent kept below a supermajority), over statewide swings (the
 +    /// power_swings points, equally likely) and an independent per-district shift (normal, power_sd)
 +    Power,
++    /// (2026-12-21, user) representation: minus the sum over groups of |soft count of districts where the group is a
++    /// majority of the voting-age population - the group's proportional target|; each district counts on a normal curve
++    /// group_spread wide around 50%
++    Minority,
 +}
 +
 +#[derive(Clone, Copy, Debug)]
@@ -232,6 +236,11 @@ index 0000000..7f46dae
 +    pub power_weights: [f64; 3],
 +    pub power_swings: &'static [f64],
 +    pub power_sd: f64,
++    /// minority goal: group columns (voting-age population of each group), the voting-age column, targets, curve width
++    pub group_cols: &'static [&'static str],
++    pub group_vap_col: &'static str,
++    pub group_targets: &'static [f64],
++    pub group_spread: f64,
 +    pub power_tie: f64,
 +}
 +
@@ -256,7 +265,17 @@ index 0000000..7f46dae
 +    /// district populations and the ideal (kept only with pop_target_tol > 0)
 +    pop: Vec<f64>,
 +    ideal: f64,
++    /// power goal: per swing point, the sum over districts of the hold chance q and of q (1 - q) (user, 2026-12-21:
++    /// a step changes two districts, so only their terms are redone); refreshed in full every POWER_REFRESH steps
++    pw_mu: Vec<f64>,
++    pw_var: Vec<f64>,
++    pw_steps: u32,
++    /// minority goal: per district [voting-age population, each group's], and per group the soft count of majorities
++    grp: Vec<Vec<f64>>,
++    grp_cnt: Vec<f64>,
 +}
++
++const POWER_REFRESH: u32 = 512;
 +
 +fn needs_adj(p: &ManderParams) -> bool {
 +    p.spread_weight != 0.0 || p.smooth_weight != 0.0 || p.target_first != 0
@@ -276,6 +295,7 @@ index 0000000..7f46dae
 +        "compact" => ManderGoal::Compact,
 +        "typical" => ManderGoal::Typical,
 +        "power" => ManderGoal::Power,
++        "minority" => ManderGoal::Minority,
 +        other => panic!("Unknown mander goal '{}'", other),
 +    };
 +    let band = data.get("band").and_then(|v| v.as_array());
@@ -352,6 +372,13 @@ index 0000000..7f46dae
 +        power_swings: Box::leak(data.get("power_swings").and_then(|v| v.as_array())
 +            .map(|a| a.iter().map(|x| x.as_f64().unwrap()).collect::<Vec<f64>>()).unwrap_or_else(|| vec![0.0]).into_boxed_slice()),
 +        power_sd: f("power_sd", 0.055),
++        group_cols: Box::leak(data.get("group_cols").and_then(|v| v.as_array())
++            .map(|a| a.iter().map(|x| leak(x.as_str().unwrap())).collect::<Vec<&'static str>>()).unwrap_or_default()
++            .into_boxed_slice()),
++        group_vap_col: s("group_vap_col", "vap"),
++        group_targets: Box::leak(data.get("group_targets").and_then(|v| v.as_array())
++            .map(|a| a.iter().map(|x| x.as_f64().unwrap()).collect::<Vec<f64>>()).unwrap_or_default().into_boxed_slice()),
++        group_spread: f("group_spread", 0.002),
 +        power_tie: f("power_tie", 0.0),
 +    })
 +}
@@ -367,6 +394,10 @@ index 0000000..7f46dae
 +    }
 +    if let Some(c) = data.get("landmass_col").and_then(|v| v.as_str()) {
 +        cols.push(c.to_string());
++    }
++    if let Some(a) = data.get("group_cols").and_then(|v| v.as_array()) {
++        cols.extend(a.iter().map(|x| x.as_str().unwrap().to_string()));
++        cols.push(data.get("group_vap_col").and_then(|v| v.as_str()).unwrap_or("vap").to_string());
 +    }
 +    cols
 +}
@@ -394,6 +425,12 @@ index 0000000..7f46dae
 +    if let Some(c) = p.landmass_col {
 +        graph.cache_int_col(c);
 +    }
++    if !p.group_cols.is_empty() {
++        for c in p.group_cols.iter() {
++            graph.cache_float_col(c);
++        }
++        graph.cache_float_col(p.group_vap_col);
++    }
 +    let shared = graph
 +        .edge_attr
 +        .get(p.shared_perim_col)
@@ -413,6 +450,11 @@ index 0000000..7f46dae
 +    /// The last proposal scored on this thread and its computed summaries, so that applying the
 +    /// same proposal right after scoring it does not recompute them.
 +    static LAST: RefCell<Option<(usize, usize, Vec<usize>, Vec<usize>, Proposed)>> = RefCell::new(None);
++    /// Power goal: the per-swing totals (mu, var) of the plan being scored, set around one score call so the power
++    /// term reads them instead of redoing every district (None: computed from the shares, as before).
++    static POWER_TOTALS: RefCell<Option<(Vec<f64>, Vec<f64>)>> = RefCell::new(None);
++    /// Minority goal: the per-group soft majority counts of the plan being scored, set around one score call.
++    static GROUP_COUNTS: RefCell<Option<Vec<f64>>> = RefCell::new(None);
 +    /// (visited stamp per node, current id) for counting a district's land pieces.
 +    static VISIT: RefCell<(Vec<u32>, u32)> = RefCell::new((Vec::new(), 0));
 +    /// Every node's incident edges in both directions, (neighbor, edge index), built once per graph: `graph.edges`
@@ -593,6 +635,11 @@ index 0000000..7f46dae
 +            adj: if needs_adj(p) { vec![0; k * k] } else { vec![] },
 +            pop: vec![0.0; k],
 +            ideal: graph.pops.iter().map(|&x| x as f64).sum::<f64>() / k as f64,
++            pw_mu: vec![],
++            pw_var: vec![],
++            pw_steps: 0,
++            grp: vec![],
++            grp_cnt: vec![],
 +        };
 +        for (dist, nodes) in partition.dist_nodes.iter().enumerate() {
 +            let (d, r, a, pr, counts, pieces, row, dp) = district_summary(p, graph, nodes, nc, &partition.assignments, k, None);
@@ -616,7 +663,17 @@ index 0000000..7f46dae
 +        }
 +        st.splits = st.present.iter().map(|&x| (x as i64 - 1).max(0)).sum();
 +        st.crossings = st.pieces.iter().map(|&x| x - 1).sum();
-+        st.score = score(p, &st.dem, &st.rep, &st.area, &st.perim, &st.adj, &st.pop, st.ideal, st.splits, st.crossings);
++        power_refresh(p, &mut st);
++        if matches!(p.goal, ManderGoal::Minority) {
++            st.grp = partition.dist_nodes.iter().map(|nodes| group_sums(p, graph, nodes)).collect();
++            st.grp_cnt = vec![0.0; p.group_cols.len()];
++            for d in 0..k {
++                group_add(p, &mut st.grp_cnt, &st.grp[d], 1.0);
++            }
++        }
++        st.score = with_group_counts(&st.grp_cnt, || with_power_totals(p, &st.pw_mu, &st.pw_var, || {
++            score(p, &st.dem, &st.rep, &st.area, &st.perim, &st.adj, &st.pop, st.ideal, st.splits, st.crossings)
++        }));
 +        st
 +    }
 +}
@@ -666,7 +723,24 @@ index 0000000..7f46dae
 +        if i == al { pr.a.6[j] } else if i == bl { pr.b.6[j] } else if j == al { pr.a.6[i] } else if j == bl { pr.b.6[i] } else { st.adj[i * k + j] }
 +    };
 +    let popf = |d: usize| -> f64 { if d == al { pr.a.7 } else if d == bl { pr.b.7 } else { st.pop[d] } };
-+    let value = score_with(p, k, get, &adj, &popf, st.ideal, pr.splits, pr.crossings);
++    let cnt = if st.grp_cnt.is_empty() { vec![] } else {
++        let mut c = st.grp_cnt.clone();
++        group_add(p, &mut c, &st.grp[al], -1.0);
++        group_add(p, &mut c, &st.grp[bl], -1.0);
++        group_add(p, &mut c, &group_sums(p, graph, &prop.a_nodes), 1.0);
++        group_add(p, &mut c, &group_sums(p, graph, &prop.b_nodes), 1.0);
++        c
++    };
++    let value = if !cnt.is_empty() {
++        with_group_counts(&cnt, || score_with(p, k, get, &adj, &popf, st.ideal, pr.splits, pr.crossings))
++    } else if st.pw_mu.is_empty() {
++        score_with(p, k, get, &adj, &popf, st.ideal, pr.splits, pr.crossings)
++    } else {
++        let (mut mu, mut var) = (st.pw_mu.clone(), st.pw_var.clone());
++        power_delta(p, &mut mu, &mut var, &[(st.dem[al], st.rep[al]), (st.dem[bl], st.rep[bl])],
++                    &[(pr.a.0, pr.a.1), (pr.b.0, pr.b.1)]);
++        with_power_totals(p, &mu, &var, || score_with(p, k, get, &adj, &popf, st.ideal, pr.splits, pr.crossings))
++    };
 +    LAST.with(|cell| {
 +        *cell.borrow_mut() = Some((prop.a_label, prop.b_label, prop.a_nodes.clone(), prop.b_nodes.clone(), pr));
 +    });
@@ -713,6 +787,13 @@ index 0000000..7f46dae
 +            }
 +        }
 +    }
++    if !st.pw_mu.is_empty() {
++        let old = [(st.dem[prop.a_label], st.rep[prop.a_label]), (st.dem[prop.b_label], st.rep[prop.b_label])];
++        let (mut mu, mut var) = (std::mem::take(&mut st.pw_mu), std::mem::take(&mut st.pw_var));
++        power_delta(p, &mut mu, &mut var, &old, &[(pr.a.0, pr.a.1), (pr.b.0, pr.b.1)]);
++        st.pw_mu = mu;
++        st.pw_var = var;
++    }
 +    for (label, s) in [(prop.a_label, pr.a), (prop.b_label, pr.b)] {
 +        st.dem[label] = s.0;
 +        st.rep[label] = s.1;
@@ -724,9 +805,28 @@ index 0000000..7f46dae
 +            st.county_counts[label] = s.4;
 +        }
 +    }
++    if !st.grp_cnt.is_empty() {
++        let (ga, gb) = (group_sums(p, graph, &prop.a_nodes), group_sums(p, graph, &prop.b_nodes));
++        let mut c = std::mem::take(&mut st.grp_cnt);
++        group_add(p, &mut c, &st.grp[prop.a_label], -1.0);
++        group_add(p, &mut c, &st.grp[prop.b_label], -1.0);
++        group_add(p, &mut c, &ga, 1.0);
++        group_add(p, &mut c, &gb, 1.0);
++        st.grp[prop.a_label] = ga;
++        st.grp[prop.b_label] = gb;
++        st.grp_cnt = c;
++    }
 +    st.splits = pr.splits;
 +    st.crossings = pr.crossings;
-+    st.score = score(p, &st.dem, &st.rep, &st.area, &st.perim, &st.adj, &st.pop, st.ideal, st.splits, st.crossings);
++    if !st.pw_mu.is_empty() {
++        st.pw_steps += 1;
++        if st.pw_steps >= POWER_REFRESH {
++            power_refresh(p, st); // (sums kept by adding and subtracting drift slowly: redone in full now and then)
++        }
++    }
++    st.score = with_group_counts(&st.grp_cnt, || with_power_totals(p, &st.pw_mu, &st.pw_var, || {
++        score(p, &st.dem, &st.rep, &st.area, &st.perim, &st.adj, &st.pop, st.ideal, st.splits, st.crossings)
++    }));
 +}
 +
 +pub(super) fn full_score(p: &ManderParams, graph: &Graph, partition: &Partition) -> f64 {
@@ -827,7 +927,7 @@ index 0000000..7f46dae
 +                if t > 0.5 {
 +                    // safety: every seat won, by its overall margin over 50% (capped at margin + safety_cap)
 +                    won_any += 1.0;
-+                    safety_sum += ((t - 0.5) / (p.margin + p.safety_cap)).min(1.0).sqrt();
++                    safety_sum += ((t - 0.5) / (p.margin + p.safety_cap)).sqrt(); // (uncapped: user, 2026-12-21)
 +                }
 +                if t > thr {
 +                    wins += 1.0;
@@ -872,7 +972,7 @@ index 0000000..7f46dae
 +                0.95 * shares.iter().map(|&s| norm_cdf(((if p.target_rep { 1.0 - s } else { s }) - thr) / SEAT_SPREAD)).sum::<f64>()
 +                    + 0.025 * won_any
 +                    + 0.025 * shares.iter().map(|&s| { let t = if p.target_rep { 1.0 - s } else { s };
-+                        if t > 0.5 { ((t - 0.5) / 0.1).min(1.0).sqrt() } else { 0.0 } }).sum::<f64>()
++                        if t > 0.5 { ((t - 0.5) / 0.1).sqrt() } else { 0.0 } }).sum::<f64>()
 +            } else {
 +                wins
 +            };
@@ -963,7 +1063,11 @@ index 0000000..7f46dae
 +            }
 +        }
 +        ManderGoal::Compact => pp_mean,
-+        ManderGoal::Power => power_value(p, &shares).0,
++        ManderGoal::Minority => GROUP_COUNTS.with(|c| c.borrow().as_ref().map(|cnt| {
++            -cnt.iter().zip(p.group_targets.iter()).map(|(n, t)| (n - t).abs()).sum::<f64>()
++        })).expect("minority goal scored without group counts"),
++        ManderGoal::Power => POWER_TOTALS.with(|c| c.borrow().as_ref().map(|(mu, var)| power_from_totals(p, mu, var, k).0))
++            .unwrap_or_else(|| power_value(p, &shares).0),
 +        ManderGoal::Typical => {
 +            let mut sorted = shares.clone();
 +            sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
@@ -1177,18 +1281,107 @@ index 0000000..7f46dae
 +/// Phi((t_i - 0.5 + s) / power_sd) (t: the target party's share); the number held is approximated as normal (mean and
 +/// variance of the independent district outcomes, continuity correction) to get P(at least k held) per threshold.
 +pub(crate) fn power_value(p: &ManderParams, shares: &[f64]) -> (f64, f64) {
-+    let t: Vec<f64> = shares.iter().map(|&s| if p.target_rep { 1.0 - s } else { s }).collect();
-+    let k = t.len() as f64;
++    let (mut mu, mut var) = (vec![0.0; p.power_swings.len()], vec![0.0; p.power_swings.len()]);
++    for &s in shares {
++        power_add(p, &mut mu, &mut var, s, 1.0);
++    }
++    power_from_totals(p, &mu, &var, shares.len())
++}
++
++/// District share s (Democratic) added to (sign 1) or taken from (sign -1) the per-swing totals.
++fn power_add(p: &ManderParams, mu: &mut [f64], var: &mut [f64], s: f64, sign: f64) {
++    let x = if p.target_rep { 1.0 - s } else { s };
++    for (j, &sw) in p.power_swings.iter().enumerate() {
++        let q = norm_cdf((x - 0.5 + sw) / p.power_sd);
++        mu[j] += sign * q;
++        var[j] += sign * q * (1.0 - q);
++    }
++}
++
++fn share_of(dr: (f64, f64)) -> f64 {
++    if dr.0 + dr.1 > 0.0 { dr.0 / (dr.0 + dr.1) } else { 0.5 }
++}
++
++/// Two districts redrawn: their old terms out, their new terms in.
++fn power_delta(p: &ManderParams, mu: &mut [f64], var: &mut [f64], old: &[(f64, f64); 2], new: &[(f64, f64); 2]) {
++    for &o in old {
++        power_add(p, mu, var, share_of(o), -1.0);
++    }
++    for &n in new {
++        power_add(p, mu, var, share_of(n), 1.0);
++    }
++}
++
++/// The per-swing totals redone from every district (power goal only).
++fn power_refresh(p: &ManderParams, st: &mut ManderState) {
++    st.pw_steps = 0;
++    if !matches!(p.goal, ManderGoal::Power) {
++        return;
++    }
++    let (mut mu, mut var) = (vec![0.0; p.power_swings.len()], vec![0.0; p.power_swings.len()]);
++    for d in 0..st.dem.len() {
++        power_add(p, &mut mu, &mut var, share_of((st.dem[d], st.rep[d])), 1.0);
++    }
++    st.pw_mu = mu;
++    st.pw_var = var;
++}
++
++/// Runs f with the power term reading these totals (no-op wrapper when there are none).
++fn with_power_totals<R>(_p: &ManderParams, mu: &[f64], var: &[f64], f: impl FnOnce() -> R) -> R {
++    if mu.is_empty() {
++        return f();
++    }
++    POWER_TOTALS.with(|c| *c.borrow_mut() = Some((mu.to_vec(), var.to_vec())));
++    let r = f();
++    POWER_TOTALS.with(|c| *c.borrow_mut() = None);
++    r
++}
++
++/// A district's [voting-age population, each group's voting-age population] (minority goal).
++fn group_sums(p: &ManderParams, graph: &Graph, nodes: &[usize]) -> Vec<f64> {
++    let mut out = vec![0.0; p.group_cols.len() + 1];
++    let vap = &graph.float_attr[p.group_vap_col];
++    for &v in nodes {
++        out[0] += vap[v];
++    }
++    for (g, c) in p.group_cols.iter().enumerate() {
++        let col = &graph.float_attr[*c];
++        for &v in nodes {
++            out[g + 1] += col[v];
++        }
++    }
++    out
++}
++
++/// A district's soft majority counts added to (sign 1) or taken from (sign -1) the per-group totals.
++fn group_add(p: &ManderParams, cnt: &mut [f64], sums: &[f64], sign: f64) {
++    if sums[0] <= 0.0 {
++        return;
++    }
++    for g in 0..cnt.len() {
++        cnt[g] += sign * norm_cdf((sums[g + 1] / sums[0] - 0.5) / p.group_spread);
++    }
++}
++
++/// Runs f with the minority term reading these counts (no-op wrapper when there are none).
++fn with_group_counts<R>(cnt: &[f64], f: impl FnOnce() -> R) -> R {
++    if cnt.is_empty() {
++        return f();
++    }
++    GROUP_COUNTS.with(|c| *c.borrow_mut() = Some(cnt.to_vec()));
++    let r = f();
++    GROUP_COUNTS.with(|c| *c.borrow_mut() = None);
++    r
++}
++
++/// The power score from the per-swing totals: (score, expected seats).
++fn power_from_totals(p: &ManderParams, mus: &[f64], vars: &[f64], k: usize) -> (f64, f64) {
++    let k = k as f64;
 +    let n = p.power_swings.len().max(1) as f64;
 +    let mut prob = [0.0f64; 3];
 +    let mut exp_seats = 0.0;
-+    for &sw in p.power_swings.iter() {
-+        let (mut mu, mut var) = (0.0, 0.0);
-+        for &x in &t {
-+            let q = norm_cdf((x - 0.5 + sw) / p.power_sd);
-+            mu += q;
-+            var += q * (1.0 - q);
-+        }
++    for (&mu, &var) in mus.iter().zip(vars) {
++        let var = var.max(0.0);
 +        exp_seats += mu;
 +        let sd = var.sqrt().max(1e-9);
 +        for j in 0..3 {

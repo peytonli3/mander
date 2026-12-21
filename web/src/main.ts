@@ -23,7 +23,7 @@ import { DistrictFocus } from "./focus";
 import type { NatSetting, NatYear, SeatRow } from "./national";
 import { COUNTY_KINDS, OPT_KINDS, POWER_MARGIN, choiceLabel, findPlan, findPlans, floorLevels, forgetOptimized, gerryEntry, loadOptimized, optAssignment } from "./optimized";
 import type { OptChoice, OptEntry, Optimized } from "./optimized";
-import { DEFAULT_TIDY, compareKeys, landPartsByDistrict, evaluatePlan, gerryKey, makeContext, median, percentileOf, reachCount, winProb } from "./metrics";
+import { DEFAULT_TIDY, compareKeys, landPartsByDistrict, evaluatePlan, gerryKey, makeContext, median, percentileOf, winProb } from "./metrics";
 import type { GerryKey, PlanContext, PlanResult, TidyWeights } from "./metrics";
 import { DISTRICT_PALETTE, Drawing, UNASSIGNED_COLOR, adjacency, colorDistricts, decodePlan, encodePlan } from "./draw";
 import type { Adjacency, PlanFile } from "./draw";
@@ -659,7 +659,7 @@ function natControls(): string {
     <select data-nat="level" aria-label="Compactness">
       ${["No compactness limit", "≥ 40% compact", "≥ 60% compact", "≥ 80% compact"].map((l, i) => opt(String(i), l, s.level === i)).join("")}
     </select>` : ""}
-    ${s.plan === "optimized" ? `<label class="nat-county"><input type="checkbox" data-nat="county"${s.county ? " checked" : ""}> Keep counties mostly whole</label>` : ""}
+    ${s.plan === "optimized" && s.kind !== "fewest_splits" ? `<label class="nat-county"><input type="checkbox" data-nat="county"${s.county ? " checked" : ""}> Keep counties mostly whole</label>` : ""}
     ${s.plan === "optimized" ? `<div class="muted nat-basis">Every optimized map is chosen on the 2024 presidential results, whatever is shown.</div>` : ""}
   </div>`;
 }
@@ -1276,15 +1276,13 @@ function wireControls() {
     c.alt = Math.max(0, Math.min(n - 1, c.alt + Number(b.dataset.step)));
     refreshPlan();
   });
-  for (const b of document.querySelectorAll<HTMLButtonElement>("#county-buttons button")) {
-    b.addEventListener("click", () => {
-      const c = optChoice[view];
-      c.county = b.dataset.county === "1";
-      c.alt = 0;
-      if (optimized) c.floorIndex = Math.min(c.floorIndex, floorLevels(optimized, c.county).length - 1);
-      refreshPlan();
-    });
-  }
+  $("county-box").addEventListener("change", (e) => {  // (a checkbox, as in the national view: user, 2026-12-21)
+    const c = optChoice[view];
+    c.county = (e.target as HTMLInputElement).checked;
+    c.alt = 0;
+    if (optimized) c.floorIndex = Math.min(c.floorIndex, floorLevels(optimized, c.county).length - 1);
+    refreshPlan();
+  });
   // "i" bubbles: show their tip in the shared tooltip on hover or keyboard focus
   const showInfo = (el: HTMLElement) => {
     const r = el.getBoundingClientRect();
@@ -1474,7 +1472,7 @@ function setView(v: View) {
       })
       .catch((err) => {
         console.error(err);
-        $("metrics-info").textContent = ` (could not load random plans: ${err})`;
+        console.warn(`could not load random plans: ${err}`);
       });
     getOpt();
     getEns();
@@ -1777,6 +1775,10 @@ function describeOpt(e: OptEntry): string {
       return "the most compact plan found within the county-split limit";
     case "fewest_splits":
       return "fewest county splits found, then most compact";
+    case "minority":
+      return "each racial or ethnic group's majority districts (over half the voting-age population) as close as " +
+        "possible to its share of the state's adults times the seats, with compactness of at least " +
+        `${(e.pp_floor ?? 0).toFixed(3)} required`;
   }
 }
 
@@ -1849,8 +1851,9 @@ function renderPlanSection() {
     }
   }
   renderSeatHero(ch.seats);
+  renderGroupLine(ch.seats);
   renderMetricsTable(plans);
-  renderServedNote();
+  renderServedNote();  // TEMPORARY (user, 2026-12-21: creation time shown for now; remove when asked)
   if (!ensemble || !st) {
     $("ensemble-box").hidden = true;
     $("hist-bottom").hidden = true;
@@ -1943,12 +1946,9 @@ function renderMetricsTable(plans: PlanRow[]) {
       <tbody>${rows}</tbody>
     </table>`;
 
-  const metricsTip = "At the 2024 result. Hover a row for its definition. Small numbers: percentile among random plans " +
-    "(compactness: share of the most compact map found).";
-  $("metrics-info").innerHTML = info(metricsTip, "About the metrics");
 }
 
-/** Developer mode only: when the optimized map on screen first went on the site. */
+/** TEMPORARY (user, 2026-12-21): when the optimized map on screen first went on the site. */
 function renderServedNote() {
   const el = $("served-note");
   const e = !drawing && planMode[view] === "optimized" && optimized && optIndex >= 0
@@ -1958,6 +1958,31 @@ function renderServedNote() {
     el.textContent = `Created ${new Date(e.served_since).toLocaleString(undefined,
       { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`;
   }
+}
+
+/** Majority districts per group and each group's proportional target (states with the minority representation setting;
+ *  user, 2026-12-21): for every map shown, enacted and random included. */
+function renderGroupLine(seats: number) {
+  const el = $("group-line");
+  const assign = currentAssignment();
+  const on = !!demo && !!assign && !!optimized?.meta.plans.some((e) => (e.kind as string).startsWith("minority"));
+  el.hidden = !on;
+  if (!on) return;
+  const d = demo!, s = districtShares(d, assign!, seats);
+  let vap = 0;
+  for (const x of d.vap) vap += x;
+  const parts: string[] = [];
+  for (const g of ["hisp", "black", "asian", "native", "pacific", "white"] as Group[]) {
+    let tot = 0;
+    for (const x of d[g as "hisp"]) tot += x;
+    const target = Math.round((tot / vap) * seats);
+    let n = 0;
+    for (let k = 1; k <= seats; k++) if (s[g][k] > 0.5) n++;
+    if (n || target) parts.push(`${g === "white" ? "White" : GROUP_LABELS[g]} ${n} (target ${target})`);
+  }
+  el.innerHTML = `Majority districts: ${parts.join(" · ")} ${info("Districts where a group is over half the voting-age " +
+    "population, and its share of the state's adults times the seats, rounded. Voting-age population, not citizens.",
+    "About majority districts")}`;
 }
 
 /** Big Democratic vs Republican seat numbers for the plan on the map (at the current swing). */
@@ -1972,15 +1997,6 @@ function renderSeatHero(seats: number) {
     r = 0;
     for (let k = 1; k <= seats; k++) if (result.votes[k] > 0 && !(result.share[k] > 0.5)) r++;
   }
-  const empty = seats - d - r;
-  const shownOpt = !drawing && planMode[view] === "optimized" && optimized && optIndex >= 0 ? optimized.meta.plans[optIndex] : null;
-  const credit = !SHOW_CREDITS ? "" : shownOpt?.author ? ` · drawn by ${shownOpt.author}` : shownOpt?.based_on ? ` · based on a map by ${shownOpt.based_on}` : "";
-  const which = drawing ? `Your plan${empty ? ` · ${empty} district${empty > 1 ? "s" : ""} not drawn yet` : ""}`
-    : planMode[view] === "ensemble" && ensembleIndex >= 0 ? `Random plan #${ensembleIndex + 1}`
-    : planMode[view] === "optimized" && optIndex >= 0 ? `Optimized: ${choiceLabel(optChoice[view])}` : showsBefore(view) ? `${beforeYears(view)} map` : "Enacted plan";
-  const race = electionId === BASE_ELECTION ? "2024 presidential result"
-    : `${electionList.find((e) => e.id === electionId)?.label ?? electionId} result`;
-  const at = swing === 0 ? race : `${race}, ${$("swing-label").textContent}`;
   // expected seats: each district's win chance at the shown swing, summed
   let expD = 0, nv = 0;
   for (let k = 1; k <= seats; k++) if (result.votes[k] > 0) { expD += winProb(result.share[k]); nv++; }
@@ -1997,7 +2013,7 @@ function renderSeatHero(seats: number) {
       ${r ? `<span style="width:${100 - dw}%;background:${REP}"></span>` : ""}
       <i class="majority" style="left:50%"></i>
     </div>
-    <div class="hero-caption">${esc(which)}${esc(credit)} · ${esc(at)}</div>` +
+    ` +
     districtOrderSvg(Array.from({ length: seats }, (_, k) => (result!.votes[k + 1] > 0 ? result!.share[k + 1] : NaN)), currentRanges());
 }
 
@@ -2029,6 +2045,7 @@ function wireDistrictOrder() {
     if (!t || !result || !assign) { hideTooltip(); if (map) clearHover(); return; }
     const d = Number(t.dataset.d), r = Number(t.dataset.r), rg = currentRanges();
     const share = result.share[d], seats = data.enacted[view].seats;
+    markOrder(d);
     if (map) {
       setHighlight(districtEdges.get(d) ?? []);
       setLit(`list${d}:${planKeyForList()}`, () => {
@@ -2081,6 +2098,8 @@ function renderOptimizedControls(show: boolean) {
       const t = k === "gerry_rep" ? "rep" : "dem";
       b.disabled = !meta.plans.some((e) => (e.kind === "gerrymander" || e.kind === "power") && e.target === t); // (statehouses: power maps only)
       b.title = b.disabled ? `No map was found for ${t === "rep" ? "Republicans" : "Democrats"} here, not even one coming close to a seat` : "";
+    } else if (k === "minority") {  // (pilot states only: hidden elsewhere)
+      b.hidden = !meta.plans.some((e) => (e.kind as string).startsWith("minority"));
     } else if (k === "fewest_splits") {  // (maps picked before 2026-12-18 have none: hidden)
       b.hidden = !meta.plans.some((e) => e.kind === "fewest_splits");
     } else if (k === "typical" || k === "symmetric") {  // (states optimized before these maps existed: none yet)
@@ -2105,6 +2124,7 @@ function renderOptimizedControls(show: boolean) {
   $("pp-floor-max").textContent = `${compactPct(levels[levels.length - 1], c.county)}% compact`;
   const margins = new Set(meta.plans.filter((e) => e.kind === "gerrymander").map((e) => e.margin ?? 0));
   if (meta.plans.some((e) => e.kind === "power")) margins.add(POWER_MARGIN); // (trial: power gerrymanders)
+  $("margin-section").hidden = margins.size === 1 && margins.has(POWER_MARGIN); // (statehouses: power maps only, nothing to choose; user, 2026-12-21)
   // margins at which no map wins this party a single seat at the current compactness floor and county setting
   // (e.g. R +20 in Maine, or D +20 at the strictest floor): greyed out
   // In reach is never greyed out while it has a map: with no seat winnable at all (e.g. Democrats in West Virginia)
@@ -2131,12 +2151,8 @@ function renderOptimizedControls(show: boolean) {
       `points with these compactness and county settings` : "";
     b.setAttribute("aria-checked", String(m === c.margin));
   }
-  for (const b of document.querySelectorAll<HTMLButtonElement>("#county-buttons button")) {
-    b.setAttribute("aria-checked", String((b.dataset.county === "1") === c.county));
-    if (b.dataset.county === "1") {
-      b.title = countyLimitText(meta);
-    }
-  }
+  ($("county-box") as HTMLInputElement).checked = c.county;
+  $("county-label").title = countyLimitText(meta);
   const cn = $("county-note");
   cn.hidden = !(gerry && c.county);
   cn.textContent = countyLimitText(meta);
@@ -2153,38 +2169,8 @@ function renderOptimizedControls(show: boolean) {
       `supermajority that overrides a veto (${nSup}) and keeping ${other === "R" ? "Republicans" : "Democrats"} short of ` +
       `theirs (${nBlock} seats blocks it), plus compactness, as the other seat settings do. ` +
       `The displayed map is the best found so far, not a proven optimum.`, "About power maps")}`;
-  } else if (gerry && e) {
-    const bound = Object.entries(meta.vote_bound[c.target]).find(([k]) => Math.abs(Number(k) - c.margin) < 1e-9)?.[1] ?? "?";
-    const today = c.target === "rep" ? meta.seats - e.dem_seats : e.dem_seats;
-    const party = c.target === "rep" ? "R" : "D";
-    // In reach: the expected-seat count itself, unrounded (the ranking rounds it to whole seats)
-    const expected = c.margin !== 0 && optimized ? reachCount(ctx, optAssignment(optimized, optIndex), meta.seats, c.target, c.margin) : 0;
-    const fmtB = (b: number) => (c.margin !== 0 && !Number.isInteger(b) ? b.toFixed(2) : String(b));
-    const year = `${Math.round(Math.abs(c.margin) * 200)}-point ${c.margin < 0 ? "better" : "worse"} year`;
-    // +5..+20: districts won by at least that many points, counted whole (user, 2026-12-14: one won by 9.9 doesn't
-    // count toward "won by 10+"; display only -- the ranking still uses its seat curve)
-    let past = 0;
-    if (c.margin > 0 && optimized) {
-      const r = evaluatePlan(ctx, optAssignment(optimized, optIndex), meta.seats, shares0);
-      for (let d = 1; d <= meta.seats; d++) {
-        const t = c.target === "dem" ? r.share[d] : 1 - r.share[d];
-        if (t >= 0.5 + c.margin) past++;
-      }
-    }
-    const shownN = c.margin < 0 ? expected : c.margin > 0 ? past : e.wins ?? 0;
-    line = (c.margin < 0
-      ? (expected < 0.005 && today === 0
-        ? `No ${party} seat within reach even in a ${year}: the map where ${party === "R" ? "Republicans" : "Democrats"} come closest`
-        : `${expected.toFixed(2)} ${party} seats expected in a ${year}`)
-      : c.margin > 0 ? `${past} ${party} seats won by ${Math.round(c.margin * 200)}+ points`
-      : `${e.wins} ${party} seats${byMargin(c.margin)}`) +
-      (typeof bound === "number" ? `, ${bound > shownN + 1e-9 ? `upper limit ${c.margin > 0 ? Math.floor(bound) : fmtB(bound)}` : "at the upper limit"} ${info(
-        `An upper limit from the precinct votes alone, as if district shapes didn't matter: the party's best ` +
-        `precincts grouped into equal-population districts. No map can beat it, but the real best may fall short of ` +
-        `it, since real districts must be contiguous and can't all take the best precincts. The displayed map is the ` +
-        `best found so far, not a proven optimum.`, "About the upper limit")}` : "");
-  }
-  if (!gerry) tip += "The displayed map is the best found so far, not a proven optimum.";
+  }  // (gerrymanders: no seats / upper-limit line, user 2026-12-21)
+  tip += "The displayed map is the best found so far, not a proven optimum.";
   const alts = findPlans(optimized, c);
   let step = "";
   if (alts.length > 1) {
@@ -2361,6 +2347,7 @@ function onHover(e: MapLayerMouseEvent) {
     const box = $("map").getBoundingClientRect(), x = box.left + e.point.x, y = box.top + e.point.y;
     const key = `${listPlanSerial}|${d}`;
     if (key === tipKey && litKey === `d${d}` && !$("tooltip").hidden) { placeTooltip(x, y); return; } // (the same district: only moved)
+    markOrder(d);
     setHighlight(districtEdges.get(d) ?? []);
     setHoverPrecinct(null);
     setLit(`d${d}`, () => {
@@ -2437,7 +2424,15 @@ function hideTooltip() {
   $("tooltip").hidden = true;
 }
 
+/** The district hovered on the map (or in the chart) marked in the ordered chart (user, 2026-12-21). */
+function markOrder(d: number | null) {
+  for (const el of $("seat-hero").querySelectorAll(".do .on")) el.classList.remove("on");
+  if (d === null) return;
+  for (const el of $("seat-hero").querySelectorAll(`.do [data-d="${d}"]`)) el.classList.add("on");
+}
+
 function clearHover() {
+  markOrder(null);
   hideTooltip();
   setHighlight(drawing && selDistrict ? districtEdges.get(selDistrict) ?? [] : []);
   setHoverPrecinct(null);

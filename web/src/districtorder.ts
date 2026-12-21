@@ -95,13 +95,11 @@ export function districtOrderSvg(shares: number[], ranges: RankRanges | null): s
     ds.forEach((_, r) => out.push(`<line x1="${x(r) - w / 2}" x2="${x(r) + w / 2}" y1="${y(rg.mid[r])}" y2="${y(rg.mid[r])}" stroke="#8a8a8a" stroke-width="1.5"/>`));
   }
   const R = Math.max(1.1, Math.min(4.5, step * 0.36));
-  ds.forEach((c, r) => out.push(`<circle cx="${x(r)}" cy="${y(c.s)}" r="${R}" fill="${shareColor(c.s)}" stroke="${c.s > 0.5 ? DEM : REP}" stroke-width="${R > 2.5 ? 1.2 : R > 1.5 ? 0.7 : 0}"/>`));
+  ds.forEach((c, r) => out.push(`<circle data-d="${c.d}" cx="${x(r)}" cy="${y(c.s)}" r="${R}" fill="${shareColor(c.s)}" stroke="${c.s > 0.5 ? DEM : REP}" stroke-width="${R > 2.5 ? 1.2 : R > 1.5 ? 0.7 : 0}"/>`));
   ds.forEach((c, r) => out.push(`<rect class="hit" x="${left + r * step}" y="0" width="${step}" height="${H}" fill="transparent" data-d="${c.d}" data-r="${r}"/>`));
   const dem = ds.filter((c) => c.s > 0.5).length;
   return `<div class="do">
-    <div class="mh-h">Districts in order: winning margin</div>
     <svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Districts from most Republican to most Democratic: ${ds.length - dem} Republican, ${dem} Democratic">${out.join("")}</svg>
     <div class="mh-axis"><span>Most Republican</span><span>Most Democratic</span></div>
-    ${rg ? `<div class="do-key"><i></i>Middle 90% of random plans, with the median</div>` : ""}
   </div>`;
 }

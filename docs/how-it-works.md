@@ -1,19 +1,32 @@
 # Methodology
 
-This site draws congressional maps for every state: fair maps, gerrymanders, and random maps to compare them with.
-This page lists the data, the rules every map follows, and the exact scoring and selection rules for every setting.
+## How it fits together
+
+- **One set of building blocks.** Each state is rebuilt from Census blocks into precincts with 2024 presidential
+  votes. Every map, enacted, random or optimized, is made of these precincts and judged on the same votes.
+- **Random maps are the baseline.** A thousand maps per chamber, drawn with no goal but equal population and
+  contiguity, show what a state's geography produces on its own. Compactness, the gerrymander grade and "unusual"
+  all mean relative to them.
+- **Optimized maps show the extremes.** For each goal (fair settings, and gerrymanders for each party at each margin
+  and compactness level) the site shows the best map found. How a map was found doesn't matter: every map on file
+  competes for every setting it qualifies for, and the best one is shown.
+- **Best found, not proven best.** Each gerrymander setting has an upper limit, the most seats the votes
+  allow if shapes didn't matter, so the gap between a map and what's possible is visible.
+- **Enacted maps are measured against both.** The random maps show where an enacted map sits among neutral ones; the
+  optimized maps show how far it is from the most a party could get.
+- **One election.** Every map is found and scored on the 2024 presidential vote. Other elections are shown on the
+  same maps but never used to choose them.
 
 ## Data
 
 - **Votes:** 2024 presidential results: each precinct's official count split over its Census blocks by voting-age
   population outside prisons (Redistricting Data Hub), then added up by map unit; California, DC and Louisiana use precinct results.
   Partisan figures use the two-party share, Harris ÷ (Harris +
-  Trump). Margins are in points of margin: D+2 means a 51–49 two-party split. Every map is found and chosen on 2024
-  alone. Other elections only recolor the map.
+  Trump). Margins are in points of margin: D+2 means a 51–49 two-party split. Every map is found and optimized based on 2024 Presidential results
+  only
 - **Population:** 2020 Census, by block.
-- **Precincts:** each precinct is rebuilt from the Census blocks inside it. A separate piece of a precinct where
-  people live becomes a unit of its own, with its exact population and the precinct's votes shared by population.
-- **Water** belongs to the precincts around it:
+- **Precincts:** each precinct is rebuilt from the Census blocks inside it. Discontiguous precincts are split into separate units, with votes approximated by population.
+- **Water** is divided among precincts as follow:
   - **Open water:**
     - water joined to the sea;
     - any lake or enclosed water over 200 km² in area and over 5 km wide.
@@ -30,6 +43,12 @@ This page lists the data, the rules every map follows, and the exact scoring and
   line is split along it: exact populations, votes shared by population. Empty slivers across a line join a
   neighboring precinct in that district. Enacted districts are not adjusted. A part cut off under the contiguity
   rules below stays cut off.
+- **Other elections:** results are moved onto the site's precincts through Census blocks by population. Votes
+  reported only for a county or an early-voting site are shared over its precincts with one uniform shift, so totals
+  stay exact.
+- **Race and ethnicity:** each group's share of the voting-age population (2020 Census). People reporting a minority
+  race and white count in that minority, as the Justice Department counts for Voting Rights Act work. Only the
+  minority representation setting uses this data.
 - Sources for each state are on the [sources page](./sources.html).
 
 ## Rules every map follows
@@ -68,7 +87,7 @@ A district is won by the candidate with more of the two-party vote.
   - In reach: 2 points wide.
 - **Seat score:**
   - +5 to +20: 95% × seats past the line + 2.5% × districts won today + 2.5% × their safety (the square root of the
-    margin over 50%, full at 10 points).
+    margin over 50% ÷ 10 points of share, with no cap).
   - In reach: 90% × seats past its line + 7.5% × the district's win chance today (on the 2-point curve) + 2.5% ×
     districts won today.
 - **Shown under the map:** +5 to +20: the districts won by at least that many points, counted whole. In reach: the
@@ -92,13 +111,16 @@ A district is won by the candidate with more of the two-party vote.
 
 - **Any:** seats won first, then the tie-breaker below. It is always worth less than one seat.
 - **Every other setting:** the setting's score plus the tie-breaker, added as one number.
-- **The tie-breaker** sums three terms:
-  - **Compactness:** 3.0 × m × (1 − e^(−c ÷ m)), where c is the map's compactness and m is 50% of the most compact
-    map's compactness.
-  - **Safety** (Any only): 0.1 × the sum over won seats of √((share − 50%) ÷ 10 points of share), with each seat
-    capped at 1.
-  - **Detached pieces:** 0.2 × (1 − pieces ÷ cap). Pieces are the parts of districts joined to the rest only across
-    water, beyond each district's first. The cap is the larger of 30 and 2 × the number of districts.
+- **The tie-breaker** adds up:
+  - **Compactness:** 0 to 1 on the site's 0–100% scale, with each further step counting for less: (1 − e^(−2c)) ÷
+    (1 − e^(−2)), where c is the map's place on the scale.
+  - **Safety** (Any only): the average over won seats of √((share − 50%) ÷ 10 points of share). There is no cap, so
+    safer seats always count for more, by less and less.
+  - **Detached pieces:** 1 − pieces ÷ cap. Pieces are the parts of districts joined to the rest only across water,
+    beyond each district's first. The cap is the larger of 30 and 2 × the number of districts.
+- **Weights:**
+  - Any: safety 3, compactness 1, detached pieces 1.
+  - Every other setting: compactness 0.2 and detached pieces 0.2, in seats.
 
 ## Fair maps
 
@@ -129,7 +151,7 @@ Each fair setting also has a version that keeps counties whole (see below).
       swings, weighted as in Proportional to votes. At the 2024 vote, they are counted on the 0.2-point seat curve.
 - **Most compact:** the most compact map known. It is the best of:
   - compact searches;
-  - weighted Voronoi maps (below);
+  - weighted Voronoi maps: districts grown around centers, with weights set so each has equal population;
   - the BDistricting plan (bdistricting.com, Brian Olson; CC BY-SA 3.0);
   - every other map found, all polished for compactness.
 - **Every map competes:** each fair setting picks from all maps on file that meet its compactness level and county
@@ -140,9 +162,23 @@ Each fair setting also has a version that keeps counties whole (see below).
   - within a score gap of the best: 0.5 for Highly competitive, 0.1 for Proportional to votes, 0.25 for Symmetric
     random map, 0.02 for Most compact.
 
+## Proportional minority representation
+
+Each group's majority districts as close as possible to its share of the state's adults.
+
+- **Groups:** Hispanic, Black, Asian, Native American, Pacific Islander and white.
+- **Majority district:** over half the district's voting-age population, the test courts use for whether a Voting
+  Rights Act district can be drawn. Voting-age population, not citizens, so Hispanic voting strength is overstated
+  where many adults aren't citizens.
+- **Target:** the group's share of the state's adults × the seats, rounded to whole districts.
+- **Score:** minus the sum over groups of |majority districts − target|. Each district counts on the seat curve (0.2
+  points wide) around 50%. Going past a target costs as much as falling short.
+- Like the fair maps: at least 40% compact, a county version, alternatives within 0.1 of the best.
+- The Voting Rights Act doesn't require proportional representation; this setting shows how close geography allows.
+
 ## Gerrymanders
 
-- For each party, margin setting and compactness level, the map with the best seat score (seats in Any), then the
+- U.S. House maps: for each party, margin setting and compactness level, the map with the best seat score (seats in Any), then the
   tie-breaker.
 - **Alternatives:**
   - Up to 5 clearly different maps: same seats, tie-breaker within 0.25 of the best, at least 85% of its compactness,
@@ -161,83 +197,47 @@ Each fair setting also has a version that keeps counties whole (see below).
   limit.
 - A county divided among n districts counts as n − 1 splits.
 
-## Searching for maps
+## Random maps
 
-- **Random maps:** 1,000 per state from ReCom, run as 16 independent chains: merge two neighboring districts and
-  re-split them along a random spanning tree. Only population and contiguity are enforced.
-- **Optimized maps:** ReCom "short bursts", runs of 10 steps from the best map so far, keeping improvements. They
-  start from random maps, the enacted map, the best maps on file and submitted maps.
-- **Weighted Voronoi starts** for compact maps:
-  1. Centers are spread over the state, and each precinct goes to its nearest center after a weight per district.
-  2. The weights are set by optimal transport so every district gets equal population.
-  3. Centers move to their district's population center, and the process repeats.
+- 1,000 per chamber, from ReCom: merge two neighboring districts and re-split them along a random spanning tree.
+  Only population and contiguity are enforced.
+- They are ordered by Democratic seats at the 2024 result, ties by how safe the seats are, then by the districts'
+  Democratic shares. The map shown first is the median.
 
-  A county version builds the cells from whole counties.
-- **Scheduler:** rounds of short tries. Settings further from their upper limit, or that improved recently, get more
-  tries. A try starts from one of:
-  - the setting's own map;
-  - a neighboring setting's map;
-  - a variety pool of maps up to 2 seats short of the best and at least 25% different from it and from each other;
-  - a random map.
-- **Cracking:** a lost district next to the party's won districts is merged with 1–2 of its safest won neighbors,
-  then re-split many ways, keeping a split that wins every new district. If none does, the lost district is regrown
-  precinct by precinct, kept just above the line.
-- **Seat push:** for each party and margin below its upper limit, precincts move until one more seat is won, from the
-  previous margin's map or the map shown, whichever has more seats past the line. A try stops after 30 seconds without
-  progress, or at 30 seconds if it is still more than 5 points short.
-- **Polish:** every map is polished until it stalls, at most 5 minutes a round: bays and arms of each district's convex
-  hull are filled or cut, pairs of districts are redrawn, and a change is kept if the map ranks higher. A gerrymander
-  with no compactness level then gives up the seat that frees the most compactness and repeats, up to the top level.
-  The maps it replaces stay as alternatives if they meet the rules for alternatives.
-- **Reaching out:** a setting with no gain for 2 rounds starts a third of its tries by extending the party's safest
-  district toward favorable precincts in a district it doesn't win.
-- **Polish:**
-  - Peninsula moves: peel 1–4 layers of precincts off a district and move, swap or rotate the pieces among 2–3
-    districts.
-  - Single-precinct border moves, best first, until none improves.
-  - A move is kept only if seats are unchanged and the ranking improves.
-- **Archive:** every map ever shown is kept and competes again at every selection.
+## How maps are found
 
-## Drawing your own map
+- Any method may add maps: searches from random maps, the enacted map and earlier best maps; maps grown around
+  centers; maps drawn by visitors. A map counts only if it follows the rules above.
+- Each setting shows the best map on file by its own ranking. Every map ever shown is kept and competes again, so
+  a setting's map only changes when a better one is found.
+- A visitor's map that becomes the best in any setting is credited to its author.
 
-- **Submitting:** a drawing is kept if it becomes the site's map in some setting, or if a quick search from it does.
-  The quick search runs when the drawing is at most 1 seat short of the site's map, or tied on seats. Maps from a
-  submission credit its author.
-- **Balance & polish** runs in the browser, for 30 seconds, 2 minutes or 10 minutes.
-  - **Options:** protect D seats, protect R seats, or Unbiased (protects and scores no seats).
-  - **Balance:** if a district is outside ±1%, population is balanced first.
-    - It gets half the run time (3 minutes in 10-minute runs).
-    - It keeps protected seats for the first two thirds of that time, and may give up 1 seat in the last third.
-  - **Compactness level:** the drawing then climbs to the chosen level. If it can't reach it in half the run time,
-    it stops and says so.
-  - **Seats** (2- and 10-minute runs with a party chosen): a search for more of that party's seats.
-  - **Polish:** 30-second runs use border moves only; longer runs also re-split pairs of districts.
-  - **County splits:** each split added while polishing costs 0.005 compactness. At the end, pieces under 2% of a
-    district's population move to the district holding most of their county, if:
-    - population and contiguity hold;
-    - no seat is lost;
-    - total splits go down;
-    - the score stays within 0.002.
+## Statehouse power maps
 
-## Other views
+In a legislature, a party's power depends on holding a majority, or enough seats to override a veto or block an
+override, rather than on its exact seat count. Statehouse gerrymanders are scored on those chances.
 
-- **Other elections:** results are moved onto the site's precincts through Census blocks by population. Votes reported
-  only for a county or an early-voting site are shared over its precincts with one uniform shift, so totals stay
-  exact.
-- **Swing map 2020 → 2024:** the shift in two-party margin, full color at 15 points or more, gray at 0.
-- **Random plans** open on the 50th percentile map. The national House view can show every state's.
-- **Percentile slider:** random maps in order of Democratic seats, at the 2024 result.
-  - **Ties** go by seat score: the sum over districts of √(winning margin ÷ 20 points), each capped at 1, counted as
-    plus for a district Democrats win and minus for one Republicans win. Safer Democratic seats and closer Republican
-    seats move a map toward 100.
-  - Any ties left go by the sum of the districts' Democratic shares.
-- **Districts in order** (state view): the districts of the map shown, from most Republican to most Democratic, by
-  winning margin. The gray bars are the middle 90% of the random maps at the same rank.
-- **Closest races** (national House view): up to 10 seats a side with 45–55% of the two-party vote. The tipping
-  point is the 218th seat by Democratic share.
-- **Districts list** (state view): every district of the map shown in numerical order, with its two-party margin at
-  the race and swing shown (on the swing map, its 2020 → 2024 shift), in bold party blue or red. Margins are darker for safer seats.
-- **Race and ethnicity:** each group's share of the voting-age population (2020 Census). Hovers list groups over 5%.
-  - People reporting a minority race and white count in that minority, as the Justice Department counts for Voting
-    Rights Act work.
-  - No map uses this data.
+- **Score:** 2 × chance of a majority + 0.5 × chance of a supermajority + 0.5 × chance of enough seats to block the
+  other party's supermajority, times the chamber's seats, plus the usual tie-breaker.
+- **Supermajority:** the state's veto override threshold (NCSL).
+- **Chances** over two layers of uncertainty:
+  - a statewide swing on a Student t curve with 4 degrees of freedom, 10 points of two-party share wide;
+  - on top, each district's own shift, normal with a spread of 2.05 points of share, as measured across enacted
+    statehouse districts from 2020 to 2024.
+- Each party has power maps at every compactness level, with and without the county rule.
+
+## Gerrymander grade
+
+Every map gets a grade from A+ to F: how many seats it gives one party beyond what random maps do, and how few
+competitive districts it leaves.
+
+- **Seats:** each district counts half as won or lost and half as its chance to win (a normal curve 2 points of
+  share wide), so a seat that barely flips moves the grade by less than a whole seat.
+- **Extra seats:** seats beyond the random maps' median, each weighted by how rarely random maps have it.
+  - Seats that bring a party up toward its share of the statewide vote count a quarter.
+  - Half is the 2024 result, half the extra seats left as the vote shifts against the party (weighted as in
+    Proportional to votes).
+- **Points:** 100 = extra seats equal to the spread of the random maps' seats (5th to 95th percentile), at least 1
+  seat. Up to 10 more points when random maps rarely have as few competitive districts (45–55%).
+- **Letters:** A+ under 4 points, A 4, A− 7, B+ 10, B 13, B− 17, C+ 20, C 30, C− 40, F 50 or more. There is no D.
+- A map is said to favor a party when its extra seats alone reach 7 points.

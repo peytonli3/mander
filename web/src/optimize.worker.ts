@@ -295,7 +295,7 @@ function run(I: OptInput) {
     for (let d = 1; d <= seats; d++) {
       const s = D[d] + R[d] > 0 ? D[d] / (D[d] + R[d]) : 0.5;
       const t = I.target === "dem" ? s : 1 - s;
-      if (t > 0.5) { won++; safe += Math.sqrt(Math.min((t - 0.5) / (I.margin + SAFETY_CAP), 1)); safe10 += Math.sqrt(Math.min((t - 0.5) / 0.1, 1)); }
+      if (t > 0.5) { won++; safe += Math.sqrt((t - 0.5) / (I.margin + SAFETY_CAP)); safe10 += Math.sqrt((t - 0.5) / 0.1); }
       if (t > thr) wins++;
       else { lost++; bestLoser = Math.max(bestLoser, t); packing += Math.min(1, Math.max(0, ((1 - t) - 0.5) / PACKING_CAP)); }
       if (I.margin < 0) { any += normCdf((t - 0.5) / REACH_SPREAD); good += normCdf((t - thr) / REACH_SPREAD); }
@@ -311,7 +311,7 @@ function run(I: OptInput) {
     const lv1 = I.unbiased ? 0 : I.margin !== 0 ? reach : wins;
     const safety = won ? safe / won : 0;
     const rest0 = (tidyMode
-      ? (I.margin !== 0 ? 0 : I.tidy.safety * safe) + I.tidy.pp_mean * (I.tidy.pp_cap > 0 ? I.tidy.pp_cap * (1 - Math.exp(-lowQ / I.tidy.pp_cap)) : lowQ)
+      ? (I.margin !== 0 ? 0 : I.tidy.safety * safety) + I.tidy.pp_mean * (I.tidy.pp_cap > 0 ? I.tidy.pp_cap * (1 - Math.exp(-lowQ / I.tidy.pp_cap)) : lowQ)
       : SEAT_W.progress * (bestLoser / thr) + (I.margin !== 0 ? 0 : SEAT_W.safety * safety) + SEAT_W.packing * (lost ? packing / lost : 1))
       ;
     // fewer detached pieces (the pipeline's water term): weight x (1 - min(crossings, cap) / cap)
@@ -1042,7 +1042,7 @@ function run(I: OptInput) {
     };
     const reachOf = (t: number) => (I.margin < 0
       ? 0.9 * normCdf((t - thr) / REACH_SPREAD) + 0.075 * normCdf((t - 0.5) / REACH_SPREAD) + (t > 0.5 ? 0.025 : 0)
-      : I.margin > 0 ? 0.95 * normCdf((t - thr) / SEAT_SPREAD) + (t > 0.5 ? 0.025 + 0.025 * Math.sqrt(Math.min((t - 0.5) / 0.1, 1)) : 0) : 0);
+      : I.margin > 0 ? 0.95 * normCdf((t - thr) / SEAT_SPREAD) + (t > 0.5 ? 0.025 + 0.025 * Math.sqrt((t - 0.5) / 0.1) : 0) : 0);
     const bound = new Float64Array(seats + 1);
     let maxBound = I.tol;
     for (let d = 1; d <= seats; d++) {

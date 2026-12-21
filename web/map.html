@@ -43,6 +43,7 @@
               <h2><label for="pp-floor">Compactness floor</label><span id="pp-floor-label" class="value"></span></h2>
               <input type="range" id="pp-floor" min="0" max="0" step="1" value="0" />
               <div class="range-ends"><span>no limit</span><span id="pp-floor-max"></span></div>
+              <div id="margin-section">
               <h2 class="sub-h"><span>Maximize seats won in 2024 by
                 <span class="info" tabindex="0" role="button" aria-label="About seat safety"
                   data-tip="Seats are counted at the 2024 presidential result. Any: most seats won. +5 to +20: most seats won by at least that margin. In reach: most seats winnable in a 10-point better year (counted by win chance). Ties go to seats actually won, then safer seats and compactness."></span></span></h2>
@@ -55,17 +56,15 @@
                 <button type="button" role="radio" data-margin="0.1">+20</button>
                 <button type="button" role="radio" data-margin="9" hidden title="Trial: the best chance of holding the majority and the supermajority">Power</button>
               </div>
+              </div>
             </div>
             <div id="county-controls">
-              <div class="seg small" id="county-buttons" role="radiogroup" aria-label="County borders">
-                <button type="button" role="radio" data-county="0">Ignore counties</button>
-                <button type="button" role="radio" data-county="1">Keep counties mostly whole</button>
-              </div>
+              <label class="nat-county" id="county-label"><input type="checkbox" id="county-box"> Keep counties mostly whole</label>
               <p class="planline" id="county-note" hidden></p>
             </div>
             <p class="planline" id="opt-note"></p>
           </div>
-          <p class="planline served-note" id="served-note" hidden></p>
+          <p class="planline served-note" id="served-note" hidden></p><!-- TEMPORARY (user, 2026-12-21) -->
           <div id="ensemble-box">
             <div class="hist-head">
               <span>Democratic seats across <span id="ens-count">random plans</span></span>
@@ -140,9 +139,9 @@
         </section>
 
         <section id="metrics-section" hidden>
-          <h2 class="metrics-h"><span>Metrics <span id="metrics-info"></span></span></h2>
           <div id="gerry-hero" hidden></div>
           <div id="seat-hero"></div>
+          <p class="planline" id="group-line" hidden></p>
           <div id="placement"></div>
         </section>
 
