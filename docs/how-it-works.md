@@ -86,8 +86,7 @@ A district is won by the candidate with more of the two-party vote.
     it 0.84, and 0.5 points past it 0.99.
   - In reach: 2 points wide.
 - **Seat score:**
-  - +5 to +20: 95% × seats past the line + 2.5% × districts won today + 2.5% × their safety (the square root of the
-    margin over 50% ÷ 10 points of share, with no cap).
+  - +5 to +20: 95% × seats past the line + 5% × districts won today.
   - In reach: 90% × seats past its line + 7.5% × the district's win chance today (on the 2-point curve) + 2.5% ×
     districts won today.
 - **Shown under the map:** +5 to +20: the districts won by at least that many points, counted whole. In reach: the
@@ -114,13 +113,15 @@ A district is won by the candidate with more of the two-party vote.
 - **The tie-breaker** adds up:
   - **Compactness:** 0 to 1 on the site's 0–100% scale, with each further step counting for less: (1 − e^(−2c)) ÷
     (1 − e^(−2)), where c is the map's place on the scale.
-  - **Safety** (Any only): the average over won seats of √((share − 50%) ÷ 10 points of share). There is no cap, so
-    safer seats always count for more, by less and less.
+  - **Safety** (not In reach): the average over won seats of margin ÷ (margin + 10 points). A tie counts 0, a 10-point win
+    1/2, a 20-point win 2/3 and a 40-point win 4/5, so the first points on a weak seat always count the most.
   - **Detached pieces:** 1 − pieces ÷ cap. Pieces are the parts of districts joined to the rest only across water,
     beyond each district's first. The cap is the larger of 30 and 2 × the number of districts.
 - **Weights:**
-  - Any: safety 3, compactness 1, detached pieces 1.
-  - Every other setting: compactness 0.2 and detached pieces 0.2, in seats.
+  - Any and +5 to +20: safety 8, compactness 1, detached pieces 1. If the best Any map has every seat past the line, it
+    is usually the best +5 or +10 map too.
+  - Every other setting: compactness 1, detached pieces 1.
+  - Where the tie-breaker is added to a score in seats, 1 is worth 0.2 seats.
 
 ## Fair maps
 
@@ -164,15 +165,16 @@ Each fair setting also has a version that keeps counties whole (see below).
 
 ## Proportional minority representation
 
-Each group's majority districts as close as possible to its share of the state's adults.
+Each group's districts as close as possible to its share of the state's adults.
 
 - **Groups:** Hispanic, Black, Asian, Native American, Pacific Islander and white.
-- **Majority district:** over half the district's voting-age population, the test courts use for whether a Voting
-  Rights Act district can be drawn. Voting-age population, not citizens, so Hispanic voting strength is overstated
-  where many adults aren't citizens.
-- **Target:** the group's share of the state's adults × the seats, rounded to whole districts.
-- **Score:** minus the sum over groups of |majority districts − target|. Each district counts on the seat curve (0.2
-  points wide) around 50%. Going past a target costs as much as falling short.
+- **Credit:** each district counts toward its groups by their share of the voting-age population, cubed, over the sum
+  of the cubes in that district, so every district adds up to 1 and larger groups get more of it. A 51–49 district
+  gives about 0.53 and 0.47 (as does 49–47–4), a 60–40 district 0.77 and 0.23, a 70–30 district 0.93 and 0.07.
+  Voting-age population, not citizens, so Hispanic voting strength is overstated where many adults aren't citizens.
+- **Target:** the group's share of the state's adults × the seats.
+- **Score:** minus the sum over groups of (credit − target)². Going past a target costs as much as falling short,
+  and one large gap costs more than several small ones.
 - Like the fair maps: at least 40% compact, a county version, alternatives within 0.1 of the best.
 - The Voting Rights Act doesn't require proportional representation; this setting shows how close geography allows.
 

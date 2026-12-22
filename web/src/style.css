@@ -326,3 +326,8 @@ footer a { color: inherit; }
 .do rect.hit.on { fill: rgba(0, 0, 0, 0.07); }
 .do circle.on { stroke: #111; stroke-width: 2; }
 .served-note { font-size: 12px; color: var(--ink-3); } /* TEMPORARY (user, 2026-12-21) */
+
+/* "Largest group" view key (2026-12-21): a dot per group, one wrapping row */
+.largest-key { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 4px; font-size: 12px; }
+.largest-key span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.largest-key i { width: 9px; height: 9px; border-radius: 50%; }

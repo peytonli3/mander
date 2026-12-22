@@ -116,7 +116,7 @@
           <p class="planline" id="draw-status"></p>
           <div id="draw-table"></div>
           <h2 class="sub-h"><span>Balance &amp; polish this map <span class="info" tabindex="0" role="button" aria-label="About optimizing"
-            data-tip="Balances population, then polishes your drawing (compactness, fewer detached pieces, fewer county splits), on every processor core of your computer. Protect D / R seats: keeps every seat that party wins in your drawing; only if population can&#39;t be balanced that way (in the first two thirds of the balancing time: half the run, or 3 minutes for 10-minute runs) may it give up one, and if even that fails it reports an error and keeps your drawing. 2- and 10-minute runs also look for more of its seats. Unbiased: protects no seats, only balances population and improves compactness. 30 s runs change only district borders (single precincts, protrusions), re-splitting pairs of districts only while population is unbalanced. The result is one undoable step."></span></span></h2>
+            data-tip="Balances population, then polishes your drawing (compactness, fewer detached pieces, fewer county splits), on every processor core of your computer. Protect D / R seats: keeps every seat that party wins in your drawing; only if population can&#39;t be balanced that way may it give up one, and if even that fails it reports an error and keeps your drawing. Unbiased: protects no seats, only balances population and improves compactness. Light moves single precincts along the borders; Medium also redraws pairs of districts (looking for more seats) and swaps protrusions; Heavy also fills in bays and trims arms, as the site&#39;s own maps are polished. Each stops when it stops improving (at most 1, 2 and 10 minutes). The result is one undoable step."></span></span></h2>
           <div class="seg small" id="opt-target">
             <button type="button" role="radio" data-target="dem">Protect D seats</button>
             <button type="button" role="radio" data-target="rep">Protect R seats</button>
@@ -129,9 +129,9 @@
             <button type="button" role="radio" data-floor="3">Level 3</button>
           </div>
           <div class="seg small" id="opt-time">
-            <button type="button" role="radio" data-seconds="30">30 s</button>
-            <button type="button" role="radio" data-seconds="120">2 min</button>
-            <button type="button" role="radio" data-seconds="600">10 min</button>
+            <button type="button" role="radio" data-effort="light">Light</button>
+            <button type="button" role="radio" data-effort="medium">Medium</button>
+            <button type="button" role="radio" data-effort="heavy">Heavy</button>
             <button type="button" id="opt-run" class="primary">Balance &amp; polish</button>
           </div>
           <p class="planline" id="opt-status"></p>

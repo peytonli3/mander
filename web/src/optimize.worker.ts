@@ -33,18 +33,20 @@ export interface OptInput {
   target: "dem" | "rep";
   margin: number; // two-party share above 50% (0.05 = 10-point margin; -0.05 = In reach)
   ppFloor: number; // 0 = no limit
-  tidy: { safety: number; pp_mean: number; pp_cap: number };
-  seconds: number;
+  tidy: { safety: number; pp_mean: number; pp_cap: number; pp_zero?: number };
+  seconds: number; // the ceiling (Light 60 s, Medium 2 min, Heavy 10 min); each phase also stops when it stalls
   seed: number;
+  /** (user, 2026-12-22) effort, in place of the 30 s / 2 min / 10 min runs: light = single-precinct border moves, then
+   *  equalizing; medium = also ReCom bursts (seats, then the tie-breakers), peninsula swaps and the county cleanup;
+   *  heavy = also the pipeline's hull polish (bays, arms, corner counties; hullpolish.ts), which needs `xy` */
+  effort?: "light" | "medium" | "heavy";
+  xy?: Float64Array; // precinct centroids (x scaled by cos(latitude)): x0, y0, x1, y1, ...
   usable: Uint8Array; // per CSR entry: 1 = a connection districts may rely on (the pipeline's water rules)
   land: Uint8Array; // per CSR entry: 1 = a shared boundary over land (border moves stay on these)
   water: { search: number; tidy: number; cap: number }; // the water term: weights, and the crossings cap
   keepSeats?: boolean; // the drawing's seat count at the margin is a floor for the whole run (the site always sets it)
-  /** (2026-12-09) unbiased: no party -- only population balance and compactness (no seat terms, no seat floor);
-   *  polishOnly (the 30 s runs): no seat search -- the site's tie-breakers only, by border moves (single precincts,
-   *  peninsula swaps, equalizing); pair re-splits only while population is unbalanced */
+  /** (2026-12-09) unbiased: no party -- only population balance and compactness (no seat terms, no seat floor) */
   unbiased?: boolean;
-  polishOnly?: boolean;
   /** (2026-12-09) county index per precinct (0..): county splits (each county's districts - 1, summed) -- a slight
    *  penalty on polish moves that add splits, a cleanup of small county pieces at the end, and equalizing never adds one */
   county?: Int32Array;
@@ -55,7 +57,16 @@ export type OptMessage =
   | { type: "done"; assign: Int32Array; steps: number; feasible: boolean; note: string; climbFailed?: { reached: number; wins: number } }
   | { type: "error"; message: string };
 
+import { hullPolish } from "./hullpolish";
+
 let stopFlag = false;
+
+/** Compactness as the site's tie-breaker counts it (metrics.ts capped): cap (1 - e^(-c/cap)), a straight line below
+ *  pp_zero (0% on the site's scale). */
+function capped(c: number, t: { pp_cap: number; pp_zero?: number }): number {
+  const cap = t.pp_cap, z = t.pp_zero ?? 0;
+  return cap > 0 ? cap * (1 - Math.exp(-Math.max(c, z) / cap)) + Math.min(c - z, 0) * Math.exp(-z / cap) : c;
+}
 
 self.onmessage = (e: MessageEvent) => {
   if (e.data === "stop") { stopFlag = true; return; }
@@ -73,6 +84,12 @@ function rng(seed: number) {
 }
 
 /** Standard normal CDF (same formula as metrics.ts and the Rust objective). */
+/** A won seat's safety, margin / (margin + 10 points) (as metrics.ts seatSafety). */
+function seatSafety(t: number): number {
+  const m = Math.max(t - 0.5, 0);
+  return m / (m + 0.05);
+}
+
 function normCdf(x: number): number {
   const z = Math.abs(x) / Math.SQRT2;
   const t = 1 / (1 + 0.3275911 * z);
@@ -81,7 +98,7 @@ function normCdf(x: number): number {
 }
 
 const SEAT_W = { progress: 0.35, safety: 0.25, packing: 0.14 }; // pipeline seat_weights
-const SAFETY_CAP = 0.1, PACKING_CAP = 0.3;
+const PACKING_CAP = 0.3;
 // the pipeline's seat curves (metrics.py / the Rust objective, 2026-12-05): +5..+20 count each district's win chance at
 // the setting's line on a 0.2-point curve (nearly a hard count); In reach keeps the 2-point curve (a better year is
 // uncertain) and mixes 90% better-year chances, 7.5% chances today and 2.5% districts won today
@@ -291,11 +308,11 @@ function run(I: OptInput) {
       return [w >= balWins ? -exReal : -1000 - exReal + w, w, w >= balWins && real];
     }
     if (ppShort > 0 && !seatFirst) return [-2000 - 100 * (I.ppFloor - lowQ) - 100 * excess, 0, false];
-    let wins = 0, won = 0, safe = 0, safe10 = 0, bestLoser = 0, packing = 0, lost = 0, any = 0, good = 0;
+    let wins = 0, won = 0, safe = 0, bestLoser = 0, packing = 0, lost = 0, any = 0, good = 0;
     for (let d = 1; d <= seats; d++) {
       const s = D[d] + R[d] > 0 ? D[d] / (D[d] + R[d]) : 0.5;
       const t = I.target === "dem" ? s : 1 - s;
-      if (t > 0.5) { won++; safe += Math.sqrt((t - 0.5) / (I.margin + SAFETY_CAP)); safe10 += Math.sqrt((t - 0.5) / 0.1); }
+      if (t > 0.5) { won++; safe += seatSafety(t);  }
       if (t > thr) wins++;
       else { lost++; bestLoser = Math.max(bestLoser, t); packing += Math.min(1, Math.max(0, ((1 - t) - 0.5) / PACKING_CAP)); }
       if (I.margin < 0) { any += normCdf((t - 0.5) / REACH_SPREAD); good += normCdf((t - thr) / REACH_SPREAD); }
@@ -307,11 +324,11 @@ function run(I: OptInput) {
     // seat score (every setting but "Any"), as the pipeline: In reach 0.9 x better-year chances + 0.075 x chances today
     // + 0.025 x districts won today; +5..+20 0.95 x win chances at the setting's line + 0.05 x districts won today
     // (user, 2026-12-20: +5..+20's last 5% is 2.5% won today + 2.5% safety on "Any"'s curve)
-    const reach = I.margin < 0 ? 0.9 * good + 0.075 * any + 0.025 * won : 0.95 * good + 0.025 * won + 0.025 * safe10;
+    const reach = I.margin < 0 ? 0.9 * good + 0.075 * any + 0.025 * won : 0.95 * good + 0.05 * won;
     const lv1 = I.unbiased ? 0 : I.margin !== 0 ? reach : wins;
     const safety = won ? safe / won : 0;
     const rest0 = (tidyMode
-      ? (I.margin !== 0 ? 0 : I.tidy.safety * safety) + I.tidy.pp_mean * (I.tidy.pp_cap > 0 ? I.tidy.pp_cap * (1 - Math.exp(-lowQ / I.tidy.pp_cap)) : lowQ)
+      ? (I.margin < 0 ? 0 : I.tidy.safety * safety) + I.tidy.pp_mean * capped(lowQ, I.tidy)
       : SEAT_W.progress * (bestLoser / thr) + (I.margin !== 0 ? 0 : SEAT_W.safety * safety) + SEAT_W.packing * (lost ? packing / lost : 1))
       ;
     // fewer detached pieces (the pipeline's water term): weight x (1 - min(crossings, cap) / cap)
@@ -320,7 +337,7 @@ function run(I: OptInput) {
     const waterT = (tidyMode ? I.water.tidy : I.water.search) * (1 - Math.min(nc, I.water.cap) / I.water.cap);
     // new county splits in the polish phase: 0.005 compactness each, at the compactness term's slope here
     const splitT = tidyMode && splitBase >= 0 && splits > splitBase
-      ? SPLIT_PEN * (splits - splitBase) * I.tidy.pp_mean * (I.tidy.pp_cap > 0 ? Math.exp(-lowQ / I.tidy.pp_cap) : 1) : 0;
+      ? SPLIT_PEN * (splits - splitBase) * I.tidy.pp_mean * (I.tidy.pp_cap > 0 ? Math.exp(-Math.max(lowQ, I.tidy.pp_zero ?? 0) / I.tidy.pp_cap) : 1) : 0;
     const rest = rest0 + waterT - splitT;
     const tie = 0.5 + 0.5 * rest / (1 + Math.abs(rest)); // squeezed into (0, 1) without saturating, as in the pipeline
     const base = I.margin !== 0 ? lv1 + rest : lv1 + tie; // outside "Any": a straight sum, no levels
@@ -505,6 +522,29 @@ function run(I: OptInput) {
     return sc;
   };
 
+  /** Every border move once (precincts in random order, each to each neighboring district over land), keeping those
+   *  that raise the score; returns the new score (Light: repeated until a sweep keeps nothing). */
+  const sweep = (asg: Int32Array, sc: number): number => {
+    const ord = Int32Array.from({ length: n }, (_, i) => i);
+    for (let i = n - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); const t = ord[i]; ord[i] = ord[j]; ord[j] = t; }
+    for (const u of ord) {
+      if (stopFlag) break;
+      const from = asg[u];
+      for (let k = start[u]; k < start[u + 1]; k++) {
+        if (!landE[k] || asg[u] !== from) continue;
+        const to = asg[nbr[k]];
+        if (to === from) continue;
+        const pf = dPop[from] - pop[u], pt = dPop[to] + pop[u];
+        if (Math.abs(pf / ideal - 1) > I.tol || Math.abs(pt / ideal - 1) > I.tol) continue;
+        applyMove(asg, u, to);
+        const [s] = score();
+        if (s > sc + 1e-12 && connectedWithout(asg, from, u)) { sc = s; break; }
+        applyMove(asg, u, from);
+      }
+    }
+    return sc;
+  };
+
   // ---------------------------------------------------------------- search
   const notes: string[] = [];
   let steps = 0, lastPost = 0;
@@ -536,8 +576,12 @@ function run(I: OptInput) {
     }
     return null;
   };
-  const bursts = (until: number, phase: string) => {
+  /** ReCom short bursts until `until`, or (stall > 0) once the best score has not risen for `stall` ms. */
+  const bursts = (until: number, phase: string, stall = 0) => {
+    let lastGain = performance.now(), atGain = bestScore;
     while (performance.now() < until && !stopFlag && !(balanceFocus && bestOk)) {
+      if (bestScore > atGain + 1e-9) { atGain = bestScore; lastGain = performance.now(); }
+      if (stall > 0 && performance.now() - lastGain > stall) break;
       cur.set(best);
       tally(cur);
       for (let b = 0; b < 10; b++) {
@@ -573,7 +617,7 @@ function run(I: OptInput) {
     balanceFocus = true;
     tally(best);
     const keepWins = I.unbiased ? 0 : Math.max(winsOf(), seatFloor); // (Unbiased: no seats kept)
-    const allot = I.seconds > 120 ? 180_000 : 0.5 * (deadline - tAt);
+    const allot = I.seconds > 120 ? 180_000 : 0.5 * (deadline - tAt); // (Light 30 s, Medium 1 min, Heavy 3 min)
     const runStages = (until: number) => {
       tally(best);
       let devNow = 0;
@@ -628,15 +672,20 @@ function run(I: OptInput) {
   // wandering off balance and coming back costs seats in a short run)
   const loose = dev0 > I.tol && !balancedFirst ? dev0 * 1.05 : I.tol; // (balanced first: the real limit throughout)
   const targets = [loose, loose / 2, loose / 4, 0.02].filter((t) => t > I.tol).concat([I.tol]);
-  const seatEnd = tAt + 0.75 * (deadline - tAt);
+  // effort (user, 2026-12-22): the share of the ceiling each phase may use, and how long without gain ends a phase
+  const effort = I.effort ?? "medium", light = effort === "light", heavy = effort === "heavy" && !!I.xy;
+  const span = deadline - tAt, STALL = heavy ? 45_000 : 15_000;
+  const [fSeats, fTidy, fPen] = heavy ? [0.4, 0.55, 0.65] : [0.6, 0.85, 0.97];
+  const seatEnd = tAt + fSeats * span;
   const t1 = performance.now();
-  // (no seat search for the 30 s polish runs or Unbiased: straight to the tidy phase)
-  if (!I.polishOnly && !I.unbiased) targets.forEach((t, i) => {
-    // ReCom splits within the stage's limit (a pair too far off for any such split is cut as evenly as possible)
+  // (no seat search for Light or Unbiased: straight to the tidy phase)
+  if (!light && !I.unbiased) targets.forEach((t, i) => {
+    // ReCom splits within the stage's limit (a pair too far off for any such split is cut as evenly as possible); the
+    // real limit's stage ends when it stalls, the looser ones at their share of the time
     popTarget = t;
     lo = ideal * (1 - t); hi = ideal * (1 + t);
     rescoreBest();
-    bursts(t1 + ((i + 1) / targets.length) * (seatEnd - t1), "seats");
+    bursts(t1 + ((i + 1) / targets.length) * (seatEnd - t1), "seats", t === I.tol ? STALL : 0);
   });
   // tidy: the site's ranking, ReCom at the real tolerance plus border moves
   tidyMode = true;
@@ -662,21 +711,44 @@ function run(I: OptInput) {
     rescoreBest();
     if (bestWins < winsBefore) notes.push(`population could not be balanced without losing a seat (${winsBefore} -> ${bestWins})`);
   }
-  // the last 15% of the run: the pipeline's polish -- peninsula swaps, then population equalizing
-  const polishAt = deadline - 0.15 * (deadline - tAt);
+  // tidy: ReCom bursts (not Light) and border moves until it stalls -- Light: sweeps of every border move until one
+  // keeps nothing; Medium and Heavy: random border moves, no gain for STALL
+  // the map the polish starts from (user, 2026-12-22): equalizing may give back at most what the polish gained, and the
+  // result never ranks below it
+  const tidyStart = bestOk ? bestScore : -Infinity, tidyStartMap = Int32Array.from(best);
+  const polishAt = light ? deadline : tAt + fTidy * span;
+  let lastGain = performance.now(), atGain = bestScore, idle = 0;
   while (performance.now() < polishAt && !stopFlag) {
-    if (!I.polishOnly) bursts(Math.min(polishAt, performance.now() + 300), "tidy"); // (30 s runs: border moves only)
+    if (!light) bursts(Math.min(polishAt, performance.now() + 300), "tidy");
     cur.set(best);
     tally(cur);
-    const s = flips(cur, bestScore, 4 * n);
+    const s = light ? sweep(cur, bestScore) : flips(cur, bestScore, 4 * n);
     if (s >= bestScore) { best = Int32Array.from(cur); rescoreBest(); }
     report("tidy");
+    if (bestScore > atGain + 1e-9) { atGain = bestScore; lastGain = performance.now(); idle = 0; } else idle++;
+    if (light ? idle >= 1 : performance.now() - lastGain > STALL) break; // (Light: a whole sweep kept nothing)
+  }
+  if (!stopFlag && !light) {
+    peninsulas(tAt + fPen * span);
+    if (I.county) countyCleanup();
+  }
+  if (!stopFlag && heavy) {
+    // the pipeline's hull polish: bay fills, arm trims and corner counties, each followed by an annealed repair; a
+    // change stands only if the map ranks higher (this search's tidy score) and meets every rule
+    const tpv = new Float64Array(n), own = I.target === "dem" ? I.dem : I.rep;
+    for (let i = 0; i < n; i++) tpv[i] = I.dem[i] + I.rep[i];
+    best = Int32Array.from(hullPolish({
+      n, seats, start, nbr, elen, usable, land: landE, pop, own, tp: tpv, area: I.area, outer: I.outer, county: cty,
+      xy: I.xy!, lo: ideal * (1 - I.tol), hi: ideal * (1 + I.tol), ideal, floor: I.ppFloor,
+      tidy: { ...I.tidy, safety: I.margin < 0 ? 0 : I.tidy.safety }, protect: !I.unbiased, rand,
+      key: (asg) => { tally(asg); const [s, , ok] = score(); return ok ? s : null; },
+    }, best, tAt + 0.97 * span, () => stopFlag, (_, asg) => { best = Int32Array.from(asg); rescoreBest(); report("polish"); }));
+    rescoreBest();
   }
   if (!stopFlag) {
-    peninsulas(deadline - 0.03 * (deadline - tAt));
-    if (I.county) countyCleanup();
-    equalize();
+    equalize(tidyStart);
     rescoreBest();
+    if (bestScore < tidyStart) { best = Int32Array.from(tidyStartMap); rescoreBest(); }
   }
   if (fixedPieces) notes.push(`${fixedPieces} stray piece${fixedPieces > 1 ? "s" : ""} reattached`);
   if (dev0 > I.tol && !balancedFirst) notes.push(`population balanced from ${(dev0 * 100).toFixed(1)}% off`);
@@ -989,11 +1061,16 @@ function run(I: OptInput) {
 
   /** Population equalizing (refine.equalize): single-precinct border moves over land that lower the total deviation
    *  from the ideal, keeping the score within 0.002 of where it started (seats unchanged), up to 3,000 moves. */
-  function equalize() {
+  /** Population equalizing: single-precinct border moves that bring districts closer to the ideal population. Each
+   *  step weighs the 200 moves that even it out most and makes the one that costs the least score (user, 2026-12-22;
+   *  was the one that evened it out most); the score may fall by at most 0.002 in all, and never below `floor` (the
+   *  map the polish started from). Never adds a county split or loses a seat. */
+  function equalize(floor = -Infinity) {
     const asg = Int32Array.from(best);
     tally(asg);
     const [s0, w0, ok0] = score();
     if (!ok0) return;
+    const least = Math.max(s0 - 0.002, Math.min(floor, s0));
     const lo3 = ideal * (1 - I.tol), hi3 = ideal * (1 + I.tol);
     for (let it = 0; it < 3000 && !stopFlag; it++) {
       const moves: [number, number, number, number][] = [];
@@ -1008,22 +1085,26 @@ function run(I: OptInput) {
         }
       }
       moves.sort((p, q) => q[0] - p[0]);
-      let done = false;
-      for (const [, u, d, e] of moves.slice(0, 40)) {
-        if (!connectedWithout(asg, d, u)) continue;
+      let pick: [number, number, number] | null = null, pickS = -Infinity;
+      const seen = new Set<number>();
+      for (const [, u, d, e] of moves.slice(0, 200)) {
+        if (seen.has(u * (seats + 1) + e)) continue; // (a precinct listed once per neighboring district)
+        seen.add(u * (seats + 1) + e);
         const sp = splits;
         applyMove(asg, u, e);
-        if (splits > sp) { applyMove(asg, u, d); continue; } // (equalizing never adds a county split)
         const [s, w, ok] = score();
-        if (ok && w >= w0 && s >= s0 - 0.002) { done = true; break; }
+        const fine = splits <= sp && ok && w >= w0 && s >= least && s > pickS; // (never adds a county split)
         applyMove(asg, u, d);
+        if (fine && connectedWithout(asg, d, u)) { pick = [u, d, e]; pickS = s; }
       }
-      if (!done) break;
+      if (!pick) break;
+      applyMove(asg, pick[0], pick[2]);
     }
     tally(asg);
     const [s, w, ok] = score();
-    if (ok && w >= w0 && s >= s0 - 0.002) { best = Int32Array.from(asg); bestScore = s; bestWins = w; bestOk = ok; }
+    if (ok && w >= w0 && s >= least) { best = Int32Array.from(asg); bestScore = s; bestWins = w; bestOk = ok; }
   }
+
 
   /** Raise the plan's compactness (harmonic mean of the districts' PP) to the floor by steepest ascent: each step
    *  makes the single-precinct border move that raises it most, ignoring safety and everything else, as long as no
@@ -1042,7 +1123,7 @@ function run(I: OptInput) {
     };
     const reachOf = (t: number) => (I.margin < 0
       ? 0.9 * normCdf((t - thr) / REACH_SPREAD) + 0.075 * normCdf((t - 0.5) / REACH_SPREAD) + (t > 0.5 ? 0.025 : 0)
-      : I.margin > 0 ? 0.95 * normCdf((t - thr) / SEAT_SPREAD) + (t > 0.5 ? 0.025 + 0.025 * Math.sqrt((t - 0.5) / 0.1) : 0) : 0);
+      : I.margin > 0 ? 0.95 * normCdf((t - thr) / SEAT_SPREAD) + (t > 0.5 ? 0.05 : 0) : 0);
     const bound = new Float64Array(seats + 1);
     let maxBound = I.tol;
     for (let d = 1; d <= seats; d++) {

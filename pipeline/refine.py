@@ -30,7 +30,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
-from metrics import PlanContext, first_level, gerry_key, compactness, second_level, tidy_from_meta  # noqa: E402
+from metrics import PlanContext, first_level, gerry_key, compactness, seat_safety, second_level, tidy_from_meta  # noqa: E402
 from water_cross import crossing_pairs, violations  # noqa: E402
 
 data_crosses = []  # [(crossing pairs, edge ends a/b and land mask in graph.json order, piece land edges)], set in main
@@ -645,7 +645,7 @@ def refine_one(job):
         won = t > thr
         any_won = t > 0.5
         levels = (first_level(t, margin), second_level(t, margin))
-        safety = float(np.sqrt((t[any_won] - 0.5) / (margin + 0.10)).mean()) if any_won.any() else 0.0
+        safety = float(seat_safety(t[any_won]).mean()) if any_won.any() else 0.0
         lost = ~won
         progress = float(t[lost].max() / thr) if lost.any() else 0.0
         packing = float(np.clip(((1 - t[lost]) - 0.5) / 0.30, 0, 1).mean()) if lost.any() else 1.0
@@ -991,9 +991,8 @@ def main():
         if a.margins and not any(abs(e["margin"] - float(m)) < 1e-9 for m in a.margins.split(",")):
             continue
         cap = meta["county_split_cap"] if e["county"] else -1
-        # safer maps keep their safety: it counts 10x (In reach: its own count 3x), so only gains that cost no safety
-        # (e.g. free compactness) are taken
-        tw_e = {**tw, "safety": 10 * tw["safety"], "reach": 3 * tw.get("reach", 1.0)} if e.get("safer") else tw
+        # safer maps keep their safety: it counts 10x, so only gains that cost no safety (e.g. free compactness) are taken
+        tw_e = {**tw, "safety": 10 * tw["safety"]} if e.get("safer") else tw
         jobs.append((i, plans[i], e["target"], e["margin"], e["pp_floor"], cap, seats, tol, seconds,
                      weights, tw_e, 1000 + i, data, a.tidy_only))
     if a.plans:

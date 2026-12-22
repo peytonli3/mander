@@ -3,7 +3,7 @@
 import type { Map as MLMap, AddLayerObject } from "maplibre-gl";
 import { dataUrl, getJSON, swingShares } from "./data";
 import { encodeShift, marginShift, shareColorExpression, swingColorExpression } from "./colors";
-import { type Demographics, type Group, demoRow, groupColorExpression, groupCount, loadDemographics } from "./demographics";
+import { type Demographics, type Group, LARGEST_ORDER, demoRow, groupColorExpression, groupCount, groupShare, largestCode, loadDemographics } from "./demographics";
 import { findPlans, floorLevels, forgetOptimized, loadOptimized, optAssignment } from "./optimized";
 import { winProb } from "./metrics";
 import type { Optimized } from "./optimized";
@@ -29,7 +29,7 @@ let year: NatYear = 2024;
 let group: Group | null = null; // a group's share of the voting-age population colors the map (as inside a state)
 // the 2020 -> 2024 swing map (user, 2026-12-12): colored by each area's shift in margin; votes and seats stay 2024
 let swingMap = false;
-const fillColor = () => (swingMap ? swingColorExpression("v") : group ? groupColorExpression("v") : shareColorExpression("v")) as never;
+const fillColor = () => (swingMap ? swingColorExpression("v") : group ? groupColorExpression("v", group) : shareColorExpression("v")) as never;
 export const COARSE_ZOOM = 6; // below it: whole districts / counties; from it: precincts
 // the hovered district or county shows lighter (the basemap shows through), as states do when hovered
 // (0.82: as inside a state)
@@ -377,6 +377,19 @@ export class National {
    *  (in place of votes when the map is colored by a group). */
   private groupSums(st: StateNat, g: Group, d: Demographics): { D: Map<number | string, number>; T: Map<number | string, number> } {
     const D = new Map<number | string, number>(), T = new Map<number | string, number>();
+    if (g === "largest") {  // (D / T = the packed largest-group value: index + share)
+      const by = new Map<number | string, Record<string, number>>();
+      for (let i = 0; i < st.n; i++) {
+        if (!(d.vap[i] > 0)) continue;
+        const k = this.group(st, i);
+        const r = by.get(k) ?? Object.fromEntries(LARGEST_ORDER.map((x) => [x, 0]));
+        for (const x of LARGEST_ORDER) r[x] += d[x][i];
+        by.set(k, r);
+        T.set(k, (T.get(k) ?? 0) + d.vap[i]);
+      }
+      for (const [k, r] of by) D.set(k, largestCode((x) => r[x], T.get(k)!) * T.get(k)!);
+      return { D, T };
+    }
     for (let i = 0; i < st.n; i++) {
       if (!(d.vap[i] > 0)) continue;
       const k = this.group(st, i);
@@ -407,7 +420,8 @@ export class National {
     const { D, T } = group && st.demo ? this.groupSums(st, group, st.demo) : this.sums(st, swing);
     let sd = 0, st_ = 0;
     for (const [g, t] of T) { sd += D.get(g)!; st_ += t; }
-    const whole = st_ > 0 ? sd / st_ : -1;
+    const whole = group === "largest" && st.demo ? groupShare(st.demo, "largest", Array.from({ length: st.n }, (_, i) => i))
+      : st_ > 0 ? sd / st_ : -1;
     for (let i = 0; i < st.n; i++) {
       const g = this.group(st, i);
       const t = T.get(g);

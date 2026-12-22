@@ -73,9 +73,8 @@ def main(code, chamber, n_maps=8):
             obj = {"objective": "mander", "goal": "seats", "target": e["target"], "margin": e["margin"],
                    "pp_floor": 0.0, "progress_weight": 0.0, "packing_weight": 0.0,
                    "safety_weight": 0.0 if e["margin"] < 0 else tw["safety"], "safety_per_seat": 0,
-                   "pp_min_weight": tw["pp_min"], "pp_weight": tw["pp_mean"], "pp_all_weight": tw.get("pp_all", 0.0),
-                   "reach_weight": tw.get("reach", 1.0), "pp_cap": tw.get("pp_cap", 0.0),
-                   "pp_cap_slope": tw.get("pp_cap_slope", 0.1), "water_weight": tw["water"] if water_on else 0.0,
+                   "pp_weight": tw["pp_mean"], "pp_cap": tw.get("pp_cap", 0.0), "pp_zero": tw.get("pp_zero", 0.0),
+                   "water_weight": tw["water"] if water_on else 0.0,
                    "water_cap": tw.get("water_cap", 1.0), "water_cap_min": tw.get("water_cap_min", 0.0),
                    "water_col": "water", "landmass_col": "landmass"}
             job = {"tmp": str(tmp), "id": f"p{i}", "binary": rustrecom_binary(), "tol": tol, "burst_length": 10,
@@ -112,8 +111,12 @@ console.log(JSON.stringify(out));
                  "margin": meta["plans"][i]["margin"], "w": {**tw, "water": tw["water"] if water_on else 0.0}} for i in picks]
         (tmp2 / "jobs.json").write_text(json.dumps(jobs))
         subprocess.run(["npx", "esbuild", str(entry), "--bundle", "--platform=node", "--format=esm",
-                        f"--outfile={tmp2 / 'run.mjs'}", "--log-level=error"], cwd=web_dir, check=True)
-        res = subprocess.run(["node", str(tmp2 / "run.mjs")], capture_output=True, text=True, check=True)
+                        f"--outfile={tmp2 / 'run.mjs'}", "--log-level=error",
+                        # (data.ts reads the page's address when it loads)
+                        '--banner:js=globalThis.location ??= { search: "?trial", href: "http://localhost/map.html?trial", pathname: "/map.html", hash: "" };'], cwd=web_dir, check=True)
+        res = subprocess.run(["node", str(tmp2 / "run.mjs")], capture_output=True, text=True)
+        if res.returncode:
+            raise SystemExit("viewer check failed:\n" + res.stderr[-800:])
         ts = {int(k): v for k, v in json.loads(res.stdout).items()}
     finally:
         shutil.rmtree(tmp2, ignore_errors=True)

@@ -448,6 +448,47 @@ majority-minority row of the metrics table. Never used by the optimizer, the ran
   group; a state that doesn't match stops with an error.
 - **Limits:** voting-age population, not citizen voting-age population (the measure courts use for Hispanic and Asian
   districts, available only as survey estimates by block group).
+- **"Largest group" view (2026-12-21):** the one race view left; each area's color mixes the groups' colors by the
+  square of each group's share, darker with the square root of the largest group's share (`web/src/demographics.ts`).
+
+## Age, density, education and income (display only, 2026-12-22; trial first)
+
+Map views "Average age", "Population density", "Education" and "Income" (2026-12-22: renamed from "Bachelor's degree" and "Median household income") on state maps, with
+hover rows. Never used by the optimizer, the random plans or map selection. Built by `pipeline/dhc_extract.py` (per
+block, from the state's DHC zip) and `pipeline/census_extra.py <STATE>`, which writes `<STATE>/census_extra.json`.
+
+- **Age, urban/rural, land area:** U.S. Census Bureau, 2020 Census Demographic and Housing Characteristics File (DHC),
+  `https://www2.census.gov/programs-surveys/decennial/2020/data/demographic-and-housing-characteristics-file/<State_Name>/<st>2020.dhc.zip`
+  (downloaded 2026-12-21/22; each zip, ~300 MB, deleted after extraction; the per-block extract is kept as
+  `data/raw/<STATE>/dhc_blocks.csv.gz`). Segment layout from the Census SAS example (`2020_dhc_sas_example.zip`,
+  `table_segments_dhc.csv`): table P12 (sex by age) is in segment 6 after P10 (71 cells) and P11 (73); blocks are
+  summary level 100 in the DHC geographic header; fields UR (urban/rural, 2020 urban areas), AREALAND, POP100.
+  - Adults (18+) in four age bins as in exit polls: 18–29, 30–44, 45–64, 65+.
+  - Average adult age: each P12 cell counted at its middle in whole years (22–24 as 23.5), 85+ as 90.
+  - Density: people per square mile of land; the hue is the share of residents in Census urban blocks (urban
+    purple, rural green, blended); darkness from 10 to 30,000 per square mile on
+    a log scale, starting at a faint 12% shade so every populated area is visible (only empty areas stay blank).
+- **Education and income:** American Community Survey 2019–2023 5-year estimates, table-based summary file, national
+  per-table files `acsdt5y2023-b15003.dat` (educational attainment, 25+) and `acsdt5y2023-b19001.dat` (household
+  income in 16 brackets) from
+  `https://www2.census.gov/programs-surveys/acs/summary_file/2023/table-based-SF/data/5YRData/` (downloaded
+  2026-12-21, deleted after the build). Block groups (summary level 150) only; the Census API now needs a key, so the
+  bulk files are used.
+  - Bachelor's degree or more: cells 22–25 of B15003 over cell 1; colored on a straight 0–100% scale (2026-12-22, was 0–80%).
+  - Hover breakdown (2026-12-22): no high school diploma (cells 2–16), high school or GED (17–18), some college or an
+    associate's degree (19–21), bachelor's (22), graduate or professional degree (23–25), each over cell 1. The color stays
+    bachelor's or more. Tables downloaded again 2026-12-22 for this and deleted after the rebuild.
+  - Median household income: the bracket holding the median household (e.g. "$50,000–$59,999"; top "$200,000+"),
+    no estimate within the bracket (user, 2026-12-22); colored at the bracket's middle.
+  - Hover breakdown (2026-12-22): households in the national exit polls' income groups (under $30,000, $30,000–$49,999,
+    $50,000–$99,999, $100,000–$199,999, $200,000 or more), all on Census bracket edges.
+  - Each block group's estimates are shared out to its blocks by adults (DHC), then summed into precincts. Small
+    precincts are noisy; the margins of error are not used.
+  - Connecticut: the ACS uses the 2022 planning-region county codes, so its block groups are matched by tract and
+    block group number (unique statewide except empty water tracts 9900/9901, dropped).
+- **Blocks to precincts:** as for the racial data (`elections.block_units`).
+- **Checks:** each state's blocks add up to the DHC state row exactly (population and each age bin); the build prints
+  the share of the state's ACS totals that reached precincts.
 
 ## Who drew each map (2026-12-17; trial first)
 

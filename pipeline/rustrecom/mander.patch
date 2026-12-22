@@ -69,10 +69,10 @@ index a634c0f..a0ddacd 100644
  }
 diff --git a/src/objectives/mander.rs b/src/objectives/mander.rs
 new file mode 100644
-index 0000000..44de413
+index 0000000..90a3785
 --- /dev/null
 +++ b/src/objectives/mander.rs
-@@ -0,0 +1,1434 @@
+@@ -0,0 +1,1438 @@
 +//! `mander` objective: goal-seeking redistricting scores for the `mander` simulator
 +//! (seats with a durability margin, competitiveness, proportionality, compactness),
 +//! with an optional Polsby-Popper floor and county-split penalty / cap.
@@ -103,14 +103,9 @@ index 0000000..44de413
 +//!   "pp_floor": 0.0,                    // compactness (harmonic mean of the districts' PP)
 +//!                                       // must be >= this (0 = off)
 +//!   "pp_weight": 0.0,                   // adds pp_weight * that compactness to the score
-+//!   "pp_min_weight": 0.0,               // adds pp_min_weight * PP of the least compact district
-+//!   "pp_cap": 0.0,                      // compactness counts in full up to this value (e.g. 75% of the most
-+//!   "pp_cap_slope": 0.1,                //   compact map), then at pp_cap_slope of its weight (0 = no cap)
++//!   "pp_cap": 0.0,                      // compactness counts as pp_cap (1 - e^(-c/pp_cap)) (0 = in full)
++//!   "pp_zero": 0.0,                     //   and as a straight line below pp_zero (0% on the site's scale)
 +//!   "safety_per_seat": 0,               // 1: safety is summed over won seats instead of averaged
-+//!   "reach_weight": 1.0,                // In reach: tie-breaker weight per seat of win-chance count beyond the
-+//!                                       //   rounded first level
-+//!   "pp_all_weight": 0.0,               // adds pp_all_weight * mean PP of all districts (smooths borders between
-+//!                                       //   districts outside the least compact quarter, e.g. packed city districts)
 +//!   "water_weight": 0.0,                // adds water_weight * (1 - min(crossings, cap) / cap), where
 +//!   "water_cap": 1.0,                   //   cap = max(water_cap * k, water_cap_min) (k = districts), at least 1;
 +//!   "water_cap_min": 0.0,               //   a floor so maps with few districts still feel the term, and
@@ -200,11 +195,9 @@ index 0000000..44de413
 +    pub pp_floor: f64,
 +    pub floor_climb: bool,
 +    pub pp_weight: f64,
-+    pub pp_min_weight: f64,
-+    pub pp_all_weight: f64,
 +    pub pp_cap: f64,
-+    pub pp_cap_slope: f64,
-+    pub reach_weight: f64,
++    /// compactness below this (0% on the site's scale) counts on a straight line (pipeline/metrics.py tidy_terms)
++    pub pp_zero: f64,
 +    pub water_weight: f64,
 +    pub water_cap: f64,
 +    pub water_cap_min: f64,
@@ -241,6 +234,10 @@ index 0000000..44de413
 +    pub group_vap_col: &'static str,
 +    pub group_targets: &'static [f64],
 +    pub group_spread: f64,
++    /// minority goal: a district's credit per group = share^group_power / the sum over groups (2026-12-21)
++    pub group_power: f64,
++    /// minority goal: penalize the squared gap to each target instead of the plain gap
++    pub group_squared: bool,
 +    pub power_tie: f64,
 +}
 +
@@ -334,11 +331,8 @@ index 0000000..44de413
 +        pp_floor: f("pp_floor", 0.0),
 +        floor_climb: data.get("floor_climb").and_then(|v| v.as_bool()).unwrap_or(false),
 +        pp_weight: f("pp_weight", 0.0),
-+        pp_min_weight: f("pp_min_weight", 0.0),
-+        pp_all_weight: f("pp_all_weight", 0.0),
 +        pp_cap: f("pp_cap", 0.0),
-+        pp_cap_slope: f("pp_cap_slope", 0.1),
-+        reach_weight: f("reach_weight", 1.0),
++        pp_zero: f("pp_zero", 0.0),
 +        water_weight: f("water_weight", 0.0),
 +        water_cap: f("water_cap", 1.0),
 +        water_cap_min: f("water_cap_min", 0.0),
@@ -379,6 +373,8 @@ index 0000000..44de413
 +        group_targets: Box::leak(data.get("group_targets").and_then(|v| v.as_array())
 +            .map(|a| a.iter().map(|x| x.as_f64().unwrap()).collect::<Vec<f64>>()).unwrap_or_default().into_boxed_slice()),
 +        group_spread: f("group_spread", 0.002),
++        group_power: f("group_power", 3.0),
++        group_squared: data.get("group_squared").and_then(|v| v.as_bool()).unwrap_or(false),
 +        power_tie: f("power_tie", 0.0),
 +    })
 +}
@@ -725,10 +721,11 @@ index 0000000..44de413
 +    let popf = |d: usize| -> f64 { if d == al { pr.a.7 } else if d == bl { pr.b.7 } else { st.pop[d] } };
 +    let cnt = if st.grp_cnt.is_empty() { vec![] } else {
 +        let mut c = st.grp_cnt.clone();
++        let (ga, gb) = (group_sums(p, graph, &prop.a_nodes), group_sums(p, graph, &prop.b_nodes));
 +        group_add(p, &mut c, &st.grp[al], -1.0);
 +        group_add(p, &mut c, &st.grp[bl], -1.0);
-+        group_add(p, &mut c, &group_sums(p, graph, &prop.a_nodes), 1.0);
-+        group_add(p, &mut c, &group_sums(p, graph, &prop.b_nodes), 1.0);
++        group_add(p, &mut c, &ga, 1.0);
++        group_add(p, &mut c, &gb, 1.0);
 +        c
 +    };
 +    let value = if !cnt.is_empty() {
@@ -807,13 +804,13 @@ index 0000000..44de413
 +    }
 +    if !st.grp_cnt.is_empty() {
 +        let (ga, gb) = (group_sums(p, graph, &prop.a_nodes), group_sums(p, graph, &prop.b_nodes));
-+        let mut c = std::mem::take(&mut st.grp_cnt);
-+        group_add(p, &mut c, &st.grp[prop.a_label], -1.0);
-+        group_add(p, &mut c, &st.grp[prop.b_label], -1.0);
-+        group_add(p, &mut c, &ga, 1.0);
-+        group_add(p, &mut c, &gb, 1.0);
 +        st.grp[prop.a_label] = ga;
 +        st.grp[prop.b_label] = gb;
++        // (recounted from every district's sums, not added and subtracted: no rounding drift over a long run; k <= ~50)
++        let mut c = vec![0.0; st.grp_cnt.len()];
++        for g in st.grp.iter() {
++            group_add(p, &mut c, g, 1.0);
++        }
 +        st.grp_cnt = c;
 +    }
 +    st.splits = pr.splits;
@@ -887,7 +884,6 @@ index 0000000..44de413
 +    // compactness: harmonic mean of the districts' Polsby-Popper scores, 1 / mean(1 / PP) (the average inverse
 +    // Polsby-Popper score on the 0-1 scale), so one very irregular district pulls it down hard
 +    let pp_mean = k as f64 / pps.iter().map(|&x| 1.0 / x.max(1e-12)).sum::<f64>();
-+    let pp_min = if p.pp_min_weight != 0.0 { vals.iter().map(|v| pp(v.2, v.3)).fold(f64::INFINITY, f64::min) } else { 0.0 };
 +
 +    let mut pp_violation = 0.0;
 +    if p.pp_floor > 0.0 && pp_mean < p.pp_floor {
@@ -907,7 +903,6 @@ index 0000000..44de413
 +        .collect();
 +    // seats goal: (seats won by the margin, total seats won) are lexicographic levels above the tie-breakers
 +    let mut lex: Option<(f64, f64)> = None;
-+    let mut reach_frac = 0.0;
 +    let primary = match p.goal {
 +        ManderGoal::Seats => {
 +            // Wins by the target party with share > 0.5 + margin. Below one seat, two
@@ -927,7 +922,7 @@ index 0000000..44de413
 +                if t > 0.5 {
 +                    // safety: every seat won, by its overall margin over 50% (capped at margin + safety_cap)
 +                    won_any += 1.0;
-+                    safety_sum += ((t - 0.5) / (p.margin + p.safety_cap)).sqrt(); // (uncapped: user, 2026-12-21)
++                    safety_sum += seat_safety(t); // (user, 2026-12-21; was the square root of the margin)
 +                }
 +                if t > thr {
 +                    wins += 1.0;
@@ -940,9 +935,8 @@ index 0000000..44de413
 +            }
 +            // safety: the mean over won seats, or (safety_per_seat, the tie-break) the sum, so each won seat counts
 +            // the same whatever the number of seats
-+            // settings other than "Any" (margin != 0): no safety term, in the search guidance as in the ranking (their
-+            // expected-seat count already rewards safer seats)
-+            let safety = if p.margin != 0.0 { 0.0 } else if p.safety_per_seat { safety_sum } else if won_any > 0.0 { safety_sum / won_any } else { 0.0 };
++            // In reach (margin < 0): no safety term, in the search guidance as in the ranking
++            let safety = if p.margin < 0.0 { 0.0 } else if p.safety_per_seat { safety_sum } else if won_any > 0.0 { safety_sum / won_any } else { 0.0 };
 +            let lost = k as f64 - wins;
 +            let packing = if lost > 0.0 { packing_sum / lost } else { 1.0 };
 +            let unpack = if wins > 0.0 { 1.0 - surplus_sum / wins } else { 1.0 };
@@ -965,19 +959,17 @@ index 0000000..44de413
 +            let wins_rank = if p.margin < 0.0 {
 +                // In reach: 90% better-year win chances + 7.5% win chances today (both 2-point) + 2.5% won today
 +                0.9 * shares.iter().map(|&s| norm_cdf(((if p.target_rep { 1.0 - s } else { s }) - thr) / REACH_SPREAD)).sum::<f64>()
-+                    + 0.075 * shares.iter().map(|&s| norm_cdf(((if p.target_rep { 1.0 - s } else { s }) - 0.5) / REACH_SPREAD)).sum::<f64>()
++                    + 0.075 * any
 +                    + 0.025 * won_any
 +            } else if p.margin > 0.0 {
-+                // (user, 2026-12-20) the last 5%: 2.5% won today + 2.5% safety ("Any"'s curve, full at 10 points over 50%)
++                // (user, 2026-12-21) 95% seats past the line + 5% won today; safety is in the tie-breaker, as in "Any"
 +                0.95 * shares.iter().map(|&s| norm_cdf(((if p.target_rep { 1.0 - s } else { s }) - thr) / SEAT_SPREAD)).sum::<f64>()
-+                    + 0.025 * won_any
-+                    + 0.025 * shares.iter().map(|&s| { let t = if p.target_rep { 1.0 - s } else { s };
-+                        if t > 0.5 { ((t - 0.5) / 0.1).sqrt() } else { 0.0 } }).sum::<f64>()
++                    + 0.05 * won_any
 +            } else {
 +                wins
 +            };
 +            // In reach: the first level is the win-chance count rounded to whole seats; what is left of it goes into the
-+            // tie-breaker at reach_weight per seat (the same exchange rate against compactness in every setting); no
++            // tie-breaker per seat (the same exchange rate against compactness in every setting); no
 +            // second level (seats won today would otherwise beat a better win-chance count)
 +            // (every setting but "Any": the expected count rounded to quarter seats, the rest into the tie-breaker)
 +            // (every setting but "Any": no levels -- the seat score plus the tie-breakers, a straight sum)
@@ -1064,7 +1056,7 @@ index 0000000..44de413
 +        }
 +        ManderGoal::Compact => pp_mean,
 +        ManderGoal::Minority => GROUP_COUNTS.with(|c| c.borrow().as_ref().map(|cnt| {
-+            -cnt.iter().zip(p.group_targets.iter()).map(|(n, t)| (n - t).abs()).sum::<f64>()
++            -cnt.iter().zip(p.group_targets.iter()).map(|(n, t)| if p.group_squared { (n - t) * (n - t) } else { (n - t).abs() }).sum::<f64>()
 +        })).expect("minority goal scored without group counts"),
 +        ManderGoal::Power => POWER_TOTALS.with(|c| c.borrow().as_ref().map(|(mu, var)| power_from_totals(p, mu, var, k).0))
 +            .unwrap_or_else(|| power_value(p, &shares).0),
@@ -1090,14 +1082,14 @@ index 0000000..44de413
 +    };
 +    let cap = (p.water_cap * k as f64).round().max(p.water_cap_min).max(1.0);
 +    let water = p.water_weight * (1.0 - (crossings as f64).min(cap) / cap);
-+    let pp_all = if p.pp_all_weight != 0.0 { pps.iter().sum::<f64>() / k as f64 } else { 0.0 };
 +    // compactness with smoothly diminishing returns: m (1 - e^(-c/m)), m = pp_cap (30% of the most compact map);
 +    // full weight at 0, 37% of it at m, a few percent near the most compact map -- no kink for maps to park at
++    // (below pp_zero, 0% on the site's scale: a straight line at the curve's slope there, so the score can't run away)
 +    let compact_term = if p.pp_cap > 0.0 {
-+        p.pp_cap * (1.0 - (-pp_mean / p.pp_cap).exp())
++        p.pp_cap * (1.0 - (-pp_mean.max(p.pp_zero) / p.pp_cap).exp())
++            + (pp_mean - p.pp_zero).min(0.0) * (-p.pp_zero / p.pp_cap).exp()
 +    } else { pp_mean };
-+    let rest = primary + p.pp_weight * compact_term + p.pp_min_weight * pp_min + water + p.pp_all_weight * pp_all
-+        + p.reach_weight * reach_frac - p.split_penalty * splits as f64;
++    let rest = primary + p.pp_weight * compact_term + water - p.split_penalty * splits as f64;
 +    // below the seat levels, the tie-breakers are squeezed into (0, 1) so they never outweigh a seat (monotone, so
 +    // their ranking is unchanged)
 +    let tie = 0.5 + 0.5 * rest / (1.0 + rest.abs()); // in (0, 1) for any value, never saturates
@@ -1353,13 +1345,19 @@ index 0000000..44de413
 +    out
 +}
 +
-+/// A district's soft majority counts added to (sign 1) or taken from (sign -1) the per-group totals.
++/// A district's credit per group added to (sign 1) or taken from (sign -1) the per-group totals: each group's share
++/// of the voting-age population raised to group_power, over the sum of those across groups (a district adds up to 1).
 +fn group_add(p: &ManderParams, cnt: &mut [f64], sums: &[f64], sign: f64) {
 +    if sums[0] <= 0.0 {
 +        return;
 +    }
++    let w: Vec<f64> = (0..cnt.len()).map(|g| (sums[g + 1] / sums[0]).max(0.0).powf(p.group_power)).collect();
++    let tot: f64 = w.iter().sum();
++    if tot <= 0.0 {
++        return;
++    }
 +    for g in 0..cnt.len() {
-+        cnt[g] += sign * norm_cdf((sums[g + 1] / sums[0] - 0.5) / p.group_spread);
++        cnt[g] += sign * w[g] / tot;
 +    }
 +}
 +
@@ -1392,6 +1390,12 @@ index 0000000..44de413
 +    }
 +    let score: f64 = (0..3).map(|j| p.power_weights[j] * prob[j] / n).sum::<f64>() + p.power_tie * exp_seats / n / k.max(1.0);
 +    (score, exp_seats / n)
++}
++
++/// A won seat's safety, margin / (margin + 10 points) (as metrics.seat_safety): 0 at a tie, 1/2 at a 10-point win.
++fn seat_safety(t: f64) -> f64 {
++    let m = (t - 0.5).max(0.0);
++    m / (m + 0.05)
 +}
 +
 +fn norm_cdf(x: f64) -> f64 {

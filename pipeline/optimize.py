@@ -547,10 +547,13 @@ FAIR_KINDS = ("competitive", "competitive_county", "proportional", "proportional
               "minority", "minority_county")
 
 # Proportional minority representation (user, 2026-12-21; U.S. House, states with "minority": True in states.py): minus
-# the sum over groups of |districts where the group is over half the voting-age population - its share of the state's
-# adults x seats|; each district counts on the seat curve (0.2 points of share wide) around 50%
+# the sum over groups of |the group's credit - its share of the state's adults x seats|; a district's credit per group is
+# its share of the voting-age population cubed, over the sum of the cubes across groups (each district adds up to 1;
+# 51-49 and 49-47-4 score alike, a 70% district counts 0.93). (Before, same day: majority districts on a curve 0.2
+# points wide around 50%, rounded targets -- no credit short of 50%, and districts with no majority at all.)
 GROUP_COLS = ("hisp", "black", "asian", "native", "pacific", "white")
-GROUP_SPREAD = 0.002
+GROUP_POWER = 3.0
+GROUP_SQUARED = os.environ.get("MANDER_GROUP_LOSS") != "plain"  # (user, 2026-12-21: squared gaps to the targets)
 _MINORITY = {}
 
 
@@ -568,26 +571,22 @@ def minority_profile(code, chamber, seats):
         vap = np.asarray(d["vap"], dtype=float)
         g = np.asarray([d[c] for c in GROUP_COLS], dtype=float)
         share = [float(x.sum() / vap.sum() * seats) for x in g]
-        # targets: the nearest whole number of districts (user, 2026-12-21: fractional targets had the search park a
-        # district at exactly 50% to count it in part; with whole districts the best map is the same either way)
-        _MINORITY[key] = {"vap": vap, "g": g, "share": [round(x, 4) for x in share], "targets": [float(round(x)) for x in share]}
+        _MINORITY[key] = {"vap": vap, "g": g, "share": [round(x, 4) for x in share], "targets": share}
     return _MINORITY[key]
 
 
 def minority_counts(plan, mp, seats):
-    """Per group, the soft count of districts where it is over half the voting-age population."""
-    from scipy.special import erf
+    """Per group, its credit summed over districts (share cubed over the district's sum of cubes)."""
     pl = np.asarray(plan, dtype=np.int64)
     vap = np.bincount(pl, weights=mp["vap"], minlength=seats + 1)[1:]
-    out = []
-    for x in mp["g"]:
-        sh = np.bincount(pl, weights=x, minlength=seats + 1)[1:] / np.maximum(vap, 1e-9)
-        out.append(float((0.5 * (1 + erf((sh - 0.5) / GROUP_SPREAD / np.sqrt(2))))[vap > 0].sum()))
-    return out
+    sh = np.asarray([np.bincount(pl, weights=x, minlength=seats + 1)[1:] for x in mp["g"]]) / np.maximum(vap, 1e-9)
+    w = np.maximum(sh, 0) ** GROUP_POWER
+    w = w / np.maximum(w.sum(axis=0), 1e-300)
+    return [float(x) for x in w[:, vap > 0].sum(axis=1)]
 
 
 def minority_value(plan, mp, seats):
-    return -sum(abs(n - t) for n, t in zip(minority_counts(plan, mp, seats), mp["targets"]))
+    return -sum((n - t) ** 2 if GROUP_SQUARED else abs(n - t) for n, t in zip(minority_counts(plan, mp, seats), mp["targets"]))
 # fair kinds scored by distance to a sorted-share profile (Average random map, Symmetric random map)
 PROFILE_KINDS = ("typical", "symmetric")
 
@@ -715,7 +714,8 @@ def fair_goal(kind, pc, typ=None):
     """The Rust objective's goal fields for a fair kind."""
     if kind.startswith("minority"):
         return {"goal": "minority", "group_cols": ["g_" + c for c in GROUP_COLS], "group_vap_col": "g_vap",
-                "group_targets": typ["targets"], "group_spread": GROUP_SPREAD}
+                "group_targets": typ["targets"], "group_power": GROUP_POWER,
+                "group_squared": GROUP_SQUARED}
     if kind.startswith("competitive"):
         g = {"goal": "competitive", "band": [0.45, 0.55], "flat_band": COMPETITIVE_FLAT}
         if typ and typ.get("seat_target") is not None:  # (the Symmetric random map's seat target)
@@ -1098,9 +1098,7 @@ def assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov=None
     m_best = plan_metrics([best["compact"], best["compact_county"]], seats, ctx)
     max_pp_plain, max_pp_county = (float(x) for x in m_best["pp_mean"])
     max_pp = max(max_pp_plain, max_pp_county)
-    # all-district mean PP of the most compact map, and the tie-breaker weights on this map's scale
-    max_pp_all = float(polsby_popper(np.asarray(best["compact"] if max_pp_plain >= max_pp_county else best["compact_county"],
-                                                dtype=np.int64), seats, ctx).mean())
+    # (the tie-breaker weights on this chamber's scale: tw_abs below)
 
     base_pp = random_baseline(code, chamber, seats, ctx)
 
@@ -1108,7 +1106,7 @@ def assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov=None
         return [0.0] + [round(base_pp + fr * (top - base_pp), 4) for fr in cfg["pp_floor_fractions"]]
 
     levels = {False: floors(max_pp), True: floors(max_pp_county)}
-    tw_abs = absolute_tidy(cfg["tidy_weights"], max_pp, max_pp_all, base_pp)
+    tw_abs = absolute_tidy(cfg["tidy_weights"], max_pp, base_pp)
     # match seats to the vote and highly competitive, plain and county-following: their own score plus the tie-breakers
     # every setting shares (compactness, detached pieces), at the fair settings' compactness level (cfg proportional
     # pp_fraction on the same scale as the levels); the county versions within the county-split cap
@@ -1325,7 +1323,6 @@ def assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov=None
         "pp_floor_levels": {"off": levels[False], "county": levels[True]},
         "random_pp": base_pp,  # 0% on the compactness scale (the mean of the chamber's random maps)
         "tidy_weights": tw_abs,  # absolute; the viewer ranks drawn maps against served ones with these
-        "max_pp_all": max_pp_all,
         "max_pp": max_pp_plain, "max_pp_county": max_pp_county, "min_county_splits": min_splits,
         "county_split_cap": split_cap, "proportional_target_seats": prop[1].get("target_seats"),
         # Typical maps' target: the random maps' mean sorted Dem shares, and the per-state weight
@@ -1572,9 +1569,8 @@ def tidy_up(code, chamber, folder, out_dir, steps, tmp=None, margins=None, compa
             ch_ = st["chambers"][chamber]
             obj = {"objective": "mander", **power.objective(e["target"], meta["seats"], ch_["supermajority"],
                                                              cfg["proportional"]["swing_range"]),
-                   "pp_floor": e["pp_floor"], "pp_min_weight": tw["pp_min"], "pp_weight": tw["pp_mean"],
-                   "pp_all_weight": tw.get("pp_all", 0.0), "pp_cap": tw.get("pp_cap", 0.0),
-                   "pp_cap_slope": tw.get("pp_cap_slope", 0.1),
+                   "pp_floor": e["pp_floor"], "pp_weight": tw["pp_mean"], "pp_cap": tw.get("pp_cap", 0.0),
+                   "pp_zero": tw.get("pp_zero", 0.0),
                    "water_weight": tw.get("water", 0.0) if has_water(cfg, p, edges) else 0.0,
                    "water_cap": tw.get("water_cap", 1.0), "water_cap_min": tw.get("water_cap_min", 0.0)}
             if e["county"]:
@@ -1590,9 +1586,7 @@ def tidy_up(code, chamber, folder, out_dir, steps, tmp=None, margins=None, compa
         obj = {"objective": "mander", "goal": "seats", "target": e["target"], "margin": e["margin"],
                "pp_floor": e["pp_floor"], "progress_weight": 0.0, "packing_weight": 0.0,
                "safety_weight": 0.0 if e["margin"] < 0 else tw["safety"], "safety_per_seat": 0,
-               "pp_min_weight": tw["pp_min"], "pp_weight": tw["pp_mean"],
-               "pp_all_weight": tw.get("pp_all", 0.0), "reach_weight": tw.get("reach", 1.0),
-               "pp_cap": tw.get("pp_cap", 0.0), "pp_cap_slope": tw.get("pp_cap_slope", 0.1),
+               "pp_weight": tw["pp_mean"], "pp_cap": tw.get("pp_cap", 0.0), "pp_zero": tw.get("pp_zero", 0.0),
                "water_weight": tw.get("water", 0.0) if has_water(cfg, p, edges) else 0.0,
                "water_cap": tw.get("water_cap", 1.0), "water_cap_min": tw.get("water_cap_min", 0.0)}
         if e["county"]:
@@ -1781,7 +1775,7 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
         with gzip.open(web / f"optimized_{chamber}.bin.gz") as f:
             plans0 = np.frombuffer(f.read(), dtype=np.uint8).reshape(len(meta0["plans"]), p["n"])
         for e, plan in zip(meta0["plans"], plans0):
-            if e["kind"] in ("compact", "compact_county") + FAIR_KINDS and e["kind"] not in best:
+            if e["kind"] in ("compact", "compact_county", "fewest_splits") + FAIR_KINDS and e["kind"] not in best:
                 best[e["kind"]] = plan.copy()
                 if e["kind"] == "proportional":
                     reused_prop = (plan.copy(), {k: e[k] for k in ("target_seats", "swing_range", "pp_floor") if k in e})
@@ -1836,6 +1830,16 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
     max_pp = max(max_pp_plain, max_pp_county)
     compact_start = best["compact"] if max_pp_plain >= max_pp_county else best["compact_county"]
     min_splits = int(m_compact["county_splits"][1])
+    # (2026-12-22) the served fewest-splits map sets the limit, as it does when maps are picked (it was the compact county
+    # map's splits here, so searches made county maps over the limit the pick then dropped)
+    if "fewest_splits" not in best and (web / f"optimized_{chamber}.json").exists():
+        meta_f = json.loads((web / f"optimized_{chamber}.json").read_text())
+        i_f = next((i for i, e in enumerate(meta_f["plans"]) if e["kind"] == "fewest_splits" and not e.get("rank")), None)
+        if i_f is not None:
+            with gzip.open(web / f"optimized_{chamber}.bin.gz") as fh:
+                best["fewest_splits"] = np.frombuffer(fh.read(), dtype=np.uint8).reshape(len(meta_f["plans"]), p["n"])[i_f].copy()
+    if "fewest_splits" in best:
+        min_splits = min(min_splits, int(plan_metrics([best["fewest_splits"]], seats, ctx)["county_splits"][0]))
     split_cap = math.ceil(min_splits * (1 + cfg["county_split_slack"]))
     print(f"[{chamber}] most compact PP {max_pp:.3f}; county-following PP {max_pp_county:.3f} "
           f"with {min_splits} splits (county-mode cap {split_cap})", flush=True)
@@ -1906,9 +1910,9 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
     # fair settings' compactness level (cfg proportional pp_fraction, on the levels' scale)
     pc = cfg["proportional"]
     t_fair = time.time()
-    max_pp_all = float(polsby_popper(np.asarray(compact_start, dtype=np.int64), seats, ctx).mean())
-    tw_fair = absolute_tidy(cfg["tidy_weights"], max_pp, max_pp_all, base_pp)
-    shared = {"pp_weight": tw_fair["pp_mean"], "pp_cap": tw_fair["pp_cap"], "water_weight": tw_fair.get("water", 0.0),
+    tw_fair = absolute_tidy(cfg["tidy_weights"], max_pp, base_pp)
+    shared = {"pp_weight": tw_fair["pp_mean"], "pp_cap": tw_fair["pp_cap"], "pp_zero": tw_fair.get("pp_zero", 0.0),
+              "water_weight": tw_fair.get("water", 0.0),
               "water_cap": tw_fair.get("water_cap", 1.0), "water_cap_min": tw_fair.get("water_cap_min", 0)}
     prop_floor = round(base_pp + pc["pp_fraction"] * (max_pp - base_pp), 4)
     profs_run = profile_targets(code, chamber, seats, ctx)
@@ -1990,7 +1994,9 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
                 near = near[: max(1, base_restarts - 1)]
                 n_c = min((base_restarts + 1) // 2 if county else min(2, base_restarts), base_restarts - len(near))
                 cstart = best["compact_county"] if county else compact_start
-                fstarts = [cstart] * n_c + near + ranked[: base_restarts - n_c - len(near)]
+                # minority, plain (user, 2026-12-21): also the enacted map, which often holds majority districts already
+                own = [enacted_start] if kind == "minority" and base_restarts - n_c - len(near) > 1 else []
+                fstarts = [cstart] * n_c + near + own + ranked[: base_restarts - n_c - len(near) - len(own)]
                 print(f"[{chamber}] {kind}: {len(near)} start(s) from maps on file", flush=True)
             for r in range(base_restarts):
                 jobs.append({**base, **base_search, "id": f"{kind}#{r}", "objective": obj,

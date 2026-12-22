@@ -69,18 +69,16 @@ STATES = {
             # feel each crossing (a cap of 2 x districts = 4 would let 13 crossings go unpenalized)
             # Fixed weights, the same in every chamber and setting: compactness (harmonic mean of the districts'
             # Polsby-Popper scores, "pp_mean"); safety, summed over won seats (per seat, so it means the same in every
-            # state; not for In reach, whose own term rewards safety); detached pieces ("water"); and for In reach the
-            # win-chance count beyond its rounded seat level ("reach", per seat). Below the seat levels the
-            # tie-breaker is squeezed into (0, 1).
+            # state; not for In reach, whose own term rewards safety); detached pieces ("water"). Below the seat levels
+            # the tie-breaker is squeezed into (0, 1).
             # compactness counts with smoothly diminishing returns, m (1 - e^(-c/m)), m = pp_cap_fraction (50% since
             # 2026-11-30, after a comparison of maps at 30% and 50%) x the most
-            # compact map (was: in full up to that bar, pp_cap_slope of it above -- maps piled up at the bar; the
-            # slope is unused since 2026-11-30)
-            # "Any" ranks safety : compactness : detached pieces 3 : 1 : 1 (user, 2026-12-21). Safety is the average per
-            # won seat, uncapped (was 0.1 x the sum, capped at R+20). Compactness 0-100% is worth pp_worth = 0.2, so
-            # safety is 0.6 and pieces 0.2; every other setting keeps 0.2 and 0.2, in seats
-            "tidy_weights": {"safety": 0.6, "pp_mean": 3.0, "pp_cap_fraction": 0.5, "pp_cap_slope": 0.1,
-                             "pp_min": 0.0, "pp_all": 0.0, "reach": 1.0,
+            # compact map (was: in full up to that bar, a tenth of it above -- maps piled up at the bar)
+            # "Any" ranks safety : compactness : detached pieces 8 : 1 : 1 (user, 2026-12-21). Safety is the won seats'
+            # average margin / (margin + 10 points) (was 0.1 x the sum of a square root of the margin, capped at R+20). Compactness 0-100% is worth pp_worth = 0.2, so
+            # safety is 1.6 and pieces 0.2; every other setting keeps 0.2 and 0.2, in seats
+            # (pp_min, pp_all, pp_cap_slope, reach and "relative" were deleted 2026-12-22: all 0 or unused)
+            "tidy_weights": {"safety": 1.6, "pp_mean": 3.0, "pp_cap_fraction": 0.5,
                              "water": 0.2, "water_cap": 2.0, "water_cap_min": 30},
             # near-optimal alternatives kept per gerrymander setting (the viewer's "1 of N" arrows): same seats,
             # tidy value within value_slack of the best (0.25 for the fixed weights above), and at least min_difference

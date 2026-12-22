@@ -408,7 +408,7 @@ def harder(src, out_dir):
             j.update(min_improvement=cfg["min_improvement"], levels=[floor])
         else:
             o.update(opt.fair_goal(e["kind"], cfg["proportional"], opt.fair_target(e["kind"], W["profs"])), pp_floor=floor, soft_floor=True,
-                     pp_weight=tidy["pp_mean"], pp_cap=tidy["pp_cap"], water_weight=tidy.get("water", 0.0),
+                     pp_weight=tidy["pp_mean"], pp_cap=tidy["pp_cap"], pp_zero=tidy.get("pp_zero", 0.0), water_weight=tidy.get("water", 0.0),
                      water_cap=tidy.get("water_cap", 1.0), water_cap_min=tidy.get("water_cap_min", 0))
             if not e["kind"].startswith("symmetric"):
                 o["target_first"] = e["kind"].split("_")[0]

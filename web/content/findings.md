@@ -74,7 +74,7 @@ A gerrymander wins many seats by narrow margins, so a big enough swing can flip 
 
 The 2026 Senate races give a preview. In North Carolina, South Carolina, Florida, Louisiana and Mississippi, Democrats did 5 to 12 points better than Harris did in 2024. We applied those Senate votes to the same maps:
 
-- Our strongest Republican gerrymanders, which give Democrats no seats on the 2024 vote, give them all 14 seats in North Carolina, 13 of 28 in Florida and most of the seats in the other three states. Even the maps built to hold every seat by 10 points fail in North Carolina.
+- Our strongest Republican gerrymanders, which give Democrats no seats on the 2024 vote, give them all 14 seats in North Carolina, 12 of 28 in Florida and most of the seats in the other three states. Even the maps built to hold every seat by 10 points fail in North Carolina.
 - Our strongest Democratic gerrymanders gain almost nothing. Their seats were already spread as far as they go, so a good year can't add more.
 - The most compact maps move with the vote, from 6 to 12 Democratic seats in North Carolina and from 8 to 11 in Florida.
 

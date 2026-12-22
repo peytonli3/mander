@@ -7,7 +7,7 @@ import { EXPORT_FORMATS, type ExportFormat, exportPlan } from "./export";
 import "./style.css";
 import { DEM, DEM_LETTER, DEM_WORD, LEGEND_MAX, setOpponent, LEGEND_MIN, REP, SWING_MAX, encodeShift, legendGradientCss, marginShift, shareColor, shareColorExpression, swingColorExpression,
   swingLegendCss } from "./colors";
-import { type Demographics, type Group, GROUP_COLORS, GROUP_LABELS, SELECTABLE, demoRow, districtShares, groupColorExpression, groupCount,
+import { type Demographics, type Group, DENSITY_RANGE, EXTRAS, GROUP_LABELS, INCOME_RANGE, RURAL_HEX, URBAN_HEX, isPacked, loadExtra, LARGEST_COLORS, LARGEST_ORDER, SELECTABLE, largestCode, demoRow, districtShares, groupColorExpression, groupCount,
   groupShare, loadDemographics } from "./demographics";
 import { mapMaker } from "./mapmakers";
 import { DATA_QS, TRIAL, dataUrl, getJSON, loadState, precinctShares, statewideShare } from "./data";
@@ -165,7 +165,33 @@ let pendingPlan: { state: string; chamber: string; code: string } | null = null;
 // optimizing a drawn plan (Web Worker)
 // target: whose seats to protect ("none" = Unbiased: population and compactness only); margin: always 0 since the
 // margin buttons were removed (2026-12-09: the optimizer polishes and balances, it doesn't hunt seats at a margin)
-const optSettings = { target: "dem" as "dem" | "rep" | "none", margin: 0, floor: 0, seconds: 30 }; // floor: index into the site's levels
+const optSettings = { target: "dem" as "dem" | "rep" | "none", margin: 0, floor: 0, effort: "light" as Effort }; // floor: index into the site's levels
+// (user, 2026-12-22) effort levels in place of run times: each stops when it stalls, at the latest at its ceiling
+type Effort = "light" | "medium" | "heavy";
+const EFFORT_CEILING: Record<Effort, number> = { light: 60, medium: 120, heavy: 600 };
+/** Precinct centroids for the Heavy polish (x scaled by cos of the mean latitude; a missing one takes its neighbors'
+ *  mean), per state; null if the file is missing. */
+const xyCache = new Map<string, Float64Array | null>();
+async function loadXY(code: string, adj: Adjacency): Promise<void> {
+  const pts = await getJSON<([number, number] | null)[]>(dataUrl(code, "centroids.json")).catch(() => null);
+  if (!pts) { xyCache.set(code, null); return; }
+  const ok = pts.filter((q): q is [number, number] => !!q);
+  const lat = ok.reduce((t, q) => t + q[1], 0) / Math.max(ok.length, 1), cx = Math.cos((lat * Math.PI) / 180);
+  const xy = new Float64Array(2 * pts.length).fill(NaN);
+  pts.forEach((q, i) => { if (q) { xy[2 * i] = q[0] * cx; xy[2 * i + 1] = q[1]; } });
+  for (let round = 0; round < 50; round++) {
+    let left = 0;
+    for (let u = 0; u < pts.length; u++) {
+      if (!Number.isNaN(xy[2 * u])) continue;
+      let x = 0, y = 0, m = 0;
+      for (let k = adj.start[u]; k < adj.start[u + 1]; k++) { const v = adj.nbr[k]; if (!Number.isNaN(xy[2 * v])) { x += xy[2 * v]; y += xy[2 * v + 1]; m++; } }
+      if (m) { xy[2 * u] = x / m; xy[2 * u + 1] = y / m; } else left++;
+    }
+    if (!left) break;
+  }
+  for (let i = 0; i < xy.length; i++) if (Number.isNaN(xy[i])) xy[i] = i % 2 ? lat : (ok[0]?.[0] ?? 0) * cx;
+  xyCache.set(code, xy);
+}
 let optWorkers: Worker[] | null = null; // one per parallel search while optimizing
 let stopOptimizing: (() => void) | null = null; // Stop: end the searches now and keep the best maps reported so far
 let optOriginal: Uint16Array | null = null;
@@ -293,7 +319,7 @@ function usElectionList() {
   // what was shown before (keepShown): its presidential year (another race: the year shown before), its group
   const sw = keepShown.election === SWING_ID;
   const year: NatYear = keepShown.election === "pres2020" ? 2020 : keepShown.election === BASE_ELECTION || sw ? 2024 : usYear;
-  const g = keepShown.group;
+  const g = keepShown.group && SELECTABLE.includes(keepShown.group) ? keepShown.group : null;
   if (year !== usYear) { usYear = year; nat.setYear(year); applyUsYear(); }
   candNames = usCandidates();
   setOpponent(false); // (a state's race with an independent: back to blue, user 2026-12-18)
@@ -316,14 +342,15 @@ function stateDemoRows(p: UsState | null): string {
 
 /** A state's group share statewide (NaN without data). */
 const stateGroupShare = (p: UsState, g: Group) =>
-  p.vap ? (g === "minority" ? p.vap - (p.white ?? 0) : (p[g] ?? 0)) / p.vap : NaN;
+  !p.vap || isPacked(g) && g !== "largest" ? NaN : g === "largest" ? largestCode((x) => p[x] ?? 0, p.vap)
+    : (g === "minority" ? p.vap - (p.white ?? 0) : (p[g as "white"] ?? 0)) / p.vap;
 
 /** National screen: color by a group's share of the voting-age population (null: by votes), as inside a state. */
 function setUsGroup(g: Group | null) {
   if (g && usSwing) setUsSwing(false);
   colorGroup = g;
   renderGroupLegend();
-  map.setPaintProperty("us-fill", "fill-color", (g ? groupColorExpression("v") : shareColorExpression("v")) as never);
+  map.setPaintProperty("us-fill", "fill-color", (g ? groupColorExpression("v", g) : shareColorExpression("v")) as never);
   nat.setGroup(g, swing);
   recomputeUS();
 }
@@ -347,7 +374,7 @@ function setUsSwing(on: boolean, reshow = true) {
       $("subtitle").textContent = `${usYear} presidential results`; }
   }
   renderGroupLegend();
-  const expr = (on ? swingColorExpression("v") : colorGroup ? groupColorExpression("v") : shareColorExpression("v")) as never;
+  const expr = (on ? swingColorExpression("v") : colorGroup ? groupColorExpression("v", colorGroup) : shareColorExpression("v")) as never;
   map.setPaintProperty("us-fill", "fill-color", expr);
   map.setPaintProperty("us-house-fill", "fill-color", (on ? swingColorExpression("v") : shareColorExpression("v")) as never);
   recomputeUS();
@@ -1060,23 +1087,25 @@ async function loadElectionList(code: string) {
   swingFrom = null;
   showSlider(true);
   $("election-section").hidden = true;
-  const [list, dm] = await Promise.all([
+  const [list, dm, ex] = await Promise.all([
     fetch(dataUrl(code, "elections.json")).then(async (r) =>
       r.ok && (r.headers.get("content-type") ?? "").includes("json") ? (await r.json()) as ElectionMeta[] : []).catch(() => []),
     loadDemographics(code),
+    loadExtra(code),
   ]);
   if (code !== STATE) return;
   electionList = list;
   demo = dm;
+  if (demo) demo.extra = ex;
   if (!electionList.length && !demo) return;
-  const groups = SELECTABLE;
+  const groups: Group[] = demo?.extra ? [...SELECTABLE, ...EXTRAS] : SELECTABLE;
   // (user, 2026-12-18) in order of year; within a year President, Senate, Governor
   const races = [{ id: BASE_ELECTION, label: "President 2024", dem_name: "Harris", rep_name: "Trump" }, ...electionList];
   const year = (l: string) => Number(l.match(/\d{4}/)?.[0] ?? 0), rank = (l: string) => ["President", "Senate", "Governor"].findIndex((w) => l.includes(w));
   races.sort((x, y) => year(x.label) - year(y.label) || rank(x.label) - rank(y.label));
   sel.innerHTML = `<optgroup label="Votes">` +
     races.map((e) => `<option value="${esc(e.id)}">${esc(e.label)} (${esc(e.dem_name)}–${esc(e.rep_name)})</option>`).join("") +
-    "</optgroup>" + (demo ? `<optgroup label="Share of voting-age population">${groups.map((g) =>
+    "</optgroup>" + (demo ? `<optgroup label="Population">${groups.map((g) =>
       `<option value="vap:${g}">${esc(GROUP_LABELS[g])}</option>`).join("")}</optgroup>` : "") +
     (electionList.some((e) => e.id === "pres2020") ? `<optgroup label="Swing"><option value="${SWING_ID}">2020 → 2024 (President)</option></optgroup>` : "");
   sel.value = BASE_ELECTION;
@@ -1086,7 +1115,7 @@ async function loadElectionList(code: string) {
   // the group the map was colored by
   const { election: el, group: g } = keepShown;
   if (el === SWING_ID ? electionList.some((e) => e.id === "pres2020") : el !== BASE_ELECTION && electionList.some((e) => e.id === el)) await setElection(el);
-  if (g && demo && code === STATE) await setElection(`vap:${g}`);
+  if (g && demo && code === STATE && groups.includes(g)) await setElection(`vap:${g}`);
 }
 
 /** Show another election's votes on the map, hovers and seat counts (not the metrics table). */
@@ -1550,7 +1579,7 @@ function recompute() {
   const byDistrict = sw && result && assign ? districtSwing(sw, assign, data.enacted[view].seats)
     : g && result && assign ? districtShares(demo!, assign, data.enacted[view].seats)[g] : null;
   const precinctV = (i: number) => sw ? encodeShift(marginShift(sw.dem[i], sw.rep[i], p.dem[i], p.rep[i]))
-    : g ? (demo!.vap[i] > 0 ? groupCount(demo!, g, i) / demo!.vap[i] : NaN) : shares[i];
+    : g ? (isPacked(g) ? groupShare(demo!, g, [i]) : demo!.vap[i] > 0 ? groupCount(demo!, g, i) / demo!.vap[i] : NaN) : shares[i];
   if (map?.getSource(SRC)) {
     for (let i = 0; i < p.n; i++) {
       let v = drawing && colorBy === "precinct" ? precinctV(i)
@@ -1666,19 +1695,19 @@ function renderGroupLegend() {
     el = $("group-legend");
   }
   const sw = mode === "us" ? usSwing : swingFrom !== null;
-  el.hidden = !colorGroup && !sw;
+  el.hidden = !(colorGroup === "largest" || colorGroup === "income" || colorGroup === "density") && !sw;  // (a single group, degree: no legend)
   if (sw) {
     el.innerHTML = `<div class="legend-bar" style="background:${swingLegendCss()}"></div>
       <div class="legend-ticks">${[-10, -5, 0, 5, 10].map((v) => `<span style="left:${(50 + v / (2 * SWING_MAX) * 100).toFixed(2)}%;transform:translateX(-50%)">${v === 0 ? "0" : v > 0 ? `D+${v}` : `R+${-v}`}</span>`).join("")}</div>
       <div class="legend-ends"><span>R+${SWING_MAX}</span><span>Shift in margin, 2020 → 2024</span><span>D+${SWING_MAX}</span></div>`;
-  } else if (colorGroup) {
-    // the bar runs linearly in the share (ticks every 25%); its colors follow the scale's square root, so each color sits
-    // at the share t^2 (0, 6.25, 25, 56.25, 100%)
-    const n = GROUP_COLORS.length - 1;
-    const grad = GROUP_COLORS.map((c, k) => `${c} ${((k / n) ** 2 * 100).toFixed(2)}%`).join(", ");
-    el.innerHTML = `<div class="legend-bar" style="background:linear-gradient(to right, ${grad})"></div>
-      <div class="legend-ticks">${[25, 50, 75].map((v) => `<span style="left:${v}%;transform:translateX(-50%)">${v}%</span>`).join("")}</div>
-      <div class="legend-ends"><span>0%</span><span>${esc(GROUP_LABELS[colorGroup])}, share of voting age</span><span>100%</span></div>`;
+  } else if (colorGroup === "largest") {
+    el.innerHTML = `<div class="largest-key">${LARGEST_ORDER.map((g) =>
+      `<span><i style="background:${LARGEST_COLORS[g][1]}"></i>${esc(g === "white" ? "White" : GROUP_LABELS[g])}</span>`).join("")}</div>`;
+  } else if (colorGroup === "income") {
+    el.innerHTML = `<div class="legend-ends"><span>$${INCOME_RANGE[0] / 1000}k</span><span>$${INCOME_RANGE[1] / 1000}k+</span></div>`;
+  } else if (colorGroup === "density") {
+    el.innerHTML = `<div class="largest-key"><span><i style="background:${URBAN_HEX}"></i>Urban</span><span><i style="background:${RURAL_HEX}"></i>Rural</span></div>
+      <div class="legend-ends"><span>${DENSITY_RANGE[0]} per sq mi</span><span>${DENSITY_RANGE[1].toLocaleString()}</span></div>`;
   }
 }
 
@@ -1972,17 +2001,24 @@ function renderGroupLine(seats: number) {
   let vap = 0;
   for (const x of d.vap) vap += x;
   const parts: string[] = [];
-  for (const g of ["hisp", "black", "asian", "native", "pacific", "white"] as Group[]) {
+  // credit per district (2026-12-21, as pipeline/optimize.py minority_counts): each group's share cubed over the sum of cubes
+  const groups = ["hisp", "black", "asian", "native", "pacific", "white"] as Group[];
+  const credit = groups.map(() => 0);
+  for (let k = 1; k <= seats; k++) {
+    const w = groups.map((g) => Math.max(s[g][k] || 0, 0) ** 3);
+    const t = w.reduce((a, b) => a + b, 0);
+    if (t > 0) w.forEach((x, i) => (credit[i] += x / t));
+  }
+  groups.forEach((g, i) => {
     let tot = 0;
     for (const x of d[g as "hisp"]) tot += x;
-    const target = Math.round((tot / vap) * seats);
-    let n = 0;
-    for (let k = 1; k <= seats; k++) if (s[g][k] > 0.5) n++;
-    if (n || target) parts.push(`${g === "white" ? "White" : GROUP_LABELS[g]} ${n} (target ${target})`);
-  }
-  el.innerHTML = `Majority districts: ${parts.join(" · ")} ${info("Districts where a group is over half the voting-age " +
-    "population, and its share of the state's adults times the seats, rounded. Voting-age population, not citizens.",
-    "About majority districts")}`;
+    const target = (tot / vap) * seats;
+    if (credit[i] >= 0.05 || target >= 0.05)
+      parts.push(`${g === "white" ? "White" : GROUP_LABELS[g]} ${credit[i].toFixed(1)} (target ${target.toFixed(1)})`);
+  });
+  el.innerHTML = `Districts by group: ${parts.join(" · ")} ${info("Each district counts toward its groups by their share " +
+    "of the voting-age population, with larger groups weighted more: 51-49 gives about 0.53 and 0.47, a 70% district 0.93. " +
+    "Targets are each group's share of the state's adults times the seats.", "About districts by group")}`;
 }
 
 /** Big Democratic vs Republican seat numbers for the plan on the map (at the current swing). */
@@ -2629,7 +2665,7 @@ function applyDrawStyle() {
   const districtColors = drawing && (colorBy === "district" || pieceFocus !== null);
   for (const id of ["water-links", "water-links-hover"]) if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", drawing ? "visible" : "none");
   map.setPaintProperty("precinct-fill", "fill-color", districtColors ? drawFill()
-    : (swingFrom ? swingColorExpression("v") : colorGroup ? groupColorExpression("v") : shareColorExpression("v")) as never);
+    : (swingFrom ? swingColorExpression("v") : colorGroup ? groupColorExpression("v", colorGroup) : shareColorExpression("v")) as never);
   map.setPaintProperty("precinct-fill", "fill-opacity", districtColors ? 0.78 : 0.82);
   // by precinct: each precinct has its own color, so districts show only by their borders -- make those bold
   // (white casing, thicker dark line) and the precinct lines fainter
@@ -3269,7 +3305,7 @@ function wireDraw() {
   };
   pick("#opt-target", "target", (v) => { optSettings.target = v as "dem" | "rep" | "none"; });
   pick("#opt-floor", "floor", (v) => { optSettings.floor = Number(v); });
-  pick("#opt-time", "seconds", (v) => { optSettings.seconds = Number(v); });
+  pick("#opt-time", "effort", (v) => { optSettings.effort = v as Effort; });
   $("opt-run").addEventListener("click", () => toggleOptimize());
   renderOptControls();
 }
@@ -3290,7 +3326,7 @@ function renderOptControls() {
     b.textContent = i === 0 ? "No limit" : `≥ ${floorPercent(levels[i])}%`;
   }
   on("#opt-floor", "floor", optSettings.floor);
-  on("#opt-time", "seconds", optSettings.seconds);
+  on("#opt-time", "effort", optSettings.effort);
   if (drawing && !optWorkers && drawings.has(view)) $("draw-compare").innerHTML = compareWithSite();
   const run = $("opt-run");
   run.textContent = optWorkers ? "Stop" : "Balance & polish";
@@ -3466,6 +3502,12 @@ function toggleOptimize() {
   if (optWorkers) { stopOptimizing?.(); return; }
   const dr = drawings.get(view);
   if (!dr) return;
+  if (optSettings.effort === "heavy" && !xyCache.has(data.code)) { // (Heavy: the centroids first)
+    const code = data.code;
+    $("opt-status").textContent = "Loading precinct positions…";
+    void loadXY(code, adj).then(() => { if (data.code === code) toggleOptimize(); });
+    return;
+  }
   const p = data.precincts;
   const n = p.n;
   const elen = new Float64Array(adj.nbr.length);
@@ -3506,14 +3548,14 @@ function toggleOptimize() {
     pop: Float64Array.from(p.pop), dem: Float64Array.from(p.dem), rep: Float64Array.from(p.rep),
     area: Float64Array.from(p.area), outer: Float64Array.from(p.outer_len),
     assign: Int32Array.from(dr.assign), tol, target, margin, ppFloor,
-    tidy: { safety: unbiased ? 0 : tw.safety, pp_mean: tw.pp_mean, pp_cap: tw.pp_cap ?? 0 },
-    seconds: optSettings.seconds, seed: 0,
+    tidy: { safety: unbiased ? 0 : tw.safety, pp_mean: tw.pp_mean, pp_cap: tw.pp_cap ?? 0, pp_zero: tw.pp_zero ?? 0 },
+    seconds: EFFORT_CEILING[optSettings.effort], seed: 0, effort: optSettings.effort,
+    xy: optSettings.effort === "heavy" ? xyCache.get(data.code) ?? undefined : undefined,
     usable, land: landE,
     // the water term (fewer detached pieces): the pipeline's search weight, the site's ranking weight in the tidy phase
     water: { search: 0.25, tidy: tw.water, cap: Math.max(1, Math.round(tw.water_cap * dr.seats), tw.water_cap_min) },
     keepSeats: !unbiased, // (protecting a party: never gives one of its seats away -- user, 2026-12-09)
     unbiased,
-    polishOnly: optSettings.seconds <= 30, // (30 s: polish and balance only, border moves; longer runs search seats)
     county: ctyIdx,
   };
   const startKey = dr.count[0] === 0 ? gerryKey(ctx, dr.assign, dr.seats, target, margin, tw) : null;
@@ -3609,7 +3651,7 @@ function toggleOptimize() {
         const now = performance.now();
         if (m.assign && top === wi && now - lastPreview > 400) { lastPreview = now; previewPlan(m.assign); }
         const steps = latest.reduce((s, x) => s + x.steps, 0);
-        const phase = m.phase === "prepared" ? "Prepared the drawing; optimizing" : m.phase === "tidy" ? "Polishing (site's ranking)" : m.phase === "balance" ? "Balancing population first, keeping every seat" : m.phase === "climb" ? `Raising compactness to ≥ ${floorPercent(ppFloor)}% without losing seats (now ${floorPercent(m.score + 2000)}%)` : "Optimizing seats";
+        const phase = m.phase === "prepared" ? "Prepared the drawing; optimizing" : m.phase === "tidy" ? "Polishing (site's ranking)" : m.phase === "polish" ? "Filling bays and trimming arms" : m.phase === "balance" ? "Balancing population first, keeping every seat" : m.phase === "climb" ? `Raising compactness to ≥ ${floorPercent(ppFloor)}% without losing seats (now ${floorPercent(m.score + 2000)}%)` : "Optimizing seats";
         $("opt-status").textContent = `${phase}… ${nW} parallel searches, ${int(steps)} steps` +
           (unbiased ? "." : `; ${party} seats so far: ${fmtW(latest[top].wins)}${by}.`);
       } else {

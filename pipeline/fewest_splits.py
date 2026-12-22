@@ -28,6 +28,8 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).parent))
 import limits  # noqa: E402
 import refine  # noqa: E402
+
+GIVE_UP = 300.0  # seconds after the grouping without a map (--give-up; 2026-12-22 retries of the timed-out chambers: 1800)
 from burst_polish import Burst  # noqa: E402
 from county_groups import cutter  # noqa: E402
 from metrics import PlanContext  # noqa: E402
@@ -128,8 +130,8 @@ def chamber(job):
     name = lambda g: (g[0].tobytes(), g[1])  # noqa: E731
 
     def divide(nodes, m, tries=200):
-        if time.time() - t0 > seconds + 300:
-            raise TimeoutError("no map within 5 minutes after the grouping")
+        if time.time() - t0 > seconds + GIVE_UP:
+            raise TimeoutError(f"no map within {GIVE_UP / 60:.0f} minutes after the grouping")
         if m == 1:
             return [nodes] if joined(nodes) else None
         for _ in range(6):
@@ -249,8 +251,11 @@ def main():
     ap.add_argument("only", nargs="*")
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--seconds", type=float, default=30)
+    ap.add_argument("--give-up", type=float, default=300, help="seconds after the grouping without a map before giving up")
     ap.add_argument("--polish", type=float, default=60)
     a = ap.parse_args()
+    global GIVE_UP
+    GIVE_UP = a.give_up  # (the workers are forked: they see it)
     a.out.mkdir(parents=True, exist_ok=True)
     jobs = [(s, ch, a.seconds, a.polish, a.out) for s, v in STATES.items() for ch, c in v["chambers"].items()
             if c["seats"] > 1 and os.path.exists(WEB_ROOT / s / "graph.json") and (not a.only or s in a.only or f"{s}:{ch}" in a.only)

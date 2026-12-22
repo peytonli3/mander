@@ -41,6 +41,7 @@ def lib():
         i, d, l, u = ctypes.c_int32, ctypes.c_double, ctypes.c_int64, ctypes.c_uint64
         _lib.pieces.argtypes = [i, I32, I32, I32, i]
         _lib.anneal.restype = d
+        _lib.set_zero.argtypes = [d]
         _lib.anneal.argtypes = [i, i, I32, I32, F64, I32, I32, I32, I32, F64, F64, F64, F64, F64, I32, i, i, d, d, F64, F64, d, d, d, d,
                                 d, d, U8, I32, l, d, d, u, d, d]
     return _lib
@@ -178,31 +179,35 @@ class Polish:
 
     def anneal(self, a, active, steps, T0, T1, pen=1.0):
         self.seed += 1
+        lib().set_zero(self.tidy.get("pp_zero", 0.0))
         lib().anneal(self.n, self.k, self.nx, self.nadj, self.nlen, self.lx, self.ladj, self.jx, self.jadj, self.pop, self.own,
                      self.tp, self.area, self.outer, self.county, self.nc, self.cap, self.lo, self.hi,
                      np.ascontiguousarray(self.thr, dtype=np.float64), np.ascontiguousarray(self.top, dtype=np.float64),
                      *self.seat_term(),
                      self.tidy["pp_mean"], self.tidy.get("pp_cap", 0.0), self.floor,
                      np.ascontiguousarray(active, dtype=np.uint8), a, int(steps), T0, T1, self.seed, pen,
-                     0.025 if self.target and self.margin > 0 and not self.free else 0.0)
+                     self.tidy["safety"] / max(self.won(), 1) if self.target and self.margin > 0 and not self.free else 0.0)
         return a
 
     def seat_term(self):
         """(weight, center, span) of the ranking's seat term for the repair (2026-12-19, user: safer seats count as in the
-        ranking): Any: safety averaged over won seats (sqrt, no cap) at the ranking's weight; other
+        ranking): Any (span 0): margin / (margin + 10 points), averaged over won seats, at the ranking's weight; other
         margins: win chances on the seat score's curve (In reach its main term); none once a climb gives seats up."""
         if not self.target or self.free:
             return 0.0, 0.0, 1.0
         if self.margin == 0:
             # (the C code sums over won seats: the weight is divided by their number, so it is the ranking's average)
-            won = int((np.bincount(self.a, self.own, self.k) / np.bincount(self.a, self.tp, self.k) > 0.5).sum())
-            return self.tidy["safety"] / max(won, 1), 0.0, self.margin + 0.10
+            return self.tidy["safety"] / max(self.won(), 1), 0.0, 0.0
         from metrics import EXPECTED_SPREAD, REACH_SPREAD
         return (0.9, 0.5 + self.margin, -REACH_SPREAD) if self.margin < 0 else (0.95, 0.5 + self.margin, -EXPECTED_SPREAD)
 
+    def won(self):
+        return int((np.bincount(self.a, self.own, self.k) / np.bincount(self.a, self.tp, self.k) > 0.5).sum())
+
     def safety(self, a):  # summed over won seats, as the C code does (seat_term divides by their number)
         t = np.bincount(a, self.own, self.k) / np.bincount(a, self.tp, self.k)
-        return float(np.sqrt(np.clip((t - 0.5) / (self.margin + 0.10), 0, None)).sum())
+        from metrics import seat_safety
+        return float(seat_safety(t[t > 0.5]).sum())
 
     def compact(self, a):
         A, per = self.sums(a)

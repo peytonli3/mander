@@ -280,7 +280,16 @@ check (`pipeline/parity.py`) confirms all three give the same scores.
   and compactness counts once per map. Safety became the average per won seat.
   At equal weights the pick kept Alabama's weakest Republican seat at R+15 (94% compact) over R+22 (80%), since the
   average hardly moves when margin shifts from strong seats to weak ones. Weights: safety 3, compactness 1, detached
-  pieces 1 (as before).
+  pieces 1 (as before). Over 38 states this still left as many weakest seats worse (11 by 2 points or more) as better
+  (8): the square root values a point at R+20 only 1.4 times a point at R+40. Safety then became the average chance a won
+  seat holds after a statewide swing (Student t, 4 degrees of freedom, 5 points of share), at weight 8: 12 better, 2
+  worse, 3 points of compactness less on average. +5 to +20 got the same tie-breaker (their score
+  is now 95% seats past the line + 5% seats won), so that a map with every seat past +10 is the best Any, +5 and +10 map
+  alike: 84 of 93 such cases on file, 32 before. In reach has no safety part.
+- 2026-12-21, later: the chance to hold is worth about the same per point from a tie to 8 points, so Georgia's Republican
+  map went from 14 seats at R+1.7 to R+4.1 to eight seats under R+1. Safety is now the average of margin / (margin + 10
+  points), still at weight 8: over 76 maps, 13 weakest seats 2 points or more safer and 2 weaker than before the day's
+  changes, 14 fewer won seats under 1 point, 4 points of compactness less on average.
 
 ## Searching for maps
 
@@ -376,13 +385,14 @@ setting and compactness level.
   - **Options:**
     - *Protect D seats* / *Protect R seats*: never gives away a seat that party wins in the drawing.
     - *Unbiased*: protects no seats and scores no seats; it only balances population and improves compactness.
-    - Run length: 30 s, 2 min or 10 min.
+    - Effort (since 2026-12-22, in place of run lengths of 30 s, 2 min and 10 min): *Light*, *Medium* or *Heavy*.
+      Each phase ends when it stops improving; the ceilings are 1, 2 and 10 minutes.
   - **Preparation:** unpainted precincts join a neighboring district; stray pieces of a district rejoin the
     neighbor they touch most.
   - **Balance first** (when a district is outside the population limit), with population as the only goal:
     - The search uses gradual two-district re-splits, starting from the districts that are off and their
       neighbors, so districts already in balance stay as drawn.
-    - It gets half the run (3 minutes for 10-minute runs). For the first two thirds of that time it keeps every
+    - It gets half the ceiling (3 minutes for Heavy). For the first two thirds of that time it keeps every
       protected seat. In the last third it may give up one seat, and the result says so.
     - If even that fails, it reports an error and the drawing is unchanged.
   - **Compactness level:** a drawing below the chosen level then climbs to it. Each step makes the single-precinct
@@ -390,12 +400,20 @@ setting and compactness level.
     population further out of bounds. When no move helps, it tries seat-keeping re-splits and restarts from its
     most compact plan. If it can't reach the level in half the run time, it stops and reports that instead of
     trading seats for compactness.
-  - **Seats** (2- and 10-minute runs with a party chosen): a search for more of that party's seats, as on the
-    site, with the population target tightening in stages.
+  - **Seats** (Medium and Heavy with a party chosen): a search for more of that party's seats, as on the site,
+    with the population target tightening in stages. The last stage ends after 15 s (Heavy 45 s) without a gain.
   - **Polish:** the site's tie-breakers.
-    - 30-second runs use border moves only: single precincts and peninsula swaps.
-    - Longer runs also use two-district re-splits.
-    - At the end, all runs do peninsula swaps, the county-split cleanup and population equalizing.
+    - Light: sweeps of every single-precinct border move, keeping those that raise the score, until a whole sweep
+      keeps nothing; then population equalizing.
+    - Medium: two-district re-splits and random border moves until 15 s pass without a gain, then peninsula swaps,
+      the county-split cleanup and population equalizing.
+    - Heavy: as Medium (45 s without a gain), then the pipeline's hull polish (`web/src/hullpolish.ts`, a port of
+      `pipeline/hull_polish.py`): bay fills, arm trims and corner-county shaves, each followed by an annealed
+      repair, kept only if the map ranks higher; then equalizing.
+    - Equalizing (since 2026-12-22): each step weighs the 200 single-precinct moves that even out population most and
+      makes the one that costs the least score; it may give back at most 0.002 in all and never more than the polish
+      gained, and a result ranked below the map the polish started from is replaced by that map. (Before, it took the
+      move that evened population most, and Light runs often ended slightly less compact than they started.)
 - **County splits in "Balance & polish"** (since 2026-12-09). Splits are counted as each county's number of districts
   minus one, summed. While polishing, each split added beyond the count at the start of polishing costs as much as
   0.005 compactness in the tie-breaker, so a new split needs a real compactness gain. At the end, after the
@@ -485,6 +503,15 @@ setting and compactness level.
   seats. Overshoot penalized like shortfall (user: counting white voters too). Targets rounded to whole districts after
   a test run parked a district at exactly 50% to count it in part. 50% follows Bartlett v. Strickland's test for a
   Voting Rights Act district; voting-age, not citizen voting-age, population.
+- 2026-12-21, after the pilot (user): majority counting replaced by a share-cubed credit. A 50% line scored 51-49 (1 and
+  0) far from 49-47-4 (0 each), gave nothing for raising a group from 35% to 45%, and made the search draw districts with
+  no majority when a group's target couldn't be reached (Georgia: a 48-41 Black and white district, so white didn't go
+  over its target). Each district now gives each group share^3 / the sum of cubes; targets are exact shares, no
+  longer rounded. Considered and dropped: a pull toward the next majority district (the credit does that now), half
+  credit for pluralities, a 55% floor, less credit above 65% (proportional targets already stop packing), best-effort
+  districts for groups that can't reach a majority. The enacted map is now also a starting map.
+- 2026-12-21 (user): squared gaps to the targets in place of plain gaps (one large gap is worse than several small
+  ones). Georgia test: squared total 5.1 -> 4.5, a fourth Black-majority district, compactness 61% -> 42%.
 
 ## Display only
 
