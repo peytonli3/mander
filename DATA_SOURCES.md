@@ -193,6 +193,14 @@ Configured in `pipeline/states.py`; each gets a full section here once built and
   downloads short). Until `data/raw/TX/baf_congress.zip` exists, Texas builds its legislature only (`states.py`).
 - **Connecticut:** results by town; counties replaced by the nine planning regions (Census 2022 county
   equivalents) for county-split counts; towns split by enacted plans as in Maine.
+- **Connecticut and Hawaii, rebuilt from block groups (trial, 2026-12-22, user):** towns (CT, 488 units) and NYT
+  precincts (HI, 250) were too coarse for the legislative chambers: even the enacted maps were 22-103% off their
+  population limits on them, and no random maps could be drawn. Units are now the 2020 Census block groups (TIGER/Line
+  `tl_2020_<fips>_bg.zip`; `pipeline/prep/prep_block_groups.py`), split along enacted district lines where a plan cuts
+  one. Votes: RDH's 2024 results disaggregated to 2020 blocks, summed per block group; RDH reports CT by 756 precincts
+  and HI by 247, and below them votes are RDH's estimates by voting-age population (the page says "Votes estimated by
+  block group"). Connecticut's block groups take the planning region of the town holding their interior point. The
+  old units and every map drawn on them: `data/backup/before-bg/`.
 - **Alaska:** precinct results from the Division of Elections (`ENRbyPrecinct.csv`, saved by hand), with absentee,
   early and questioned ballots reported per House district allocated to precincts by
   `pipeline/prep/prep_ak.py` (each precinct's reported share plus one uniform shift per district; statewide totals

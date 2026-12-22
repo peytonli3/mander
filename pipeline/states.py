@@ -431,7 +431,7 @@ STATES["CT"] = _state("Connecticut", "09", "CT", "EPSG:26918", 3_605_944, {
                        r"09_CT_SLDU22\.txt$", 0.05),
     "house": _chamber("CT House", 151, "2021 House plan (Reapportionment Commission)", "2021-11-18", _BEF22, _SLDL22,
                       r"09_CT_SLDL22\.txt$", 0.10),
-}, _ens(5, 81), split_by_plans=True, unit_label="town", county_names={
+}, _ens(5, 81), split_by_plans=True, unit_label="block group", estimated_all=True, estimate_note={"subtitle": "Votes estimated by block group", "info": "Connecticut reports results by precinct. Each precinct's votes are shared among its Census blocks by adult population (Redistricting Data Hub) and added up into block groups."}, county_names={  # (2026-12-22: block groups, were towns)
     "09110": "Capitol Planning Region", "09120": "Greater Bridgeport Planning Region",
     "09130": "Lower Connecticut River Valley Planning Region", "09140": "Naugatuck Valley Planning Region",
     "09150": "Northeastern Connecticut Planning Region", "09160": "Northwest Hills Planning Region",
@@ -450,7 +450,7 @@ STATES["HI"] = _state("Hawaii", "15", "HI", "EPSG:26904", 1_455_271, {
                        r"15_HI_SLDU22\.txt$", 0.10),
     "house": _chamber("HI House", 51, "2022 House plan (Reapportionment Commission)", "2022-01-28", _BEF22, _SLDL22,
                       r"15_HI_SLDL22\.txt$", 0.10),
-}, _ens(2, 91))
+}, _ens(2, 91), split_by_plans=True, unit_label="block group", estimated_all=True, estimate_note={"subtitle": "Votes estimated by block group", "info": "Hawaii reports results by precinct. Each precinct's votes are shared among its Census blocks by adult population (Redistricting Data Hub) and added up into block groups."})  # (2026-12-22: block groups, were NYT precincts)
 
 # Washington: "Land areas may be deemed contiguous if they share a common land border or are connected by a
 # ferry, highway, bridge, or tunnel" (RCW 44.05.090(2)(b)): the state ferry routes are links. One set of
