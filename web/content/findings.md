@@ -62,6 +62,17 @@ We grade every current map by how many seats it gives one party beyond what rand
 
 Maps drawn by courts, independent commissions or both parties together score far better, mostly an A or a B, and none gets an F. That doesn't make every one-party map a gerrymander: in small, lopsided states such as Arkansas or Oklahoma there's little to gain, and many of those maps get an A.
 
+## Current maps represent minority groups closely, and gerrymanders don't
+
+For every map we measure how far it is from giving each racial and ethnic group a share of the districts that matches its share of the state's adults. Each district counts toward the groups that live there, mostly the largest one, and we add up how far each group ends up from its fair share. We looked at the 37 states with three or more districts.
+
+- **Most current maps come closer than random maps.** In 28 of the 37 states, the map in use is closer than a typical random map, and in 19 it is closer than 9 out of 10 random maps. Georgia, Alabama, Louisiana, South Carolina, Illinois, New York, New Jersey and Virginia are among the closest. Mapmakers draw districts around minority communities on purpose, often because the Voting Rights Act requires it, while random maps tend to split those communities up. Alabama's and Louisiana's second districts where Black voters can choose their representative came out of court cases.
+- **Republican gerrymanders usually move away from it.** In 19 states, our strongest Republican map is further off than 9 out of 10 random maps. Race and party overlap, especially in the South, so a map that splits up or packs in Democratic voters does the same to Black and Hispanic voters.
+- **Democratic gerrymanders depend on the region.** In most northern states, and in Virginia and North Carolina, our strongest Democratic map is further off than any random map, because it spreads dense city neighborhoods across several districts. In Alabama, Louisiana, Mississippi and South Carolina it comes closer than the map in use: to win more seats there, Democrats have to draw more districts where Black voters are a majority or close to one.
+- **Tennessee is the exception among current maps.** Its map is further off than every random map. It divides Nashville's Black population among three districts.
+
+Our gerrymanders ignore the Voting Rights Act, so many of them couldn't be used. We count adults, not citizens, which makes Hispanic representation look closer to fair than it is where many adults aren't citizens.
+
 ## The mid-decade redraws
 
 Since 2025, several states redrew their congressional maps without a new census. On the same 2024 votes, the new maps in California, Texas, Florida and Tennessee all get an F. California's redraw gives Democrats 47 seats instead of 41. Texas's gives them 8 instead of 11, Florida's 4 instead of 8, and Tennessee's none instead of one. Utah went the other way: a court replaced a map that gave Democrats no seats with one that gives them one.

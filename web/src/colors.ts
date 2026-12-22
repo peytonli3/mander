@@ -81,9 +81,9 @@ export function shareColor(v: number): string {
 }
 
 /** Swing maps (user, 2026-12-12): the shift in two-party margin from 2020 to 2024, in points; the scale's full red
- *  and blue at ±15 points (user's choice), gray at no shift. Stored as a feature-state in 0..1 (0.5 = no shift;
+ *  and blue at ±30 points (user, 2026-12-22; was 15), gray at no shift. Stored as a feature-state in 0..1 (0.5 = no shift;
  *  negative = no data). */
-export const SWING_MAX = 15;
+export const SWING_MAX = 30; // (user, 2026-12-22: was 15, saturated easily)
 export const SWING_STOPS: [number, string][] = [
   [0, "#7c1616"], [0.1, "#b8302d"], [0.2, "#e65a52"], [0.3, "#f6a097"], [0.4, "#fdd3cf"],
   [0.5, "#efefef"],

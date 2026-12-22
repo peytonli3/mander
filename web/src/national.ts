@@ -3,7 +3,7 @@
 import type { Map as MLMap, AddLayerObject } from "maplibre-gl";
 import { dataUrl, getJSON, swingShares } from "./data";
 import { encodeShift, marginShift, shareColorExpression, swingColorExpression } from "./colors";
-import { type Demographics, type Group, LARGEST_ORDER, demoRow, groupColorExpression, groupCount, groupShare, largestCode, loadDemographics } from "./demographics";
+import { type Demographics, type Group, EXTRAS, LARGEST_ORDER, demoRow, loadExtra, groupColorExpression, groupCount, groupShare, largestCode, loadDemographics } from "./demographics";
 import { findPlans, floorLevels, forgetOptimized, loadOptimized, optAssignment } from "./optimized";
 import { winProb } from "./metrics";
 import type { Optimized } from "./optimized";
@@ -29,6 +29,7 @@ let year: NatYear = 2024;
 let group: Group | null = null; // a group's share of the voting-age population colors the map (as inside a state)
 // the 2020 -> 2024 swing map (user, 2026-12-12): colored by each area's shift in margin; votes and seats stay 2024
 let swingMap = false;
+let swingRev = false; // (user, 2026-12-22: 2024 -> 2020 too; its shifts flip sign)
 const fillColor = () => (swingMap ? swingColorExpression("v") : group ? groupColorExpression("v", group) : shareColorExpression("v")) as never;
 export const COARSE_ZOOM = 6; // below it: whole districts / counties; from it: precincts
 // the hovered district or county shows lighter (the basemap shows through), as states do when hovered
@@ -96,6 +97,13 @@ async function load(abbr: string): Promise<StateNat | null> {
     countyIds: new Map(), demo };
 }
 
+const isExtraGroup = (g: Group | null) => (EXTRAS as readonly string[]).includes(g as string);
+
+/** A census-extra view (population density) is shown: read the state's census_extra.json the first time. */
+async function needExtra(st: StateNat): Promise<void> {
+  if (isExtraGroup(group) && st.demo && st.demo.extra === undefined) st.demo.extra = await loadExtra(st.abbr);
+}
+
 /** Point a state's votes at the shown year (reading its 2020 results the first time). */
 async function useYear(st: StateNat): Promise<void> {
   if ((year === 2020 || swingMap) && st.v20 === undefined) {
@@ -141,8 +149,10 @@ export class National {
   constructor(map: MLMap) { this.map = map; }
 
   /** Color by a group's share of the voting-age population (null: by votes); recolors what is shown. */
-  setGroup(g: Group | null, swing: number) {
+  async setGroup(g: Group | null, swing: number) {
     group = g;
+    if (isExtraGroup(g)) await Promise.all([...this.visible].map((a) => needExtra(states.get(a)!)));
+    if (group !== g) return;  // (another view picked meanwhile)
     for (const a of states.keys()) {
       for (const id of [`nat-${a}-fill`, `natc-${a}-fill`]) if (this.map.getLayer(id)) this.map.setPaintProperty(id, "fill-color", fillColor());
     }
@@ -162,7 +172,7 @@ export class National {
   /** Show 2024 or 2020 results; takes effect at the next show(). */
   setYear(y: NatYear) { year = y; }
   /** The 2020 -> 2024 swing map on or off; takes effect at the next show(). */
-  setSwingMap(on: boolean) { swingMap = on; }
+  setSwingMap(on: boolean, rev = false) { swingMap = on; swingRev = rev; }
   get year(): NatYear { return year; }
 
   private addLayers(abbr: string) {
@@ -223,6 +233,7 @@ export class National {
       }
       if (st) st.fresh = token;
       if (st) await useYear(st);
+      if (st) await needExtra(st);
       if (st && st.seats > 1 && s.plan === "random" && !st.random) {
         const r = await getJSON<{ district: number[] }>(dataUrl(a, "representative_congress.json")).catch(() => null);
         st.random = r && r.district.length === st.n ? r.district : null;
@@ -377,6 +388,20 @@ export class National {
    *  (in place of votes when the map is colored by a group). */
   private groupSums(st: StateNat, g: Group, d: Demographics): { D: Map<number | string, number>; T: Map<number | string, number> } {
     const D = new Map<number | string, number>(), T = new Map<number | string, number>();
+    if (isExtraGroup(g)) {  // (D / T = the packed color of each unit's precincts together; T = 1)
+      if (!d.extra) return { D, T };
+      const by = new Map<number | string, number[]>();
+      for (let i = 0; i < st.n; i++) {
+        const k = this.group(st, i);
+        const l = by.get(k);
+        if (l) l.push(i); else by.set(k, [i]);
+      }
+      for (const [k, ids] of by) {
+        const v = groupShare(d, g!, ids);
+        if (v >= 0) { D.set(k, v); T.set(k, 1); }
+      }
+      return { D, T };
+    }
     if (g === "largest") {  // (D / T = the packed largest-group value: index + share)
       const by = new Map<number | string, Record<string, number>>();
       for (let i = 0; i < st.n; i++) {
@@ -420,7 +445,7 @@ export class National {
     const { D, T } = group && st.demo ? this.groupSums(st, group, st.demo) : this.sums(st, swing);
     let sd = 0, st_ = 0;
     for (const [g, t] of T) { sd += D.get(g)!; st_ += t; }
-    const whole = group === "largest" && st.demo ? groupShare(st.demo, "largest", Array.from({ length: st.n }, (_, i) => i))
+    const whole = group && (group === "largest" || isExtraGroup(group)) && st.demo ? groupShare(st.demo, group, Array.from({ length: st.n }, (_, i) => i))
       : st_ > 0 ? sd / st_ : -1;
     for (let i = 0; i < st.n; i++) {
       const g = this.group(st, i);
@@ -454,8 +479,9 @@ export class National {
     const sums = this.yearSums(st);
     const val = new Map<number | string, number>();
     const all = [0, 0, 0, 0];
-    for (const [g, a] of sums) { val.set(g, encodeShift(marginShift(a[0], a[1], a[2], a[3]))); a.forEach((x, k) => { all[k] += x; }); }
-    const whole = encodeShift(marginShift(all[0], all[1], all[2], all[3]));
+    const sh = (a: number[]) => swingRev ? marginShift(a[2], a[3], a[0], a[1]) : marginShift(a[0], a[1], a[2], a[3]);
+    for (const [g, a] of sums) { val.set(g, encodeShift(sh(a))); a.forEach((x, k) => { all[k] += x; }); }
+    const whole = encodeShift(sh(all));
     for (let i = 0; i < st.n; i++) {
       const v = this.view === "house" && !st.assign ? whole : val.get(this.group(st, i)) ?? -1;
       this.map.setFeatureState({ source: src, sourceLayer: "precincts", id: i }, { v });

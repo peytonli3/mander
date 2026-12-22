@@ -20,6 +20,7 @@ Outputs (web/public/data/US/):
 
 import limits  # noqa: F401  (memory cap: first, before anything heavy loads)
 import json
+import os
 import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
@@ -30,7 +31,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 RAW = ROOT / "data/raw/US"
-WEB = ROOT / "web/public/data"
+WEB = ROOT / ("data/trial" if os.environ.get("MANDER_TRIAL") == "1" else "web/public/data")  # (trial: 2026-12-22)
 OUT = WEB / "US"
 SOURCES = {
     "cb_2024_us_state_20m.zip": "https://www2.census.gov/geo/tiger/GENZ2024/shp/cb_2024_us_state_20m.zip",
@@ -122,6 +123,23 @@ def state_vap(code):
         return {}
     d = json.loads(f.read_text())
     return {k: int(sum(d[k])) for k in VAP_KEYS}
+
+
+def add_extra():
+    """(user, 2026-12-22) The extra views' statewide sums (each state's census_extra.json, one-element lists) for the
+    national screen's whole-state hovers and statewide fill: <WEB>/US/states_extra.json, {abbr: sums}. With
+    MANDER_TRIAL=1, from the trial folders (the viewer reads it from data-trial/US in ?trial view)."""
+    out = {}
+    for x in sorted(WEB.glob("*/census_extra.json")):
+        e = json.loads(x.read_text())
+        ex = {k: [round(float(sum(v)), 3)] for k, v in e.items() if isinstance(v, list) and v and not isinstance(v[0], list)
+              and k != "income_brackets_k"}
+        ex["inc"] = [[round(float(sum(b)), 3)] for b in e.get("inc", [])]  # (16 brackets, each one value per precinct)
+        ex["income_brackets_k"] = e["income_brackets_k"]
+        out[x.parent.name] = ex
+    (WEB / "US").mkdir(exist_ok=True)
+    (WEB / "US" / "states_extra.json").write_text(json.dumps(out, separators=(",", ":")))
+    print(f"wrote {WEB / 'US' / 'states_extra.json'}: {len(out)} states")
 
 
 def add_vap():
@@ -241,6 +259,8 @@ if __name__ == "__main__":
     import sys
     if "--outlines" in sys.argv[1:]:
         add_outlines()
+    elif "--add-extra" in sys.argv[1:]:
+        add_extra()
     elif "--add-2020" in sys.argv[1:] or "--add-vap" in sys.argv[1:]:
         if "--add-2020" in sys.argv[1:]:
             add_2020()

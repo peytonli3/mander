@@ -472,17 +472,22 @@ block, from the state's DHC zip) and `pipeline/census_extra.py <STATE>`, which w
   `table_segments_dhc.csv`): table P12 (sex by age) is in segment 6 after P10 (71 cells) and P11 (73); blocks are
   summary level 100 in the DHC geographic header; fields UR (urban/rural, 2020 urban areas), AREALAND, POP100.
   - Adults (18+) in four age bins as in exit polls: 18–29, 30–44, 45–64, 65+.
-  - Average adult age: each P12 cell counted at its middle in whole years (22–24 as 23.5), 85+ as 90.
+  - Average adult age: each P12 cell counted at its middle in whole years (22–24 as 23.5), 85+ as 90. Colored from 40
+    to 57 (about the middle 90% of adults by precinct in 12 large states; 2026-12-22, was 35–60).
   - Density: people per square mile of land; the hue is the share of residents in Census urban blocks (urban
     purple, rural green, blended); darkness from 10 to 30,000 per square mile on
     a log scale, starting at a faint 12% shade so every populated area is visible (only empty areas stay blank).
+    Density, average age, education and income are also on the national screen (2026-12-22), by district, county or
+    precinct; each state's file is read the first time one is picked. No number scale under the menu for density or
+    income (user, 2026-12-22). Whole-state hovers and the statewide fill use each state's sums
+    (`pipeline/build_us.py --add-extra` → `US/states_extra.json`; trial only so far, in `data/trial/US`).
 - **Education and income:** American Community Survey 2019–2023 5-year estimates, table-based summary file, national
   per-table files `acsdt5y2023-b15003.dat` (educational attainment, 25+) and `acsdt5y2023-b19001.dat` (household
   income in 16 brackets) from
   `https://www2.census.gov/programs-surveys/acs/summary_file/2023/table-based-SF/data/5YRData/` (downloaded
   2026-12-21, deleted after the build). Block groups (summary level 150) only; the Census API now needs a key, so the
   bulk files are used.
-  - Bachelor's degree or more: cells 22–25 of B15003 over cell 1; colored on a straight 0–100% scale (2026-12-22, was 0–80%).
+  - Bachelor's degree or more: cells 22–25 of B15003 over cell 1; colored on a straight 0–80% scale (80% or more darkest; 2026-12-22, after a day at 0–100%).
   - Hover breakdown (2026-12-22): no high school diploma (cells 2–16), high school or GED (17–18), some college or an
     associate's degree (19–21), bachelor's (22), graduate or professional degree (23–25), each over cell 1. The color stays
     bachelor's or more. Tables downloaded again 2026-12-22 for this and deleted after the rebuild.

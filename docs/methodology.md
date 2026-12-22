@@ -237,6 +237,16 @@ page; tooltips on the site stay short and point here.
   county divided among n districts as n − 1 splits. No state we cover sets a numeric limit for these chambers
   (North Carolina's legislative Whole County Provisions minimize splits within county clusters rather than cap
   them), so the cap is relative to the most county-respecting map known.
+- (2026-12-22) The cap is now the fewest splits found plus 25% (rounded up) or 2 extra splits, whichever is more.
+  Under the 25% rule alone, states whose best map splits no county had a limit of 0, and states at 1–4 splits got
+  1 extra. Each extra split lets a whole district boundary bend through a county, so a small fixed minimum gives
+  enough room without growing with the number of districts. From 8 splits up nothing changes.
+
+## Racial representation gap in the statistics table
+
+- (2026-12-22) The map statistics show the minority setting's gap for every map, with its percentile among the random
+  maps and their median (pipeline/minority_gap_stats.py adds "minority_gap" to each chamber's random-map stats; rerun
+  it after random maps are rebuilt or topped up). Display only; nothing is ranked by it outside the minority setting.
 
 ## Ranking maps within a setting
 
@@ -446,6 +456,19 @@ setting and compactness level.
   and the uniform swing slider is hidden. Precincts with few votes are shown as they are, so small ones can
   look extreme. On the national screen, the House districts of states without precinct data have no 2020 results
   and show gray (at-large states use their statewide shift).
+- (2026-12-22) **Swing between two elections** replaces it (in the Votes part of "Shown"): From and To menus under the
+  menu pick any two of the state's elections, same-year ones included, in the menu's order (by year; within a year
+  President, Senate, Governor); picking the other side's election swaps them. Votes, seats and hovers follow the To
+  election (hovers add the From result and the shift); metrics, random plans and the site's maps stay on 2024. The
+  national screen offers President 2020 and 2024, either way round; other states show their statewide shift only for
+  that pair. Full red or blue at 30 points (was 15, which saturated easily); no color bar or scale. The pair is kept
+  between states where both elections exist and goes in the link (?swing=from,to).
+- (2026-12-22) Clicking a district shows its county parts for the view shown: net-vote circles for an election;
+  for a swing, solid arrows in the New York Times style (fixed shaft width and head size; leaning 45° right and red toward Republicans, left and blue toward
+  Democrats, length the shift in margin, the state's largest shift as long as its largest circle is wide). Population
+  views keep the vote circles (circles sized by adults in the view's colors were tried and dropped the same day).
+  Hovers follow (votes; on a swing, the From result and the shift). The district stays open when the view changes. The "Shift President 2024 → <later
+  race>" hover row was removed.
 - **Closest races** (national screen, House view): the closest seats of the maps shown, at the election shown and the
   swing set (2024 votes on the swing map): up to 10 a side with a two-party share between 45% and 55%, ordered from
   the Democrats' safest of them to the Republicans' safest. The tipping point is the seat that gives a party its

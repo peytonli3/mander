@@ -122,6 +122,7 @@ STATES = {
             "pp_floor_fractions": [0.4, 0.6, 0.8],  # compactness levels: 0 = the mean random map, 1 = the most compact
             "county_region_weight": 1.0,  # region-aware ReCom surcharge for county lines
             "county_split_slack": 0.25,  # county-mode gerrymanders: splits <= (1 + slack) x fewest found
+            "county_split_min_extra": 2,  # ... or this many extra splits, if more (user, 2026-12-22)
             # "match seats to the vote": minimize the mean gap between Dem seats and the proportional
             # number across uniform swings of +-swing_range, with mean Polsby-Popper at least
             # pp_fraction x the most compact map found (plus a small compactness bonus)

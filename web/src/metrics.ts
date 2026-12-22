@@ -192,7 +192,7 @@ export function lowQuarterMean(pp: ArrayLike<number>, seats: number): number {
   return seats / inv;
 }
 
-export interface TidyWeights { safety: number; pp_mean: number; water: number; water_cap: number; water_cap_min: number; pp_cap?: number; pp_zero?: number }
+export interface TidyWeights { safety: number; pp_mean: number; water: number; water_cap: number; water_cap_min: number; pp_cap?: number; pp_zero?: number; pp_cap_fraction?: number }
 export const DEFAULT_TIDY: TidyWeights = { safety: 0.4, pp_mean: 0.25, water: 0.25, water_cap: 2, water_cap_min: 30 };
 
 /** Detached pieces per district (index = district): land pieces beyond the first, whatever the landmass -- two parts

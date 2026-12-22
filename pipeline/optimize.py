@@ -41,6 +41,13 @@ import limits  # noqa: E402
 from paths import ARCHIVE_ROOT, BUILD_ROOT, SUBMISSIONS_ROOT, WEB_ROOT  # noqa: E402,F401  (live or trial)
 
 
+
+def split_limit(min_splits, cfg, seats):
+    """County-mode split limit: the fewest splits found plus 25% (rounded up) or 2 extra splits, whichever is more
+    (user, 2026-12-22: states with few splits had no room -- 0 splits left a limit of 0; each extra split frees a whole
+    boundary, so a fixed minimum rather than one growing with the number of districts). `seats` is unused."""
+    return min_splits + max(math.ceil(min_splits * cfg["county_split_slack"] - 1e-9), cfg["county_split_min_extra"])
+
 def margins_for(cfg, seats):
     """Durability margins to optimize for: fewer settings for maps with few districts."""
     sm = cfg.get("small_margins")
@@ -554,6 +561,7 @@ FAIR_KINDS = ("competitive", "competitive_county", "proportional", "proportional
 GROUP_COLS = ("hisp", "black", "asian", "native", "pacific", "white")
 GROUP_POWER = 3.0
 GROUP_SQUARED = os.environ.get("MANDER_GROUP_LOSS") != "plain"  # (user, 2026-12-21: squared gaps to the targets)
+MINORITY_START_DIFF = 0.15  # (user, 2026-12-22) minority search starts: at least 15% of residents different from each other
 _MINORITY = {}
 
 
@@ -1090,7 +1098,7 @@ def assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov=None
     chosen["fewest_splits"] = choose(every, list(zip(-m["county_splits"], m["pp_mean"])),
                                      lambda k, b: k[0] == b[0] and k[1] >= b[1] * (1 - base_slack["compact"]))
     min_splits = int(plan_metrics([chosen["fewest_splits"][0][0]], seats, ctx)["county_splits"][0])
-    split_cap = math.ceil(min_splits * (1 + cfg["county_split_slack"]))
+    split_cap = split_limit(min_splits, cfg, seats)
     chosen["compact_county"] = choose(every, [p if s <= split_cap else p - 1000 for p, s in zip(m["pp_mean"], m["county_splits"])],
                                       lambda k, b: k > -500 and k >= b * (1 - base_slack["compact"]))
     best = {kind: chosen[kind][0][0] for kind in chosen}
@@ -1840,7 +1848,7 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
                 best["fewest_splits"] = np.frombuffer(fh.read(), dtype=np.uint8).reshape(len(meta_f["plans"]), p["n"])[i_f].copy()
     if "fewest_splits" in best:
         min_splits = min(min_splits, int(plan_metrics([best["fewest_splits"]], seats, ctx)["county_splits"][0]))
-    split_cap = math.ceil(min_splits * (1 + cfg["county_split_slack"]))
+    split_cap = split_limit(min_splits, cfg, seats)
     print(f"[{chamber}] most compact PP {max_pp:.3f}; county-following PP {max_pp_county:.3f} "
           f"with {min_splits} splits (county-mode cap {split_cap})", flush=True)
 
@@ -1950,6 +1958,46 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
             scored.append((fair_value(kind, s_, dem_share, pc, tgt, plan=pl), j))
         scored.sort(reverse=True)
         return [pls[j] for _, j in scored[:k]]
+
+    def minority_starts(kind, tgt, floor, county, rand_vals):
+        """Starts for the minority searches (user, 2026-12-22; on with MANDER_MINORITY_STARTS): one pool -- the maps
+        on file (any kind; at the setting's compactness level, county version within the split cap), the enacted map
+        and the random maps -- ranked by the minority score, best first, each start at least MINORITY_START_DIFF of
+        residents different from the starts already taken. Plain version: the best county-respecting map on file
+        (within the split cap) is one of the starts, never the only one."""
+        on_file_closest(kind, tgt, floor, None, 0)  # (reads the output file once)
+        pls, mf = _on_file.get("plans", []), _on_file.get("metrics")
+        pop = np.asarray(p["pop"], dtype=float)
+
+        def score(pl):
+            s_ = np.bincount(pl, weights=ctx.dem, minlength=seats + 1)[1:] / \
+                np.maximum(np.bincount(pl, weights=ctx.tp, minlength=seats + 1)[1:], 1e-9)
+            return fair_value(kind, s_, dem_share, pc, tgt, plan=pl)
+
+        cands, county_pick = [], None  # (score, source, plan)
+        for j, pl in enumerate(pls):
+            if mf["pp_mean"][j] + 1e-9 < floor:
+                continue
+            within = mf["county_splits"][j] <= split_cap
+            if county and not within:
+                continue
+            c = (score(pl), "on file", pl)
+            cands.append(c)
+            if not county and within and (county_pick is None or c[0] > county_pick[0]):
+                county_pick = c
+        cands.append((score(enacted_start), "enacted", enacted_start))
+        cands += [(v, "random", pl) for v, pl in zip(rand_vals, ens)]
+        cands.sort(key=lambda c: -c[0])
+        taken = [county_pick] if county_pick is not None else []
+        for c in cands:
+            if len(taken) >= base_restarts:
+                break
+            if all(plan_difference(c[2], t[2], pop, seats) >= MINORITY_START_DIFF for t in taken):
+                taken.append(c)
+        print(f"[{chamber}] {kind} starts: " + ", ".join(f"{src} {v:.2f}" for v, src, _ in taken)
+              + (f" (only {len(taken)} at least {MINORITY_START_DIFF:.0%} apart: repeated)" if len(taken) < base_restarts else ""),
+              flush=True)
+        return [np.asarray(taken[r % len(taken)][2], dtype=np.int64) for r in range(base_restarts)]
     only_fair = [k for k in os.environ.get("MANDER_FAIR_ONLY", "").split(",") if k]  # (tests: only these fair kinds)
     for kf, kind in enumerate(FAIR_KINDS):
         if reuse_base and not only_fair:  # (MANDER_FAIR_ONLY with --reuse-base: only those fair searches, user 2026-12-21)
@@ -1998,6 +2046,8 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
                 own = [enacted_start] if kind == "minority" and base_restarts - n_c - len(near) > 1 else []
                 fstarts = [cstart] * n_c + near + own + ranked[: base_restarts - n_c - len(near) - len(own)]
                 print(f"[{chamber}] {kind}: {len(near)} start(s) from maps on file", flush=True)
+                if kind.startswith("minority") and os.environ.get("MANDER_MINORITY_STARTS"):
+                    fstarts = minority_starts(kind, typ_run, floor, county, vals)
             for r in range(base_restarts):
                 jobs.append({**base, **base_search, "id": f"{kind}#{r}", "objective": obj,
                              "region_weight": rw if county else 0, "start": fstarts[r], "seed": 9000 + 1000 * r + 100 * kf,

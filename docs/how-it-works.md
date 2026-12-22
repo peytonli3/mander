@@ -165,17 +165,23 @@ Each fair setting also has a version that keeps counties whole (see below).
 
 ## Proportional minority representation
 
-Each group's districts as close as possible to its share of the state's adults.
+Maps where each racial or ethnic group's share of the districts is as close as possible to its share of the state's
+adults.
 
 - **Groups:** Hispanic, Black, Asian, Native American, Pacific Islander and white.
-- **Credit:** each district counts toward its groups by their share of the voting-age population, cubed, over the sum
-  of the cubes in that district, so every district adds up to 1 and larger groups get more of it. A 51–49 district
-  gives about 0.53 and 0.47 (as does 49–47–4), a 60–40 district 0.77 and 0.23, a 70–30 district 0.93 and 0.07.
-  Voting-age population, not citizens, so Hispanic voting strength is overstated where many adults aren't citizens.
-- **Target:** the group's share of the state's adults × the seats.
-- **Score:** minus the sum over groups of (credit − target)². Going past a target costs as much as falling short,
-  and one large gap costs more than several small ones.
-- Like the fair maps: at least 40% compact, a county version, alternatives within 0.1 of the best.
+- **How districts count:** every district is one seat, shared among the groups that live there, with most of it going
+  to the largest group. A district that is 51% one group and 49% another counts about 0.53 and 0.47; at 60–40 it's
+  0.77 and 0.23; at 70–30, 0.93 and 0.07. (Each group's share of the district's adults, cubed, divided by the sum of
+  the cubes.)
+- **Fair share:** the group's share of the state's adults times the number of seats.
+- **Gap:** for each group, the difference between the seats it gets and its fair share, squared, then added up over
+  the groups. Too many counts the same as too few, and one big miss counts more than several small ones. The map with
+  the smallest gap wins.
+- We count adults, not citizens, so Hispanic representation looks closer to fair than it is where many adults aren't
+  citizens.
+- Like the other fair maps: at least 40% compact, a version that keeps counties whole, and alternatives within 0.1 of
+  the best.
+- Every map's statistics show the same gap as **Racial representation gap**, next to the random maps.
 - The Voting Rights Act doesn't require proportional representation; this setting shows how close geography allows.
 
 ## Gerrymanders
@@ -194,7 +200,8 @@ Each group's districts as close as possible to its share of the state's adults.
 
 ## Keeping counties whole
 
-- A map in a county setting may split at most ⌈1.25 × the fewest splits of any map found⌉ counties.
+- A map in a county setting may split 2 more counties than the map with the fewest splits, or 25% more if that is
+  more.
 - **Fewest county splits** is shown as its own map. **Most compact** with counties is the most compact map within the
   limit.
 - A county divided among n districts counts as n − 1 splits.

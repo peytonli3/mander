@@ -12,8 +12,8 @@ export type Extra = (typeof EXTRAS)[number];
 export const SELECTABLE: Group[] = ["largest"]; // (user, 2026-12-21: the one-group views and "Non-white" removed)
 export const GROUP_LABELS: Record<Group, string> = {
   white: "White (non-Hispanic)", black: "Black", hisp: "Hispanic", asian: "Asian", native: "Native American",
-  pacific: "Pacific Islander", minority: "Non-white", largest: "Largest group",
-  age: "Average age", college: "Education", income: "Income", density: "Population density",
+  pacific: "Pacific Islander", minority: "Non-white", largest: "Race/Ethnicity",
+  age: "Age", college: "Education", income: "Income", density: "Population density",
 };
 /** "Largest group" view (user, 2026-12-21): each area's color mixes the groups' colors, weighted by the square of each
  *  group's share (the largest leads; 47-46 and 46-47 look alike), darker with the square root of the largest group's
@@ -227,7 +227,7 @@ const INCOME_GROUPS: [string, number, number][] = [["Under $30,000", 0, 30], ["$
   ["$100,000–$199,999", 100, 200], ["$200,000 or more", 200, Infinity]];
 /** Display ranges (darkest at the top end): average adult age 35-60, bachelor's 0-100% of adults 25+, income $20k-$200k (log),
  *  density 10-30,000 people per square mile (log). */
-export const AGE_RANGE = [35, 60], INCOME_RANGE = [20_000, 200_000], DENSITY_RANGE = [10, 30_000];
+export const AGE_RANGE = [40, 57], INCOME_RANGE = [20_000, 200_000], DENSITY_RANGE = [10, 30_000]; // (age 40-57, user 2026-12-22: about the middle 90% of adults; was 35-60)
 export const URBAN_HEX = "#653a9c", RURAL_HEX = "#447a12";
 const hexRgb = (h: string) => [1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16));
 const URBAN_RGB = hexRgb(URBAN_HEX), RURAL_RGB = hexRgb(RURAL_HEX), PALE = [0xf4, 0xf1, 0xf6];
@@ -243,7 +243,7 @@ const logPos = (v: number, [lo, hi]: number[]) => clamp01(Math.log(v / lo) / Mat
 
 function extraColor(g: Extra, s: Sums, edges: number[]): number {
   if (g === "age") return s.adults > 0 ? ramp((s.age_sum / s.adults - AGE_RANGE[0]) / (AGE_RANGE[1] - AGE_RANGE[0])) : NaN;
-  if (g === "college") return s.ed25 > 0 ? ramp(s.bach / s.ed25) : NaN; // (user, 2026-12-22: linear 0-100%, was 0-80%)
+  if (g === "college") return s.ed25 > 0 ? ramp(s.bach / s.ed25 / 0.8) : NaN; // (user, 2026-12-22: 0-80% again, after a day at 0-100%)
   if (g === "income") {  // (color: the bracket's middle; the open top bracket at its lower edge, the darkest)
     const j = medianBracket(s);
     if (j < 0) return NaN;
