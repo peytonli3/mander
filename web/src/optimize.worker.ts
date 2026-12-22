@@ -522,29 +522,6 @@ function run(I: OptInput) {
     return sc;
   };
 
-  /** Every border move once (precincts in random order, each to each neighboring district over land), keeping those
-   *  that raise the score; returns the new score (Light: repeated until a sweep keeps nothing). */
-  const sweep = (asg: Int32Array, sc: number): number => {
-    const ord = Int32Array.from({ length: n }, (_, i) => i);
-    for (let i = n - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); const t = ord[i]; ord[i] = ord[j]; ord[j] = t; }
-    for (const u of ord) {
-      if (stopFlag) break;
-      const from = asg[u];
-      for (let k = start[u]; k < start[u + 1]; k++) {
-        if (!landE[k] || asg[u] !== from) continue;
-        const to = asg[nbr[k]];
-        if (to === from) continue;
-        const pf = dPop[from] - pop[u], pt = dPop[to] + pop[u];
-        if (Math.abs(pf / ideal - 1) > I.tol || Math.abs(pt / ideal - 1) > I.tol) continue;
-        applyMove(asg, u, to);
-        const [s] = score();
-        if (s > sc + 1e-12 && connectedWithout(asg, from, u)) { sc = s; break; }
-        applyMove(asg, u, from);
-      }
-    }
-    return sc;
-  };
-
   // ---------------------------------------------------------------- search
   const notes: string[] = [];
   let steps = 0, lastPost = 0;
@@ -576,12 +553,12 @@ function run(I: OptInput) {
     }
     return null;
   };
-  /** ReCom short bursts until `until`, or (stall > 0) once the best score has not risen for `stall` ms. */
-  const bursts = (until: number, phase: string, stall = 0) => {
-    let lastGain = performance.now(), atGain = bestScore;
+  /** ReCom short bursts until `until`, or (seatStall > 0) once no new seat has come for `seatStall` ms. */
+  const bursts = (until: number, phase: string, seatStall = 0) => {
+    let lastGain = performance.now(), atWins = bestWins;
     while (performance.now() < until && !stopFlag && !(balanceFocus && bestOk)) {
-      if (bestScore > atGain + 1e-9) { atGain = bestScore; lastGain = performance.now(); }
-      if (stall > 0 && performance.now() - lastGain > stall) break;
+      if (bestWins > atWins) { atWins = bestWins; lastGain = performance.now(); }
+      if (seatStall > 0 && performance.now() - lastGain > seatStall) break;
       cur.set(best);
       tally(cur);
       for (let b = 0; b < 10; b++) {
@@ -672,20 +649,21 @@ function run(I: OptInput) {
   // wandering off balance and coming back costs seats in a short run)
   const loose = dev0 > I.tol && !balancedFirst ? dev0 * 1.05 : I.tol; // (balanced first: the real limit throughout)
   const targets = [loose, loose / 2, loose / 4, 0.02].filter((t) => t > I.tol).concat([I.tol]);
-  // effort (user, 2026-12-22): the share of the ceiling each phase may use, and how long without gain ends a phase
+  // effort (user, 2026-12-22): the share of the ceiling each phase may use, and when a phase has stalled -- the seat
+  // search: no new seat for SEAT_STALL; the polish: its last RECENT added under 2% of what it has gained so far
   const effort = I.effort ?? "medium", light = effort === "light", heavy = effort === "heavy" && !!I.xy;
-  const span = deadline - tAt, STALL = heavy ? 45_000 : 15_000;
-  const [fSeats, fTidy, fPen] = heavy ? [0.4, 0.55, 0.65] : [0.6, 0.85, 0.97];
+  const span = deadline - tAt, SEAT_STALL = heavy ? 30_000 : 10_000, RECENT = heavy ? 15_000 : 5_000;
+  const [fSeats, fTidy, fPen] = heavy ? [0.4, 0.55, 0.65] : light ? [0, 0.85, 0.97] : [0.6, 0.85, 0.97];
   const seatEnd = tAt + fSeats * span;
   const t1 = performance.now();
   // (no seat search for Light or Unbiased: straight to the tidy phase)
   if (!light && !I.unbiased) targets.forEach((t, i) => {
     // ReCom splits within the stage's limit (a pair too far off for any such split is cut as evenly as possible); the
-    // real limit's stage ends when it stalls, the looser ones at their share of the time
+    // real limit's stage ends once no new seat has come for SEAT_STALL, the looser ones at their share of the time
     popTarget = t;
     lo = ideal * (1 - t); hi = ideal * (1 + t);
     rescoreBest();
-    bursts(t1 + ((i + 1) / targets.length) * (seatEnd - t1), "seats", t === I.tol ? STALL : 0);
+    bursts(t1 + ((i + 1) / targets.length) * (seatEnd - t1), "seats", t === I.tol ? SEAT_STALL : 0);
   });
   // tidy: the site's ranking, ReCom at the real tolerance plus border moves
   tidyMode = true;
@@ -711,24 +689,30 @@ function run(I: OptInput) {
     rescoreBest();
     if (bestWins < winsBefore) notes.push(`population could not be balanced without losing a seat (${winsBefore} -> ${bestWins})`);
   }
-  // tidy: ReCom bursts (not Light) and border moves until it stalls -- Light: sweeps of every border move until one
-  // keeps nothing; Medium and Heavy: random border moves, no gain for STALL
+  // tidy: ReCom bursts (not Light: border moves only, so the districts keep their shape) and random border moves until
+  // the last RECENT added under 2% of the polish's gain so far
   // the map the polish starts from (user, 2026-12-22): equalizing may give back at most what the polish gained, and the
   // result never ranks below it
   const tidyStart = bestOk ? bestScore : -Infinity, tidyStartMap = Int32Array.from(best);
-  const polishAt = light ? deadline : tAt + fTidy * span;
-  let lastGain = performance.now(), atGain = bestScore, idle = 0;
+  const polishAt = tAt + fTidy * span;
+  const tPol = performance.now(), base0 = bestScore, hist: [number, number][] = [[tPol, bestScore]];
   while (performance.now() < polishAt && !stopFlag) {
     if (!light) bursts(Math.min(polishAt, performance.now() + 300), "tidy");
     cur.set(best);
     tally(cur);
-    const s = light ? sweep(cur, bestScore) : flips(cur, bestScore, 4 * n);
+    const s = flips(cur, bestScore, 4 * n);
     if (s >= bestScore) { best = Int32Array.from(cur); rescoreBest(); }
     report("tidy");
-    if (bestScore > atGain + 1e-9) { atGain = bestScore; lastGain = performance.now(); idle = 0; } else idle++;
-    if (light ? idle >= 1 : performance.now() - lastGain > STALL) break; // (Light: a whole sweep kept nothing)
+    const now = performance.now();
+    hist.push([now, bestScore]);
+    if (now - tPol >= RECENT) {
+      let k = hist.length - 1;
+      while (k > 0 && hist[k - 1][0] >= now - RECENT) k--;
+      const back = hist[Math.max(0, k - 1)][1]; // (the score RECENT ago)
+      if (bestScore - back <= 0.02 * (bestScore - base0)) break;
+    }
   }
-  if (!stopFlag && !light) {
+  if (!stopFlag) {
     peninsulas(tAt + fPen * span);
     if (I.county) countyCleanup();
   }

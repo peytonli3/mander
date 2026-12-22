@@ -401,13 +401,16 @@ setting and compactness level.
     most compact plan. If it can't reach the level in half the run time, it stops and reports that instead of
     trading seats for compactness.
   - **Seats** (Medium and Heavy with a party chosen): a search for more of that party's seats, as on the site,
-    with the population target tightening in stages. The last stage ends after 15 s (Heavy 45 s) without a gain.
+    with the population target tightening in stages. The last stage ends once no new seat has come for 10 s (Heavy
+    30 s); smaller gains are left to the polish.
   - **Polish:** the site's tie-breakers.
-    - Light: sweeps of every single-precinct border move, keeping those that raise the score, until a whole sweep
-      keeps nothing; then population equalizing.
-    - Medium: two-district re-splits and random border moves until 15 s pass without a gain, then peninsula swaps,
-      the county-split cleanup and population equalizing.
-    - Heavy: as Medium (45 s without a gain), then the pipeline's hull polish (`web/src/hullpolish.ts`, a port of
+    - Light: no two-district re-splits, so districts keep their shape (except to balance a drawing outside the
+      population limit): random single-precinct border moves, then peninsula swaps, the county-split cleanup and
+      population equalizing.
+    - Medium: two-district re-splits and random border moves, then peninsula swaps, the county-split cleanup and
+      population equalizing.
+    - The re-split and border-move stage stops once its last 5 s (Heavy 15 s) added under 2% of what it has gained.
+    - Heavy: as Medium, then the pipeline's hull polish (`web/src/hullpolish.ts`, a port of
       `pipeline/hull_polish.py`): bay fills, arm trims and corner-county shaves, each followed by an annealed
       repair, kept only if the map ranks higher; then equalizing.
     - Equalizing (since 2026-12-22): each step weighs the 200 single-precinct moves that even out population most and
