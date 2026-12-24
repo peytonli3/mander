@@ -32,9 +32,11 @@ export let STOPS = DEM_STOPS;
 /** The non-Republican side of the race shown: its letter, word and color (Democratic unless an independent). */
 export let DEM_LETTER = "D", DEM_WORD = "Democratic";
 
+export const IND_GOLD = "#b38a12"; // (an independent in the Democrat's place)
+export const DEM_BLUE = "#1b64be"; // (Democratic blue, also while DEM is an independent's gold)
 export function setOpponent(independent: boolean) {
   STOPS = independent ? IND_STOPS : DEM_STOPS;
-  DEM = independent ? "#b38a12" : "#1b64be";
+  DEM = independent ? IND_GOLD : DEM_BLUE;
   DEM_LETTER = independent ? "I" : "D";
   DEM_WORD = independent ? "Independent" : "Democratic";
 }
@@ -42,15 +44,19 @@ export function setOpponent(independent: boolean) {
 export const NO_DATA = "#c8c8c8";
 
 /** MapLibre expression coloring by a numeric feature-state (negative = no data). */
-export function shareColorExpression(stateKey: string): unknown {
+export function shareColorExpression(stateKey: string, stops: [number, string][] = STOPS): unknown {
   const v = ["coalesce", ["feature-state", stateKey], -1];
   return [
     "case",
     ["<", v, 0],
     NO_DATA,
-    ["interpolate", ["linear"], v, ...STOPS.flatMap(([s, c]) => [s, c])],
+    ["interpolate", ["linear"], v, ...stops.flatMap(([s, c]) => [s, c])],
   ];
 }
+
+/** Always Democratic blue against Republican red (the other states' presidential vote while a state shows a race with an
+ *  independent; user, 2026-12-23). */
+export const presShareColorExpression = (stateKey: string): unknown => shareColorExpression(stateKey, DEM_STOPS);
 
 export const LEGEND_MIN = 0.2;
 export const LEGEND_MAX = 0.8;
@@ -90,9 +96,15 @@ export const SWING_STOPS: [number, string][] = [
   [0.6, "#cce3fd"], [0.7, "#84b9f3"], [0.8, "#338ced"], [0.9, "#1b64be"], [1, "#0e3d7e"],
 ];
 
-export function swingColorExpression(stateKey: string): unknown {
+/** The same, gold toward an independent (a swing to a race with an independent; user, 2026-12-23). */
+const SWING_IND_STOPS: [number, string][] = [
+  ...SWING_STOPS.filter(([s]) => s <= 0.5),
+  [0.6, "#fbeeb8"], [0.7, "#f4d66c"], [0.8, "#e0b52a"], [0.9, "#b38a12"], [1, "#73570a"],
+];
+
+export function swingColorExpression(stateKey: string, independent = false): unknown {
   const v = ["coalesce", ["feature-state", stateKey], -1];
-  return ["case", ["<", v, 0], NO_DATA, ["interpolate", ["linear"], v, ...SWING_STOPS.flatMap(([s, c]) => [s, c])]];
+  return ["case", ["<", v, 0], NO_DATA, ["interpolate", ["linear"], v, ...(independent ? SWING_IND_STOPS : SWING_STOPS).flatMap(([s, c]) => [s, c])]];
 }
 
 export function swingLegendCss(): string {

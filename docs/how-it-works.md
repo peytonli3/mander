@@ -85,10 +85,7 @@ A district is won by the candidate with more of the two-party vote.
   - Lines +5 to +20: 0.2 points of two-party share wide. Exactly on the line a district counts 0.5, 0.2 points past
     it 0.84, and 0.5 points past it 0.99.
   - In reach: 2 points wide.
-- **Seat score:**
-  - +5 to +20: 95% × seats past the line + 5% × districts won today.
-  - In reach: 90% × seats past its line + 7.5% × the district's win chance today (on the 2-point curve) + 2.5% ×
-    districts won today.
+- **Seat score** (every setting but Any): 95% × seats past the line + 5% × districts won today.
 - **Shown under the map:** +5 to +20: the districts won by at least that many points, counted whole. In reach: the
   seats expected in a 10-point better year (the sum on its 2-point curve).
 - **Upper limit:** the most seats the precinct votes allow if shapes didn't matter.
@@ -102,7 +99,7 @@ A district is won by the candidate with more of the two-party vote.
 - **Map:** the harmonic mean of its districts' scores, 1 ÷ (average of 1 ÷ score).
 - **Scale (per state):**
   - 0% = the average compactness of the least compact 5% of that state's random maps;
-  - 100% = the most compact map known.
+  - 100% = the most compact map known. For maps that keep counties mostly whole, the most compact one of those.
 - **Compactness levels:** Any, 40%, 60%, 80%. A map shown at a level must reach it.
 - Fair maps must reach 40%.
 
@@ -113,12 +110,17 @@ A district is won by the candidate with more of the two-party vote.
 - **The tie-breaker** adds up:
   - **Compactness:** 0 to 1 on the site's 0–100% scale, with each further step counting for less: (1 − e^(−2c)) ÷
     (1 − e^(−2)), where c is the map's place on the scale.
-  - **Safety** (not In reach): the average over won seats of margin ÷ (margin + 10 points). A tie counts 0, a 10-point win
-    1/2, a 20-point win 2/3 and a 40-point win 4/5, so the first points on a weak seat always count the most.
+  - **Safety:** margin ÷ (margin + 10 points), so the first points on a weak seat count the most: a tie counts 0, a
+    10-point win 1/2, a 20-point win 2/3 and a 40-point win 4/5.
+    - Any: averaged over the seats won.
+    - +5 to +20: counted from a tie up to the line, averaged over all districts.
+    - In reach: counted from its line up to a tie, averaged over all districts.
+  - **Cushion** (every setting but Any): the safety that seats have beyond that (past the line, or past a tie for In
+    reach), averaged over just those seats.
   - **Detached pieces:** 1 − pieces ÷ cap. Pieces are the parts of districts joined to the rest only across water,
     beyond each district's first. The cap is the larger of 30 and 2 × the number of districts.
 - **Weights:**
-  - Any and +5 to +20: safety 8, compactness 1, detached pieces 1. If the best Any map has every seat past the line, it
+  - Gerrymanders: safety 8, cushion 2, compactness 1, detached pieces 1. If the best Any map has every seat past the line, it
     is usually the best +5 or +10 map too.
   - Every other setting: compactness 1, detached pieces 1.
   - Where the tie-breaker is added to a score in seats, 1 is worth 0.2 seats.
@@ -166,7 +168,7 @@ Each fair setting also has a version that keeps counties whole (see below).
 ## Proportional minority representation
 
 Maps where each racial or ethnic group's share of the districts is as close as possible to its share of the state's
-adults.
+adults. For the U.S. House, in every state with at least two seats.
 
 - **Groups:** Hispanic, Black, Asian, Native American, Pacific Islander and white.
 - **How districts count:** every district is one seat, shared among the groups that live there, with most of it going
@@ -210,8 +212,8 @@ adults.
 
 - 1,000 per chamber, from ReCom: merge two neighboring districts and re-split them along a random spanning tree.
   Only population and contiguity are enforced.
-- They are ordered by Democratic seats at the 2024 result, ties by how safe the seats are, then by the districts'
-  Democratic shares. The map shown first is the median.
+- They are ordered by Democratic seats in the election shown (for a swing map, the second election), ties by how
+  safe the seats are, then by the districts' Democratic shares. The map shown first is the median at the 2024 result.
 
 ## How maps are found
 
@@ -244,8 +246,8 @@ competitive districts it leaves.
   share wide), so a seat that barely flips moves the grade by less than a whole seat.
 - **Extra seats:** seats beyond the random maps' median, each weighted by how rarely random maps have it.
   - Seats that bring a party up toward its share of the statewide vote count a quarter.
-  - Half is the 2024 result, half the extra seats left as the vote shifts against the party (weighted as in
-    Proportional to votes).
+  - Half is the 2024 result, half the average as the vote shifts either way (weighted as in Proportional to votes), so
+    seats just short of flipping together count too.
 - **Points:** 100 = extra seats equal to the spread of the random maps' seats (5th to 95th percentile), at least 1
   seat. Up to 10 more points when random maps rarely have as few competitive districts (45–55%).
 - **Letters:** A+ under 4 points, A 4, A− 7, B+ 10, B 13, B− 17, C+ 20, C 30, C− 40, F 50 or more. There is no D.

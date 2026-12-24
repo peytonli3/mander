@@ -42,6 +42,8 @@ def lib():
         _lib.pieces.argtypes = [i, I32, I32, I32, i]
         _lib.anneal.restype = d
         _lib.set_zero.argtypes = [d]
+        _lib.set_line.argtypes = [d]
+        _lib.set_cushion.argtypes = [d, d]
         _lib.anneal.argtypes = [i, i, I32, I32, F64, I32, I32, I32, I32, F64, F64, F64, F64, F64, I32, i, i, d, d, F64, F64, d, d, d, d,
                                 d, d, U8, I32, l, d, d, u, d, d]
     return _lib
@@ -180,13 +182,20 @@ class Polish:
     def anneal(self, a, active, steps, T0, T1, pen=1.0):
         self.seed += 1
         lib().set_zero(self.tidy.get("pp_zero", 0.0))
+        lib().set_line(0.5 + min(self.margin, 0.0) if self.target else 0.5)  # (In reach: safety from its own line)
+        if self.target and self.margin != 0:  # metrics.line_safety, written per district (the cushion is averaged over its seats)
+            from metrics import CUSHION, seat_safety
+            lib().set_cushion(float(seat_safety(0.5 + abs(self.margin))), CUSHION * self.k / max(self.past(), 1))
+        else:
+            lib().set_cushion(1.0, 1.0)
         lib().anneal(self.n, self.k, self.nx, self.nadj, self.nlen, self.lx, self.ladj, self.jx, self.jadj, self.pop, self.own,
                      self.tp, self.area, self.outer, self.county, self.nc, self.cap, self.lo, self.hi,
                      np.ascontiguousarray(self.thr, dtype=np.float64), np.ascontiguousarray(self.top, dtype=np.float64),
                      *self.seat_term(),
                      self.tidy["pp_mean"], self.tidy.get("pp_cap", 0.0), self.floor,
                      np.ascontiguousarray(active, dtype=np.uint8), a, int(steps), T0, T1, self.seed, pen,
-                     self.tidy["safety"] / max(self.won(), 1) if self.target and self.margin > 0 and not self.free else 0.0)
+                     0.0 if not self.target or self.margin == 0 or self.free else
+                     self.tidy["safety"] / self.k)
         return a
 
     def seat_term(self):
@@ -199,7 +208,11 @@ class Polish:
             # (the C code sums over won seats: the weight is divided by their number, so it is the ranking's average)
             return self.tidy["safety"] / max(self.won(), 1), 0.0, 0.0
         from metrics import EXPECTED_SPREAD, REACH_SPREAD
-        return (0.9, 0.5 + self.margin, -REACH_SPREAD) if self.margin < 0 else (0.95, 0.5 + self.margin, -EXPECTED_SPREAD)
+        return 0.95, 0.5 + self.margin, -REACH_SPREAD if self.margin < 0 else -EXPECTED_SPREAD
+
+    def past(self):  # seats past the higher of a tie and the setting's line
+        t = np.bincount(self.a, self.own, self.k) / np.bincount(self.a, self.tp, self.k)
+        return int((t > 0.5 + max(self.margin, 0.0)).sum())
 
     def won(self):
         return int((np.bincount(self.a, self.own, self.k) / np.bincount(self.a, self.tp, self.k) > 0.5).sum())

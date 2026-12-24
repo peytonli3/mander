@@ -25,18 +25,25 @@ function sortedShares(ens: Ensemble, seats: number, shares: Float64Array, tp: Fl
 /** Puts the random maps in order for the percentile slider (user, 2026-12-15): Democratic seats, then the Democratic seat
  *  score, then the sum of the districts' Democratic shares. The seat score adds up the districts, each the square root of
  *  its winning margin over 20 points, at most 1 (the gerrymanders' safety curve), minus for a Republican district: safer
- *  Democratic seats and closer Republican ones raise it. shares, tp: the 2024 votes.
+ *  Democratic seats and closer Republican ones raise it. shares, tp: the votes of the election shown (setGerry: the 2024
+ *  votes, which also set the gerrymander score's baseline; user, 2026-12-23: the order follows the election shown; a swing
+ *  map, its second election).
  *  pipeline/representative.py picks the 50th percentile by the same rule. */
-export function orderPlans(ens: Ensemble, seats: number, shares: Float64Array, tp: Float64Array): void {
-  const st = ens.stats, N = st.n_plans, ds = st.dem_seats, all = sortedShares(ens, seats, shares, tp);
-  let dv = 0, tv = 0;
-  for (let i = 0; i < tp.length; i++) if (tp[i] > 0) { dv += shares[i] * tp[i]; tv += tp[i]; }
-  ens.gerry = gerryBase(all, seats, dv / tv);
+export function orderPlans(ens: Ensemble, seats: number, shares: Float64Array, tp: Float64Array, setGerry = true): void {
+  const N = ens.stats.n_plans, all = sortedShares(ens, seats, shares, tp);
+  if (setGerry) {  // (the gerrymander score's baseline: the 2024 votes only)
+    let dv = 0, tv = 0;
+    for (let i = 0; i < tp.length; i++) if (tp[i] > 0) { dv += shares[i] * tp[i]; tv += tp[i]; }
+    ens.gerry = gerryBase(all, seats, dv / tv);
+  }
+  // Democratic seats in these votes (user, 2026-12-23: the slider follows the election shown)
+  const ds = new Int32Array(N);
   const score = new Float64Array(N), sum = new Float64Array(N);
   for (let k = 0; k < N; k++) {
     for (let r = 0; r < seats; r++) {
       const m = all[k * seats + r] - 0.5;
       if (Number.isNaN(m)) continue; // (a map with a district without votes: score 0)
+      if (m > 0) ds[k]++;
       score[k] += Math.sign(m) * Math.sqrt(Math.min(Math.abs(m) / 0.1, 1));
       sum[k] += m;
     }

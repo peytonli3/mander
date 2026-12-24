@@ -213,6 +213,7 @@ footer a { color: inherit; }
 #draw-chip .sw { display: inline-block; width: 14px; height: 14px; border-radius: 3px; vertical-align: -2px; margin-right: 4px; }
 #draw-chip b { font-weight: 600; }
 #draw-chip[hidden] { display: none; }
+#opt-margin[hidden] { display: none; }
 #draw-chip .warn { color: #b3261e; font-weight: 600; }
 #draw-chip .muted { color: var(--ink-2); }
 .seg button[hidden] { display: none; }

@@ -72,7 +72,7 @@ def main(code, chamber, n_maps=8):
             gpath.write_text(json.dumps(gdata))
             obj = {"objective": "mander", "goal": "seats", "target": e["target"], "margin": e["margin"],
                    "pp_floor": 0.0, "progress_weight": 0.0, "packing_weight": 0.0,
-                   "safety_weight": 0.0 if e["margin"] < 0 else tw["safety"], "safety_per_seat": 0,
+                   "safety_weight": tw["safety"], "line_safety": 1, "safety_per_seat": 0,
                    "pp_weight": tw["pp_mean"], "pp_cap": tw.get("pp_cap", 0.0), "pp_zero": tw.get("pp_zero", 0.0),
                    "water_weight": tw["water"] if water_on else 0.0,
                    "water_cap": tw.get("water_cap", 1.0), "water_cap_min": tw.get("water_cap_min", 0.0),

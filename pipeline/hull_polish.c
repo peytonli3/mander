@@ -34,9 +34,13 @@ static inline double f_pop(double P,double lo,double hi,double id){double e=P>hi
 static inline double f_vote(double D,double V,double thr,double top){double t=D/V,e=t>top?t-top:thr-t;return e>0?WV*e+WV2*e*e:0;}
 // the ranking's seat term (2026-12-19, user: the repair rewards safer seats as the site's ranking does): span 0 ("Any", and
 // +5..+20's small safety part): a won seat's margin / (margin + 10 points) (metrics.seat_safety); span < 0: win chance on the normal curve of width -span centered on c
+// (In reach, 2026-12-24: the margin is counted from its own line, set_line)
+static double LINE=0.5; void set_line(double t){LINE=t;}
+// every setting but "Any" (user, 2026-12-24, metrics.line_safety): full credit up to AT, CUSH times that beyond it (set_cushion)
+static double AT=1,CUSH=1; void set_cushion(double at,double c){AT=at;CUSH=c;}
 static inline double safe(double D,double V,double span,double c){double t=D/V;
-  if(span<0)return 0.5*(1+erf((t-c)/(-span)*M_SQRT1_2)); double m=t-0.5;if(m<=0)return 0;
-  return m/(m+0.05);}
+  if(span<0)return 0.5*(1+erf((t-c)/(-span)*M_SQRT1_2)); double m=t-LINE;if(m<=0)return 0;
+  double q=m/(m+0.05); return q<=AT?q:AT+CUSH*(q-AT);}
 // compactness as metrics.tidy_terms: cap (1 - e^(-c/cap)), a straight line below ZERO (0% on the site's scale; set_zero)
 static double ZERO=0; void set_zero(double z){ZERO=z;}
 static inline double f_comp(double S,i32 k,double w,double cap,double floor){double c=k/S;

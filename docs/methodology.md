@@ -157,6 +157,9 @@ page; tooltips on the site stay short and point here.
   seat score, the sum over districts of sqrt(min(winning margin / 20 points, 1)), plus for a Democratic district and minus
   for a Republican one (the curve of the gerrymanders' safety term); then the sum of district shares. All at the 2024 vote
   (`orderPlans` in the browser, `pipeline/representative.py` for the national view).
+  - 2026-12-23 (user): the slider's order and seat count follow the election shown (a swing map: its second election);
+    switching elections keeps the same random map and moves the slider to its place in the new order. The map shown
+    first, the national view's choice and the gerrymander score's baseline stay at the 2024 vote.
   - Tried and dropped the same day: (1) a "Most representative random map", among the maps with the random average of
     Democratic seats (rounded) the one with the least squared distance to the average sorted district shares. It sat
     anywhere from the 4th to the 86th percentile of the slider's order then (seats, seats with near-ties split, sum of
@@ -295,7 +298,14 @@ check (`pipeline/parity.py`) confirms all three give the same scores.
   seat holds after a statewide swing (Student t, 4 degrees of freedom, 5 points of share), at weight 8: 12 better, 2
   worse, 3 points of compactness less on average. +5 to +20 got the same tie-breaker (their score
   is now 95% seats past the line + 5% seats won), so that a map with every seat past +10 is the best Any, +5 and +10 map
-  alike: 84 of 93 such cases on file, 32 before. In reach has no safety part.
+  alike: 84 of 93 such cases on file, 32 before. In reach had no safety part until 2026-12-24.
+- 2026-12-24 (user), In reach gets safety too, at the same weight; the seat score stays 90% better year + 10% today,
+  since the setting is for maps that may lose every seat by 5 points today. Without it, a seat about 8 points past the
+  line had nothing left to gain and compactness decided: against the "Any" map with about the same score, In reach was
+  the less safe in 72 of 74 cases. Margins count from the setting's line and are averaged over all districts. Averaging
+  over seats in reach only would lower the score when a weak seat is added (up to 1.2 expected seats lost on 240 saved
+  settings; three Kentucky seats at R+5 would rank below two won ones). Over all districts: 51 picks safer, none less
+  safe, at most 0.2 expected seats lost.
 - 2026-12-21, later: the chance to hold is worth about the same per point from a tie to 8 points, so Georgia's Republican
   map went from 14 seats at R+1.7 to R+4.1 to eight seats under R+1. Safety is now the average of margin / (margin + 10
   points), still at weight 8: over 76 maps, 13 weakest seats 2 points or more safer and 2 weaker than before the day's
@@ -394,6 +404,8 @@ setting and compactness level.
   ranking, in parallel searches on the visitor's processor cores. The result is one undoable step.
   - **Options:**
     - *Protect D seats* / *Protect R seats*: never gives away a seat that party wins in the drawing.
+    - *In reach / Any / +5 to +20* (buttons removed 2026-12-09, back 2026-12-23): which seats are kept and searched for,
+      scored as the site's gerrymanders at that setting. At +10, a seat won by less can be given up. Any is the default.
     - *Unbiased*: protects no seats and scores no seats; it only balances population and improves compactness.
     - Effort (since 2026-12-22, in place of run lengths of 30 s, 2 min and 10 min): *Light*, *Medium* or *Heavy*.
       Each phase ends when it stops improving; the ceilings are 1, 2 and 10 minutes.
@@ -464,11 +476,19 @@ setting and compactness level.
   that pair. Full red or blue at 30 points (was 15, which saturated easily); no color bar or scale. The pair is kept
   between states where both elections exist and goes in the link (?swing=from,to).
 - (2026-12-22) Clicking a district shows its county parts for the view shown: net-vote circles for an election;
-  for a swing, solid arrows in the New York Times style (fixed shaft width and head size; leaning 45° right and red toward Republicans, left and blue toward
-  Democrats, length the shift in margin, the state's largest shift as long as its largest circle is wide). Population
+  for a swing, solid arrows in the New York Times style, leaning 45° right and red toward Republicans, left and blue toward
+  Democrats, on one screen scale for every state and election (4 px per point; from 5 points up only the shaft grows,
+  smaller arrows are scaled down whole). Population
   views keep the vote circles (circles sized by adults in the view's colors were tried and dropped the same day).
   Hovers follow (votes; on a swing, the From result and the shift). The district stays open when the view changes. The "Shift President 2024 → <later
   race>" hover row was removed.
+- (2026-12-24) The metrics table shows a county-following map's compactness as a share of the most compact
+  county-following map's, as the settings and Evaluate already did (before: of the most compact map of any kind).
+- (2026-12-23) U.S. House gerrymanders that follow counties run one search per setting instead of two, for speed; a setting
+  can end a seat lower where only the second search would have found it. Applies from TX and TN on; legislatures keep up to
+  four.
+- (2026-12-23) In a state's county view, a click anywhere opens the same view for the whole state: every county's circle
+  (or arrow, on a swing). A second click closes it.
 - **Closest races** (national screen, House view): the closest seats of the maps shown, at the election shown and the
   swing set (2024 votes on the swing map): up to 10 a side with a two-party share between 45% and 55%, ordered from
   the Democrats' safest of them to the Republicans' safest. The tipping point is the seat that gives a party its
@@ -521,6 +541,10 @@ setting and compactness level.
   the random maps' 99th percentile is about 30 to 40 points in most chambers. Letter cutoffs unchanged.
 - 2026-12-20: seats that bring a party toward its share of the statewide vote count a quarter (was half), so maps
   drawn closer to proportional, such as Wisconsin's 2024 legislative maps, aren't graded as gerrymanders as harshly.
+- 2026-12-24 (user): the swing half averages extra seats over shifts both ways (was only against the party). A Tennessee
+  map with four seats at R+2 to R+9, ready to flip together, had an A+ (now C+). On 15 states' U.S. House maps,
+  gerrymanders at A- or better went from 127 to 177 of 1,440 (the new ones within a seat of the random median), F from
+  609 to 568, fair maps at A- or better from 78 to 67 of 143 (mostly Highly competitive).
 
 ## Proportional minority representation
 
@@ -538,6 +562,39 @@ setting and compactness level.
   districts for groups that can't reach a majority. The enacted map is now also a starting map.
 - 2026-12-21 (user): squared gaps to the targets in place of plain gaps (one large gap is worse than several small
   ones). Georgia test: squared total 5.1 -> 4.5, a fourth Black-majority district, compactness 61% -> 42%.
+
+- 2026-12-24 (user), search starts: the saved maps, the enacted map and the random maps in one list ranked by the
+  minority score, best first, each at least 15% of residents different from the starts already taken; the version that
+  ignores counties also starts from the best map within the county split limit, even below its compactness minimum (the
+  search can raise it). Test: California 48.4 -> 31.1 ignoring counties, Georgia 4.46 -> 4.39 and 6.08 -> 5.18
+  (counties; its split limit also rose from 5 to 6).
+- 2026-12-24, fixed for every search: the engine leaves out links no district may rely on, and with them their length in
+  the districts' perimeters, so it saw maps as up to 0.4% (California; 0.5% Utah) more compact than they are. Searches stopped just
+  under the compactness minimum and selection dropped the map (13 of 16 California minority searches). The engine's
+  minimum is now raised by the overstatement measured on the map at hand.
+- 2026-12-24 (user), county-following searches: with one search per party and margin, it starts from the best saved
+  county-following gerrymander for that party and margin (drawn under the stricter split limit) instead of the state's most
+  compact county-following map. From New Mexico on in the split-limit reruns; not tested separately.
+- 2026-12-24 (user), rebuilt states (block groups): every saved map is carried over by residents (pipeline/port_maps.py) and
+  kept as it is, mended only when it breaks a rule; then a 10-second search per U.S. House gerrymander setting from its own map,
+  and a repair search only where a seat was lost. No full searches.
+- 2026-12-24 (user), water links for enacted House districts whose parts lie across water with no link on our map
+  (pipeline/add_enacted_links.py): Alaska 5 and 37 (up to 73 km), Maine 15, 16 and 110 (0.6 to 5.2 km). Shortest crossings.
+  Their random House maps start from the enacted map. Run again after any rebuild of these states.
+- 2026-12-24 (user), one formula for every setting but "Any" (metrics.safety_parts, reach_count): 0.95 x expected seats past the
+  line + 0.05 x seats won today, + 1.6 x safety between a tie and the line (averaged over all districts) + 0.4 x cushion past
+  the higher of the two (averaged over the seats past it). Before: +5..+20 averaged safety over won seats, so winning one more
+  weak seat could lower the score (Maine +10: two Democratic seats at D+11 and D+3 lost to one seat at about +20); In reach had
+  0.9 / 0.075 / 0.025 and no separate cushion. On the saved maps, 0.95 / 0.05 for In reach gives more better-year seats than
+  0.90 / 0.10. The 0.4 is a chosen weight (a quarter of the first part's). Saved maps re-picked without new searches.
+- 2026-12-24 (user): after the re-pick every state's In reach and +5..+20 maps are polished once under the new score (border
+  moves only, at most 60 s a map; data/trial/_logs/polish_unified.py). Indiana test: most maps gained under 0.01 of a seat, one
+  Democratic +15 map gained a second seat past the line, seats won today never changed on any one map.
+- 2026-12-24 (user), proportional minority representation in every state with 2 or more U.S. House seats (was the four pilot
+  states), and a choice on the national map. Until a state's own searches have run, the setting shows the best of its maps on file.
+- 2026-12-24 (user), trade check (data/trial/_logs/trade_check.py): for every saved gerrymander, each neighbouring pair of districts is
+  evened out on paper at the same combined vote. Ignoring counties 1 of 440 settings could gain over 0.1 of a seat, keeping counties
+  mostly whole 93; 52 of these get a 5-minute search each.
 
 ## Display only
 

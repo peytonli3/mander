@@ -94,7 +94,7 @@ export const OPT_KINDS: [OptKind | "gerry_rep" | "gerry_dem", string][] = [
   ["competitive", "Highly competitive"], // (the Average random map was dropped, 2026-12-12)
   ["compact", "Most compact"], // (the county toggle picks the county-following version)
   ["fewest_splits", "Fewest county splits"], // (user, 2026-12-18: its own map; it sets the county-split limit)
-  ["minority", "Proportional minority representation"], // (user, 2026-12-21; pilot states)
+  ["minority", "Proportional minority representation"], // (user, 2026-12-21; every state since 2026-12-24)
 ];
 
 const cache = new Map<string, Promise<Optimized | null>>();

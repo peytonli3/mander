@@ -399,7 +399,7 @@ def harder(src, out_dir):
         o = {"objective": "mander"}
         j = {**base, "region_weight": cfg["county_region_weight"] if cap >= 0 else 0}
         if e["kind"] == "gerrymander":
-            o.update(goal="seats", target=e["target"], margin=e["margin"], progress_weight=sw["progress"], safety_weight=sw["safety"],
+            o.update(goal="seats", target=e["target"], margin=e["margin"], progress_weight=sw["progress"], safety_weight=sw["safety"], line_safety=1,
                      packing_weight=sw["packing"], target_first="seats")
             j.update(min_improvement=1e-4, min_gain_phase_rel=0.02, polish_steps=max(1_000, steps // 4),
                      border={"code": W["code"], "tidy": tidy}, levels=[floor])

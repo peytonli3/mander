@@ -11,7 +11,7 @@ import type { Optimized } from "./optimized";
 export interface NatSetting {
   plan: "enacted" | "before" | "random" | "optimized"; // before: the 2024 map where a state redrew mid-decade, else the
   // enacted one; random: each state's 50th percentile random map (pipeline/representative.py)
-  kind: "gerrymander" | "proportional" | "competitive" | "typical" | "symmetric" | "compact" | "fewest_splits";
+  kind: "gerrymander" | "proportional" | "competitive" | "typical" | "symmetric" | "compact" | "fewest_splits" | "minority";
   target: "dem" | "rep";
   margin: number;
   county: boolean;

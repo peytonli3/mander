@@ -2,7 +2,8 @@
 // Seats: each district counts half as won or lost and half as its chance to win (the page's "expected" curve), so a seat that
 // barely flips doesn't move the score by a whole seat. A party's extra seats are the ones beyond the random maps' median, each
 // weighted by how rarely random maps have it, 1 - 2 x the share that do; the part that brings the party up to its share of the
-// statewide vote counts a quarter. Half the score is the 2024 result, half the extra seats left as the vote shifts against the party
+// statewide vote counts a quarter. Half the score is the 2024 result, half the average over shifts of the vote both ways (user, 2026-12-24:
+// was only against the party, which missed seats sitting just short of flipping together)
 // (the fair maps' swing curve: Student t, 4 degrees of freedom, 5 points of vote share wide). 100 = extra seats as many as the random maps' spread, 5th to 95th percentile, at least 1 seat (user, 2026-12-20; was a fifth of the seats).
 // Competitive districts: up to 10 points more when random maps rarely have as few (no bonus for many).
 import { COMPETITIVE_HI, COMPETITIVE_LO, winProb } from "./metrics";
@@ -73,7 +74,10 @@ export function gerryScore(b: GerryBase, shares: ArrayLike<number>): GerryScore 
     return t[o] + (x - c) * (t[o + 1] - t[o]);
   };
   let d = 0, r = 0;
-  for (let j = 1; j <= SIDE; j++) { d += W[j] * at(b.dem, SIDE - j); r += W[j] * at(b.rep, SIDE + j); }
+  for (let j = 1; j <= SIDE; j++) {
+    d += (W[j] * (at(b.dem, SIDE - j) + at(b.dem, SIDE + j))) / 2;
+    r += (W[j] * (at(b.rep, SIDE - j) + at(b.rep, SIDE + j))) / 2;
+  }
   d = (at(b.dem, SIDE) + d / WSUM) / 2;
   r = (at(b.rep, SIDE) + r / WSUM) / 2;
   const lean = (100 * (d >= r ? d : -r)) / Math.max(b.spread, 1);

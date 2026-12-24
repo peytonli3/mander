@@ -198,9 +198,17 @@ Configured in `pipeline/states.py`; each gets a full section here once built and
   population limits on them, and no random maps could be drawn. Units are now the 2020 Census block groups (TIGER/Line
   `tl_2020_<fips>_bg.zip`; `pipeline/prep/prep_block_groups.py`), split along enacted district lines where a plan cuts
   one. Votes: RDH's 2024 results disaggregated to 2020 blocks, summed per block group; RDH reports CT by 756 precincts
-  and HI by 247, and below them votes are RDH's estimates by voting-age population (the page says "Votes estimated by
-  block group"). Connecticut's block groups take the planning region of the town holding their interior point. The
+  and HI by 247, and below them votes are RDH's estimates by voting-age population (the page calls the units precincts and says "Votes estimated by
+  precinct"). Connecticut's block groups take the planning region of the town holding their interior point. The
   old units and every map drawn on them: `data/backup/before-bg/`.
+  Open-water block groups (Census tracts 9900 and up: no residents; 4 in Connecticut, 25 in Hawaii) are left out as units
+  in every block-group state (2026-12-24): kept as units, they let districts connect across the sea.
+- **Maine, Rhode Island, New Hampshire, Montana, Wyoming, North Dakota, Mississippi and South Dakota, rebuilt from block groups
+  (trial, 2026-12-24, user):** the same sources and method as Connecticut and Hawaii (TIGER/Line 2020 block groups; RDH 2024
+  results by block, summed), because their towns or precincts were too coarse for a legislative chamber. Water: USGS National
+  Hydrography Dataset state files (`NHD_H_<State>_State_Shape.zip`, prd-tnm.s3.amazonaws.com), public domain. ME, RI, NH and MT
+  are built; WY, ND, MS and SD are being built. Alaska's and Maine's House also get water links joining the parts of a few
+  enacted districts (`pipeline/add_enacted_links.py`), run again after any rebuild.
 - **Alaska:** precinct results from the Division of Elections (`ENRbyPrecinct.csv`, saved by hand), with absentee,
   early and questioned ballots reported per House district allocated to precincts by
   `pipeline/prep/prep_ak.py` (each precinct's reported share plus one uniform shift per district; statewide totals
@@ -383,6 +391,21 @@ contiguity follows the New York rule (open water within 2 km, plus every connect
 - **Indiana** (Senate rejected a redraw, Dec. 2025), **Georgia** (no redraw for 2026; Governor says Callais
   requires new maps before 2028), **Colorado** (ballot measures struck by the state supreme court), **Maryland**
   (ballot measure for 2028 maps): no change for 2026.
+
+### U.S. House: earlier and never-used maps of the 2020s (2026-12-23; downloaded, not yet on the site)
+Block files in `data/raw/<ST>/baf_congress_<tag>.txt` (`GEOID,CDFP`, as the Census files). Maps from district shapes
+only are turned into block files by `pipeline/plan_to_baf.py`: each 2020 block goes to the district holding its Census
+internal point (`INTPTLAT20`/`INTPTLON20` of the state's TIGER block file); no block fell outside every district.
+
+| State | Map | Source | Check |
+|---|---|---|---|
+| AL, GA, LA, NY, NC | Maps of the 2022 elections (AL 2021 plan; GA 2021 plan; LA 2022 plan; NY 2022 special master's plan; NC 2022 court-drawn interim plan) | Census Bureau 118th Congress block file, https://www2.census.gov/programs-surveys/decennial/rdo/mapping-files/2023/118-congressional-district-bef/cd118.zip (`data/raw/_shared/cd118.zip`) | equal population within 0.005% |
+| NY | 2022 legislature's plan, invalidated 2022-04-27 (*Harkenrider v. Hochul*) | RDH "2022 New York Congressional Districts Plan – Invalidated on April 27, 2022" (`Congress2022_BlockEquivalency.dbf`) | 0.000% |
+| MD | 2021 legislature's plan, invalidated 2022-03-25 (*Szeliga v. Lamone*) | RDH "2021 Maryland Congressional Districts Plan - Invalidated March 25, 2022" (shapes) | 0.74% (Maryland counts prisoners at home; likely the cause) |
+| NC | 2021 plan SL 2021-174, invalidated 2022-02-04 (*Harper v. Hall*) | RDH "2021 North Carolina Congressional Districts Plan - Invalidated on February 4, 2022" (shapes) | 0.000% |
+| MO | 2025 plan HB 1, rejected by voters 2026-11-03 | RDH "2025 Missouri Congressional Districts Plan" (shapes) | 0.000% |
+| VA | 2026 plan (HB 29, amended 2026-02-13), struck down with the amendment 2026-05-08 | RDH "2026 Virginia Congressional Districts Approved Plan - Overturned" (`VA cong VA Congressional Proposed - Amended.csv`) | 0.44% (Virginia counts prisoners at home; likely the cause) |
+| IN | 2025 plan HB 1032 (passed the House, rejected by the Senate 2025-12-11) | **not found**: not on RDH or All About Redistricting; iga.in.gov answers automated downloads with a script page | — |
 
 ### Legislatures: changes since the Census 2024 files
 - **Alabama Senate:** the 2021 legislative plan, reinstated by the Eleventh Circuit (2026-05-28) after a court

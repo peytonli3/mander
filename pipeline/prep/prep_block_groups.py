@@ -32,8 +32,24 @@ def prep(ab):
     st, raw = STATES[ab], ROOT / f"data/raw/{ab}"
     bgz = raw / "bg.zip"
     if not bgz.exists():
-        urllib.request.urlretrieve(f"https://www2.census.gov/geo/tiger/TIGER2020/BG/tl_2020_{st['fips']}_bg.zip", bgz)
-    bg = gpd.read_file(f"zip://{bgz}", engine="pyogrio")[["GEOID", "geometry"]]
+        try:
+            urllib.request.urlretrieve(f"https://www2.census.gov/geo/tiger/TIGER2020/BG/tl_2020_{st['fips']}_bg.zip", bgz)
+        except OSError as e:  # offline (user, 2026-12-23): the 2020 blocks on file, joined by block group (blocks nest in them)
+            bgz.unlink(missing_ok=True)
+            print(f"{ab}: block group download failed ({e}); joining the 2020 blocks in data/raw/{ab}/blocks.zip", flush=True)
+    if bgz.exists():
+        bg = gpd.read_file(f"zip://{bgz}", engine="pyogrio")[["GEOID", "geometry"]]
+    else:
+        blk = gpd.read_file(f"zip://{raw / 'blocks.zip'}", engine="pyogrio", columns=["GEOID20"])
+        blk["GEOID"] = blk.GEOID20.str[:12]
+        bg = blk[["GEOID", "geometry"]].dissolve(by="GEOID").reset_index()
+        bg["geometry"] = bg.geometry.make_valid()
+    # block groups of open water only (Census tracts 9900-9998: no residents) are no units: they touch every shore around
+    # them, so districts could connect across the sea (2026-12-24: Hawaii and Connecticut were first built with them)
+    sea = bg.GEOID.str[5:7] == "99"
+    if sea.any():
+        print(f"{ab}: {int(sea.sum())} open-water block groups left out")
+        bg = bg[~sea].reset_index(drop=True)
     keep = raw / KEEP.get(ab, "precincts_before_bg.geojson.gz")
     if not keep.exists():
         shutil.copy2(raw / "precincts.geojson.gz", keep)

@@ -97,6 +97,7 @@ function normCdf(x: number): number {
   return x >= 0 ? 0.5 * (1 + erf) : 0.5 * (1 - erf);
 }
 
+const CUSHION = 0.25; // metrics.ts CUSHION
 const SEAT_W = { progress: 0.35, safety: 0.25, packing: 0.14 }; // pipeline seat_weights
 const PACKING_CAP = 0.3;
 // the pipeline's seat curves (metrics.py / the Rust objective, 2026-12-05): +5..+20 count each district's win chance at
@@ -282,6 +283,8 @@ function run(I: OptInput) {
   // seat-first (default): an unbalanced or not-compact-enough plan ranks below a feasible one with the same seats but
   // above any plan with fewer seats, so balancing never gives a seat away; off only for the last-resort fallback
   let seatFirst = true;
+  // every setting but "Any": safety as metrics.ts safetyParts (user, 2026-12-24)
+  const sLo = 0.5 + Math.min(I.margin, 0), sHi = 0.5 + Math.max(I.margin, 0), sAt = seatSafety(sHi - sLo + 0.5);
   /** [score, wins by the margin, feasible at the real tolerance] for the tallied plan. */
   const score = (): [number, number, boolean] => {
     // compactness: harmonic mean of the districts' PP (as metrics.ts lowQuarterMean)
@@ -308,11 +311,14 @@ function run(I: OptInput) {
       return [w >= balWins ? -exReal : -1000 - exReal + w, w, w >= balWins && real];
     }
     if (ppShort > 0 && !seatFirst) return [-2000 - 100 * (I.ppFloor - lowQ) - 100 * excess, 0, false];
+    let beyond = 0, past = 0;
     let wins = 0, won = 0, safe = 0, bestLoser = 0, packing = 0, lost = 0, any = 0, good = 0;
     for (let d = 1; d <= seats; d++) {
       const s = D[d] + R[d] > 0 ? D[d] / (D[d] + R[d]) : 0.5;
       const t = I.target === "dem" ? s : 1 - s;
-      if (t > 0.5) { won++; safe += seatSafety(t);  }
+      if (t > 0.5) won++;
+      if (I.margin === 0) { if (t > 0.5) safe += seatSafety(t); }
+      else { const q = seatSafety(t - sLo + 0.5); safe += Math.min(q, sAt); if (t > sHi) { beyond += Math.max(q - sAt, 0); past++; } }
       if (t > thr) wins++;
       else { lost++; bestLoser = Math.max(bestLoser, t); packing += Math.min(1, Math.max(0, ((1 - t) - 0.5) / PACKING_CAP)); }
       if (I.margin < 0) { any += normCdf((t - 0.5) / REACH_SPREAD); good += normCdf((t - thr) / REACH_SPREAD); }
@@ -321,14 +327,12 @@ function run(I: OptInput) {
     if (I.margin >= 0) any = won;
     // "Never lose a seat": below the drawing's seat count, under every plan that keeps it (and never a result)
     if (wins < seatFloor) return [-3000 + wins - excess, wins, false];
-    // seat score (every setting but "Any"), as the pipeline: In reach 0.9 x better-year chances + 0.075 x chances today
-    // + 0.025 x districts won today; +5..+20 0.95 x win chances at the setting's line + 0.05 x districts won today
-    // (user, 2026-12-20: +5..+20's last 5% is 2.5% won today + 2.5% safety on "Any"'s curve)
-    const reach = I.margin < 0 ? 0.9 * good + 0.075 * any + 0.025 * won : 0.95 * good + 0.05 * won;
+    // seat score (every setting but "Any"), as the pipeline: 0.95 x win chances at the setting's line + 0.05 x districts won today
+    const reach = 0.95 * good + 0.05 * won;
     const lv1 = I.unbiased ? 0 : I.margin !== 0 ? reach : wins;
-    const safety = won ? safe / won : 0;
+    const safety = I.margin !== 0 ? safe / seats + (past ? CUSHION * beyond / past : 0) : won ? safe / won : 0;
     const rest0 = (tidyMode
-      ? (I.margin < 0 ? 0 : I.tidy.safety * safety) + I.tidy.pp_mean * capped(lowQ, I.tidy)
+      ? I.tidy.safety * safety + I.tidy.pp_mean * capped(lowQ, I.tidy)
       : SEAT_W.progress * (bestLoser / thr) + (I.margin !== 0 ? 0 : SEAT_W.safety * safety) + SEAT_W.packing * (lost ? packing / lost : 1))
       ;
     // fewer detached pieces (the pipeline's water term): weight x (1 - min(crossings, cap) / cap)
@@ -724,7 +728,7 @@ function run(I: OptInput) {
     best = Int32Array.from(hullPolish({
       n, seats, start, nbr, elen, usable, land: landE, pop, own, tp: tpv, area: I.area, outer: I.outer, county: cty,
       xy: I.xy!, lo: ideal * (1 - I.tol), hi: ideal * (1 + I.tol), ideal, floor: I.ppFloor,
-      tidy: { ...I.tidy, safety: I.margin < 0 ? 0 : I.tidy.safety }, protect: !I.unbiased, rand,
+      tidy: I.tidy, protect: !I.unbiased, margin: I.margin, rand,
       key: (asg) => { tally(asg); const [s, , ok] = score(); return ok ? s : null; },
     }, best, tAt + 0.97 * span, () => stopFlag, (_, asg) => { best = Int32Array.from(asg); rescoreBest(); report("polish"); }));
     rescoreBest();
@@ -1106,7 +1110,7 @@ function run(I: OptInput) {
       return I.target === "dem" ? sh : 1 - sh;
     };
     const reachOf = (t: number) => (I.margin < 0
-      ? 0.9 * normCdf((t - thr) / REACH_SPREAD) + 0.075 * normCdf((t - 0.5) / REACH_SPREAD) + (t > 0.5 ? 0.025 : 0)
+      ? 0.95 * normCdf((t - thr) / REACH_SPREAD) + (t > 0.5 ? 0.05 : 0)
       : I.margin > 0 ? 0.95 * normCdf((t - thr) / SEAT_SPREAD) + (t > 0.5 ? 0.05 : 0) : 0);
     const bound = new Float64Array(seats + 1);
     let maxBound = I.tol;

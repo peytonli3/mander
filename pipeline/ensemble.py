@@ -96,7 +96,14 @@ def enacted_start(p, g, district, seats, tol, seed=0):
     pop, a = np.array(p["pop"], float), np.array(district, dtype=np.int64)
     if len(np.unique(a)) != seats:
         raise SystemExit(f"the enacted map has {len(np.unique(a))} of {seats} districts in these units")
-    b = np.asarray(repair_plan(a, g, seats, tol, seed=seed, label="start"), dtype=np.int64)
+    for k in range(20):  # (its re-splits are random: another seed when one attempt gets stuck)
+        try:
+            b = np.asarray(repair_plan(a, g, seats, tol, seed=seed + k, label="start"), dtype=np.int64)
+            break
+        except SystemExit as err:
+            if k == 19:
+                raise
+            print(err, flush=True)
     dev = np.abs(np.bincount(b, pop, seats + 1)[1:] / (pop.sum() / seats) - 1).max()
     if dev > tol or any(not nx.is_connected(g.subgraph(np.flatnonzero(b == d).tolist())) for d in range(1, seats + 1)):
         raise SystemExit("the enacted map can't be made a valid starting map")

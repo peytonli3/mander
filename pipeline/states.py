@@ -69,7 +69,7 @@ STATES = {
             # feel each crossing (a cap of 2 x districts = 4 would let 13 crossings go unpenalized)
             # Fixed weights, the same in every chamber and setting: compactness (harmonic mean of the districts'
             # Polsby-Popper scores, "pp_mean"); safety, summed over won seats (per seat, so it means the same in every
-            # state; not for In reach, whose own term rewards safety); detached pieces ("water"). Below the seat levels
+            # state; every setting but Any: metrics.line_safety); detached pieces ("water"). Below the seat levels
             # the tie-breaker is squeezed into (0, 1).
             # compactness counts with smoothly diminishing returns, m (1 - e^(-c/m)), m = pp_cap_fraction (50% since
             # 2026-11-30, after a comparison of maps at 30% and 50%) x the most
@@ -104,9 +104,10 @@ STATES = {
             # capped at one per 4 districts (a 2-district state: 1 restart at 15% of the steps)
             # search effort: seats / 14 x sqrt(precincts (or merged units) per district / 190), within 0.15..4
             "scale": {"reference_seats": 14, "reference_units": 190, "min_factor": 0.15, "max_factor": 4.0},
-            # county-mode gerrymander sweeps all start from the same county-following map, so U.S. House maps use
-            # fewer restarts (2 found the most seats in 87% of NC U.S. House settings; legislatures keep 4)
-            "county_restarts": {"congress": 2},
+            # county-mode gerrymander sweeps all start from the same county-following map, so U.S. House maps run
+            # one search per setting (user, 2026-12-23: speed over the last seat; was 2, which found the most seats in
+            # 87% of NC U.S. House settings); legislatures, whose searches run faster, keep up to 4
+            "county_restarts": {"congress": 1},
             "gerry_restarts": 4,  # sweeps per gerrymander setting (partisan random starts; see optimize.py)
             # durability margins for gerrymanders, in two-party share above 50% (0 = maximize seats;
             # 0.025 / 0.05 / 0.075 / 0.10 = seats won by a margin of 5 / 10 / 15 / 20+ points)
@@ -314,7 +315,12 @@ STATES["ME"] = _state("Maine", "23", "ME", "EPSG:26919", 1_362_359, {
     # NYT's Maine data is by town (493 units), and legislative districts split cities such as Portland and
     # Lewiston: towns the enacted plans divide are split along district lines (Census blocks), with their votes
     # estimated by population share (marked in the viewer). Units are named after Census county subdivisions.
-    split_by_plans=True, unit_label="town")
+    # (user, 2026-12-24) 2020 block groups instead of towns: 44 towns or parts held over 90% of a House district each.
+    split_by_plans=True, block_groups=True, estimated_all=True, estimate_note={
+        "subtitle": "Votes estimated by precinct",
+        "info": "The precincts shown here are not the ones Maine reports results by. Each reported precinct's votes are shared "
+                "among them by adult population (Redistricting Data Hub).",
+        "tooltip": "Votes estimated: shared out from the precincts Maine reports results by."})
 STATES["ME"]["sources"]["cousub"] = "https://www2.census.gov/geo/tiger/TIGER2020/COUSUB/tl_2020_23_cousub.zip"
 
 # Massachusetts: plans join Martha's Vineyard and Nantucket to Cape Cod (water contiguity in practice).
@@ -432,7 +438,7 @@ STATES["CT"] = _state("Connecticut", "09", "CT", "EPSG:26918", 3_605_944, {
                        r"09_CT_SLDU22\.txt$", 0.05),
     "house": _chamber("CT House", 151, "2021 House plan (Reapportionment Commission)", "2021-11-18", _BEF22, _SLDL22,
                       r"09_CT_SLDL22\.txt$", 0.10),
-}, _ens(5, 81), split_by_plans=True, unit_label="block group", estimated_all=True, estimate_note={"subtitle": "Votes estimated by block group", "info": "Connecticut reports results by precinct. Each precinct's votes are shared among its Census blocks by adult population (Redistricting Data Hub) and added up into block groups."}, county_names={  # (2026-12-22: block groups, were towns)
+}, _ens(5, 81, senate=36, house=151), split_by_plans=True, block_groups=True, estimated_all=True, estimate_note={"subtitle": "Votes estimated by precinct", "info": "The precincts shown here are not the ones Connecticut reports results by. Each reported precinct's votes are shared among them by adult population (Redistricting Data Hub).", "tooltip": "Votes estimated: shared out from the precincts Connecticut reports results by."}, county_names={  # (2026-12-22: block groups, were towns)
     "09110": "Capitol Planning Region", "09120": "Greater Bridgeport Planning Region",
     "09130": "Lower Connecticut River Valley Planning Region", "09140": "Naugatuck Valley Planning Region",
     "09150": "Northeastern Connecticut Planning Region", "09160": "Northwest Hills Planning Region",
@@ -451,7 +457,7 @@ STATES["HI"] = _state("Hawaii", "15", "HI", "EPSG:26904", 1_455_271, {
                        r"15_HI_SLDU22\.txt$", 0.10),
     "house": _chamber("HI House", 51, "2022 House plan (Reapportionment Commission)", "2022-01-28", _BEF22, _SLDL22,
                       r"15_HI_SLDL22\.txt$", 0.10),
-}, _ens(2, 91), split_by_plans=True, unit_label="block group", estimated_all=True, estimate_note={"subtitle": "Votes estimated by block group", "info": "Hawaii reports results by precinct. Each precinct's votes are shared among its Census blocks by adult population (Redistricting Data Hub) and added up into block groups."})  # (2026-12-22: block groups, were NYT precincts)
+}, _ens(2, 91, senate=25, house=51), split_by_plans=True, block_groups=True, estimated_all=True, estimate_note={"subtitle": "Votes estimated by precinct", "info": "The precincts shown here are not the ones Hawaii reports results by. Each reported precinct's votes are shared among them by adult population (Redistricting Data Hub).", "tooltip": "Votes estimated: shared out from the precincts Hawaii reports results by."})  # (2026-12-22: block groups, were NYT precincts)
 
 # Washington: "Land areas may be deemed contiguous if they share a common land border or are connected by a
 # ferry, highway, bridge, or tunnel" (RCW 44.05.090(2)(b)): the state ferry routes are links. One set of
@@ -551,27 +557,27 @@ _MORE = [
     ("LA", "Louisiana", "22", "EPSG:26915", 4_657_757, 6, None, "strict", {"own_all_water": True}),  # bayous: all water but the open Gulf divided (user, 2026-12-03)          # 2026 plan (SB 121): file to find
     ("MD", "Maryland", "24", "EPSG:26918", 6_177_224, 8, "cd119", "strict", {}),
     ("MN", "Minnesota", "27", "EPSG:26915", 5_706_494, 8, "cd119", "strict", {}),
-    ("MS", "Mississippi", "28", "EPSG:26916", 2_961_279, 4, "cd119", "strict", {"official_tolerance": 0.02}),
+    ("MS", "Mississippi", "28", "EPSG:26916", 2_961_279, 4, "cd119", "strict", {"official_tolerance": 0.02, "split_by_plans": True, "block_groups": True, "estimated_all": True, "estimate_note": {"subtitle": "Votes estimated by precinct", "info": "The precincts shown here are not the ones Mississippi reports results by. Each reported precinct's votes are shared among them by adult population (Redistricting Data Hub).", "tooltip": "Votes estimated: shared out from the precincts Mississippi reports results by."}}),  # (2026-12-23: block groups, were precincts; rebuild queued: data/trial/_logs/bg_rebuild_more2.sh)
     ("MO", "Missouri", "29", "EPSG:26915", 6_154_913, 8, "cd119", "strict", {}),
-    ("MT", "Montana", "30", "EPSG:26912", 1_084_225, 2, "cd119", "strict", {}),
+    ("MT", "Montana", "30", "EPSG:26912", 1_084_225, 2, "cd119", "strict", {"split_by_plans": True, "block_groups": True, "estimated_all": True, "estimate_note": {"subtitle": "Votes estimated by precinct", "info": "The precincts shown here are not the ones Montana reports results by. Each reported precinct's votes are shared among them by adult population (Redistricting Data Hub).", "tooltip": "Votes estimated: shared out from the precincts Montana reports results by."}}),  # (2026-12-23: block groups, were precincts; rebuild queued: data/trial/_logs/bg_rebuild_more.sh)
     ("NE", "Nebraska", "31", "EPSG:26914", 1_961_504, 3, "cd119", "strict", {}),
     ("NV", "Nevada", "32", "EPSG:26911", 3_104_614, 4, "cd119", "strict", {}),
-    ("NH", "New Hampshire", "33", "EPSG:26919", 1_377_529, 2, "cd119", "strict", {"split_by_plans": True, "unit_label": "town"}),
+    ("NH", "New Hampshire", "33", "EPSG:26919", 1_377_529, 2, "cd119", "strict", {"split_by_plans": True, "block_groups": True, "estimated_all": True, "estimate_note": {"subtitle": "Votes estimated by precinct", "info": "The precincts shown here are not the ones New Hampshire reports results by. Each reported precinct's votes are shared among them by adult population (Redistricting Data Hub).", "tooltip": "Votes estimated: shared out from the precincts New Hampshire reports results by."}}),  # (2026-12-23: block groups, were towns; rebuild queued: data/trial/_logs/bg_rebuild_more.sh)
     ("NJ", "New Jersey", "34", "EPSG:26918", 9_288_994, 12, "cd119", "strict", {}),
     ("NM", "New Mexico", "35", "EPSG:26913", 2_117_522, 3, "cd119", "strict", {}),
-    ("ND", "North Dakota", "38", "EPSG:26914", 779_094, 1, None, "strict", {}),          # at large
+    ("ND", "North Dakota", "38", "EPSG:26914", 779_094, 1, None, "strict", {"split_by_plans": True, "block_groups": True, "estimated_all": True, "estimate_note": {"subtitle": "Votes estimated by precinct", "info": "The precincts shown here are not the ones North Dakota reports results by. Each reported precinct's votes are shared among them by adult population (Redistricting Data Hub).", "tooltip": "Votes estimated: shared out from the precincts North Dakota reports results by."}}),  # at large (2026-12-23: block groups, were precincts; rebuild queued: data/trial/_logs/bg_rebuild_more2.sh)
     ("OH", "Ohio", "39", "EPSG:26917", 11_799_448, 15, None, "strict", {}),             # Oct. 2025 commission plan: file to find
     ("OK", "Oklahoma", "40", "EPSG:26914", 3_959_353, 5, "cd119", "strict", {"official_tolerance": 0.25}),
     ("OR", "Oregon", "41", "EPSG:26910", 4_237_256, 6, "cd119", "strict", {}),
-    ("RI", "Rhode Island", "44", "EPSG:26919", 1_097_379, 2, "cd119", "strict", {"split_by_plans": True, "unit_label": "town"}),
+    ("RI", "Rhode Island", "44", "EPSG:26919", 1_097_379, 2, "cd119", "strict", {"split_by_plans": True, "block_groups": True, "estimated_all": True, "estimate_note": {"subtitle": "Votes estimated by precinct", "info": "The precincts shown here are not the ones Rhode Island reports results by. Each reported precinct's votes are shared among them by adult population (Redistricting Data Hub).", "tooltip": "Votes estimated: shared out from the precincts Rhode Island reports results by."}}),  # (2026-12-23: block groups, were towns; rebuild queued: data/trial/_logs/bg_rebuild_more.sh)
     ("SC", "South Carolina", "45", "EPSG:26917", 5_118_425, 7, "cd119", "strict", {}),
-    ("SD", "South Dakota", "46", "EPSG:26914", 886_667, 1, None, "strict", {"official_tolerance": 0.25}),  # at large
+    ("SD", "South Dakota", "46", "EPSG:26914", 886_667, 1, None, "strict", {"official_tolerance": 0.25, "split_by_plans": True, "block_groups": True, "estimated_all": True, "estimate_note": {"subtitle": "Votes estimated by precinct", "info": "The precincts shown here are not the ones South Dakota reports results by. Each reported precinct's votes are shared among them by adult population (Redistricting Data Hub).", "tooltip": "Votes estimated: shared out from the precincts South Dakota reports results by."}}),  # at large (2026-12-23: block groups, were precincts; rebuild queued: data/trial/_logs/bg_rebuild_more2.sh)
     ("TN", "Tennessee", "47", "EPSG:26916", 6_910_840, 9, None, "lenient", {}),          # 2026 plan: file to find
     ("UT", "Utah", "49", "EPSG:26912", 3_271_616, 4, None, "strict", {}),               # court-ordered Map 1: file to find
     ("VT", "Vermont", "50", "EPSG:26918", 643_077, 1, None, "strict", {"unit_label": "town"}),  # at large
     ("VA", "Virginia", "51", "EPSG:26917", 8_631_393, 11, "cd119", "lenient", {}),
     ("WV", "West Virginia", "54", "EPSG:26917", 1_793_716, 2, "cd119", "strict", {}),
-    ("WY", "Wyoming", "56", "EPSG:26913", 576_851, 1, None, "strict", {}),             # at large
+    ("WY", "Wyoming", "56", "EPSG:26913", 576_851, 1, None, "strict", {"split_by_plans": True, "block_groups": True, "estimated_all": True, "estimate_note": {"subtitle": "Votes estimated by precinct", "info": "The precincts shown here are not the ones Wyoming reports results by. Each reported precinct's votes are shared among them by adult population (Redistricting Data Hub).", "tooltip": "Votes estimated: shared out from the precincts Wyoming reports results by."}}),  # at large (2026-12-23: block groups, were precincts; rebuild queued: data/trial/_logs/bg_rebuild_more.sh)
     # D.C.: no voting House seat -- precincts and votes only, no plans or other options (user, 2026-12-04)
     ("DC", "District of Columbia", "11", "EPSG:26918", 689_545, 0, None, "strict", {}),
 ]
@@ -703,6 +709,7 @@ for _ab, _st in STATES.items():
         if _key != "congress" and _ab in VETO_OVERRIDE:
             _ch.setdefault("supermajority", VETO_OVERRIDE[_ab])
 
-# (user, 2026-12-21) Proportional minority representation (optimize.py minority kinds): pilot states first
-for _c in ("CA", "TX", "GA", "NY"):
-    STATES[_c]["minority"] = True
+# (user, 2026-12-21; every state since 2026-12-24) Proportional minority representation (optimize.py minority kinds), U.S. House
+for _st in STATES.values():
+    if _st["chambers"].get("congress", {}).get("seats", 0) > 1:
+        _st["minority"] = True

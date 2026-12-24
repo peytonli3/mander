@@ -15,6 +15,8 @@ That data comes under the [NYT Computational Use of Data Agreement](https://gith
 
 New Jersey, Oklahoma and Vermont use precincts from the Redistricting Data Hub, and Alaska's come from the Alaska Division of Elections.
 
+Connecticut, Hawaii, Maine, Rhode Island, New Hampshire and Montana use 2020 Census block groups instead, because their towns or precincts are too large to draw some legislative districts. Votes inside each reported precinct are Redistricting Data Hub estimates.
+
 ## Population
 
 Everything here is from the U.S. Census Bureau and is in the public domain.

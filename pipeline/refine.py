@@ -30,7 +30,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
-from metrics import PlanContext, first_level, gerry_key, compactness, seat_safety, second_level, tidy_from_meta  # noqa: E402
+from metrics import PlanContext, first_level, gerry_key, compactness, line_safety, seat_safety, second_level, tidy_from_meta  # noqa: E402
 from water_cross import crossing_pairs, violations  # noqa: E402
 
 data_crosses = []  # [(crossing pairs, edge ends a/b and land mask in graph.json order, piece land edges)], set in main
@@ -645,7 +645,7 @@ def refine_one(job):
         won = t > thr
         any_won = t > 0.5
         levels = (first_level(t, margin), second_level(t, margin))
-        safety = float(seat_safety(t[any_won]).mean()) if any_won.any() else 0.0
+        safety = line_safety(t, margin) if margin != 0 else float(seat_safety(t[any_won]).mean()) if any_won.any() else 0.0
         lost = ~won
         progress = float(t[lost].max() / thr) if lost.any() else 0.0
         packing = float(np.clip(((1 - t[lost]) - 0.5) / 0.30, 0, 1).mean()) if lost.any() else 1.0

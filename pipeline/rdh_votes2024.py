@@ -24,6 +24,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from elections import block_units  # noqa: E402
 from paths import BUILD_ROOT, ROOT, WEB_ROOT  # noqa: E402
+from states import STATES  # noqa: E402
 
 
 def load(code):
@@ -80,7 +81,8 @@ def run(code, apply=False):
     if not (bak / "precincts.json").exists():
         shutil.copy2(WEB_ROOT / code / "precincts.json", bak / "precincts.json")
     p["dem"], p["rep"], p["total"] = dem.tolist(), rep.tolist(), tot.tolist()
-    p["estimated"] = []
+    # (block-group states: every unit's votes are RDH's estimates, so the page keeps its note -- user, 2026-12-24)
+    p["estimated"] = list(range(p["n"])) if STATES[code].get("block_groups") else []
     p["votes_source"] = "Redistricting Data Hub, 2024 General Election Results Disaggregated to the 2020 Block"
     (WEB_ROOT / code / "precincts.json").write_text(json.dumps(p, separators=(",", ":")))
 

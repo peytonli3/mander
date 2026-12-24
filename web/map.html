@@ -116,11 +116,19 @@
           <p class="planline" id="draw-status"></p>
           <div id="draw-table"></div>
           <h2 class="sub-h"><span>Balance &amp; polish this map <span class="info" tabindex="0" role="button" aria-label="About optimizing"
-            data-tip="Balances population, then polishes your drawing (compactness, fewer detached pieces, fewer county splits), on every processor core of your computer. Protect D / R seats: keeps every seat that party wins in your drawing; only if population can&#39;t be balanced that way may it give up one, and if even that fails it reports an error and keeps your drawing. Unbiased: protects no seats, only balances population and improves compactness. Light keeps your districts&#39; shapes, moving single precincts along the borders and swapping protrusions; Medium also redraws pairs of districts (looking for more seats); Heavy also fills in bays and trims arms, as the site&#39;s own maps are polished. Each stops when it stops improving (at most 1, 2 and 10 minutes). The result is one undoable step."></span></span></h2>
+            data-tip="Balances population, then polishes your drawing (compactness, fewer detached pieces, fewer county splits), on every processor core of your computer. Protect D / R seats: keeps every seat that party wins in your drawing; only if population can&#39;t be balanced that way may it give up one, and if even that fails it reports an error and keeps your drawing. In reach to +20 set which seats count: +10 keeps, and looks for, seats won by 10 points or more, even if a closer seat is lost. Unbiased: protects no seats, only balances population and improves compactness. Light keeps your districts&#39; shapes, moving single precincts along the borders and swapping protrusions; Medium also redraws pairs of districts (looking for more seats); Heavy also fills in bays and trims arms, as the site&#39;s own maps are polished. Each stops when it stops improving (at most 1, 2 and 10 minutes). The result is one undoable step."></span></span></h2>
           <div class="seg small" id="opt-target">
             <button type="button" role="radio" data-target="dem">Protect D seats</button>
             <button type="button" role="radio" data-target="rep">Protect R seats</button>
             <button type="button" role="radio" data-target="none">Unbiased</button>
+          </div>
+          <div class="seg small" id="opt-margin" role="radiogroup" aria-label="Seat safety">
+            <button type="button" role="radio" data-margin="-0.05">In reach</button>
+            <button type="button" role="radio" data-margin="0">Any</button>
+            <button type="button" role="radio" data-margin="0.025">+5</button>
+            <button type="button" role="radio" data-margin="0.05">+10</button>
+            <button type="button" role="radio" data-margin="0.075">+15</button>
+            <button type="button" role="radio" data-margin="0.1">+20</button>
           </div>
           <div class="seg small" id="opt-floor" aria-label="Compactness level">
             <button type="button" role="radio" data-floor="0">No limit</button>
@@ -212,7 +220,7 @@
     <div id="export-dialog" class="modal-backdrop" hidden>
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="export-title">
       <h2 id="export-title">Export plan</h2>
-      <p class="planline">For noncommercial, nonpartisan use only; not for gerrymandering. Credit this site and the Redistricting Data Hub. <a href="./terms.html" target="_blank" rel="noopener">Terms of use</a></p>
+      <p class="planline">For noncommercial, nonpartisan use only; not for gerrymandering. Credit this site. This map was created using data from the Redistricting Data Hub. <a href="./terms.html" target="_blank" rel="noopener">Terms of use</a></p>
       <div id="export-menu" class="export-menu"></div>
       <div class="modal-actions"><button type="button" id="export-cancel">Cancel</button></div>
     </div>

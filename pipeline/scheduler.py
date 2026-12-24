@@ -50,6 +50,7 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import breadth_first_order, minimum_spanning_tree
 
 sys.path.insert(0, str(Path(__file__).parent))
+import limits  # noqa: E402
 from metrics import PlanContext, plan_difference  # noqa: E402
 from optimize import add_existing, assemble, plan_key, run_job, rustrecom_binary  # noqa: E402
 from states import STATES  # noqa: E402
@@ -910,7 +911,7 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
         # submission follow-ups: stop after at most 3 flat chunks in a row (user, 2026-12-05)
         search["patience"] = min(search["patience"], 3)
     sw = cfg["seat_weights"]
-    seat_weights = {"progress_weight": sw["progress"], "safety_weight": sw["safety"], "packing_weight": sw["packing"],
+    seat_weights = {"progress_weight": sw["progress"], "safety_weight": sw["safety"], "line_safety": 1, "packing_weight": sw["packing"],
                     # targeted first move of every burst (2026-12-04): the farthest-apart pair of neighboring districts
                     # held by different parties whose combined votes clear the line (one of the 3 farthest, at random)
                     "target_first": "seats"}
@@ -1154,7 +1155,7 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
         origin = R_["origin"]
         near_of = R_["near"]
     else:
-        with mp.get_context("fork").Pool(os.cpu_count() or 1) as pl:
+        with mp.get_context("fork").Pool(limits.workers()) as pl:
             it = pl.imap_unordered(try_job, jobs)
             while len(done_ids) < len(jobs):
                 if hard_deadline is not None:
@@ -1334,7 +1335,7 @@ def bootstrap(code, chamber, minutes, tries, rng, log):
     quiet_max = max(1, math.ceil(2.5 * math.sqrt(STATES[code]["chambers"][chamber]["seats"])))
     # rolling rounds (2026-12-04): every thread busy; selection after every BATCH finished tries; the quiet rule counts
     # tries (quiet_max rounds of `tries` tries each, the same work as before)
-    n_pool = os.cpu_count() or 1
+    n_pool = limits.workers()  # (MANDER_WORKERS, 2026-12-24: one per thread ran out of the 8 GB)
     rolling = {"pool": mp.get_context("fork").Pool(n_pool), "size": n_pool, "inflight": {}, "park": [], "origin": {},
                "near": {}, "tmps": set(), "dead": False}
     quiet = n_rounds = 0

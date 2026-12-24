@@ -22,6 +22,7 @@ export interface HullInput {
   floor: number; // compactness level (harmonic mean of the districts' PP; 0 = none)
   tidy: { safety: number; pp_mean: number; pp_cap: number; pp_zero?: number };
   protect: boolean; // keep every seat the party wins now (false: Unbiased)
+  margin: number; // the setting's line above 50% (seats past it are kept past it too)
   rand: () => number;
   key: (asg: Int32Array) => number | null; // the site's ranking of a map, null if it breaks a rule
 }
@@ -46,19 +47,26 @@ export function hullPolish(I: HullInput, a0: Int32Array, until: number, stop: ()
 
   // ------------------------------------------------------------ the repair (hull_polish.c anneal)
   let thr = new Float64Array(k + 1);
-  let wsafe = 0;
+  let wsafe = 0, cush = 1;
+  const at = I.margin !== 0 ? Math.abs(I.margin) / (Math.abs(I.margin) + 0.05) : 1;
   const stage = () => {
     const D = new Float64Array(k + 1), V = new Float64Array(k + 1);
     for (let i = 0; i < n; i++) { D[a[i]] += own[i]; V[a[i]] += tp[i]; }
     thr = new Float64Array(k + 1);
-    let won = 0;
+    let won = 0, past = 0;
     for (let d = 1; d <= k; d++) {
       const t = V[d] > 0 ? D[d] / V[d] : 0;
       if (t > 0.5) won++;
-      if (I.protect) thr[d] = t > 0.5 ? 0.5 + 2e-5 : 0;
+      if (t > 0.5 + Math.max(I.margin, 0)) past++;
+      if (I.protect) {
+        const hi = 0.5 + Math.max(I.margin, 0), lo = 0.5 + Math.min(I.margin, 0); // (the highest line the seat is past)
+        thr[d] = t > hi ? hi + 2e-5 : t > 0.5 ? 0.5 + 2e-5 : t > lo ? lo + 2e-5 : 0;
+      }
     }
-    // the ranking's safety term: margin / (margin + 10 points), averaged over won seats (summed here, weight / won)
-    wsafe = I.protect && I.tidy.safety > 0 ? I.tidy.safety / Math.max(won, 1) : 0;
+    // the ranking's safety term: margin / (margin + 10 points), averaged over won seats (summed here, weight / won);
+    // every setting but "Any": metrics.ts safetyParts, averaged over all districts, the cushion over the seats past the line
+    wsafe = I.protect && I.tidy.safety > 0 ? I.tidy.safety / (I.margin !== 0 ? k : Math.max(won, 1)) : 0;
+    cush = I.margin !== 0 ? 0.25 * k / Math.max(past, 1) : 1; // (0.25: metrics.ts CUSHION)
   };
   const capped = (c: number) => {
     const cap = I.tidy.pp_cap, z = I.tidy.pp_zero ?? 0;
@@ -68,7 +76,7 @@ export function hullPolish(I: HullInput, a0: Int32Array, until: number, stop: ()
   const WP = 20, WP2 = 2000;
   const fPop = (P: number) => { const e = P > I.hi ? (P - I.hi) / I.ideal : P < I.lo ? (I.lo - P) / I.ideal : 0; return WP * e + WP2 * e * e; };
   const fVote = (D: number, V: number, t0: number) => { const e = t0 - D / V; return e > 0 ? WP * e + WP2 * e * e : 0; };
-  const safe = (D: number, V: number) => { const m = D / V - 0.5; return m <= 0 ? 0 : m / (m + 0.05); };
+  const safe = (D: number, V: number) => { const m = D / V - 0.5 - Math.min(I.margin, 0); if (m <= 0) return 0; const q = m / (m + 0.05); return q <= at ? q : at + cush * (q - at); };
   /** u's neighbors in district d over the links in `mask` still meet without u (need1: u must have one). */
   const holds = (asg: Int32Array, mask: Uint8Array, u: number, d: number, need1: boolean) => {
     let first = -1, want = 0;

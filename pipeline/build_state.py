@@ -2344,9 +2344,22 @@ def main(code, enacted_splits=None):
     if noblock:
         # Precincts that contain no block representative point: copy a neighbor's district.
         for ch in enacted:
-            for p in sorted(noblock):
-                nbrs = sorted(G.neighbors(p), key=lambda q: -prec["pop"].iat[q])
-                enacted[ch][p] = next(enacted[ch][q] for q in nbrs if enacted[ch][q] >= 0)
+            # (2026-12-23, Connecticut block groups: an empty precinct can touch only other empty ones, so districts are
+            # passed along until every precinct has one)
+            todo = [p for p in sorted(noblock)]
+            while todo:
+                left = []
+                for p in todo:
+                    nbrs = sorted(G.neighbors(p), key=lambda q: -prec["pop"].iat[q])
+                    d = next((enacted[ch][q] for q in nbrs if enacted[ch][q] >= 0), None)
+                    if d is None:
+                        left.append(p)
+                    else:
+                        enacted[ch][p] = d
+                if len(left) == len(todo):
+                    raise SystemExit(f"{ch}: no district to copy for {len(left)} empty precincts: "
+                                     f"{[prec.geoid.iat[p] for p in left[:5]]}")
+                todo = left
         log(f"{len(noblock)} precincts contain no block points (pop 0); district copied from most populous neighbor")
 
     enacted_links = set()

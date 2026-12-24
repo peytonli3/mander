@@ -217,7 +217,7 @@ export function waterCrossings(ctx: PlanContext, assign: ArrayLike<number>): num
   return landPartsByDistrict(ctx, assign, seats).reduce((a, b) => a + b, 0);
 }
 
-export interface GerryKey { expected: number; wins: number; winsCount: number; winsAny: number; value: number; safety: number; ppMean: number; crossings: number; countySplits: number; maxDev: number }
+export interface GerryKey { expected: number; wins: number; winsCount: number; winsAny: number; value: number; safety: number; between: number; cushion: number; ppMean: number; crossings: number; countySplits: number; maxDev: number }
 
 /** Compactness as the tie-breaker counts it: smoothly diminishing returns, m (1 - e^(-c/m)), m = the chamber's
  *  bar (w.pp_cap), as in the pipeline; a straight line below w.pp_zero (0% on the site's scale). */
@@ -253,11 +253,10 @@ export function winChance(t: number, margin: number): number {
   return normCdf((t - 0.5 - margin) / (margin < 0 ? REACH_SPREAD : EXPECTED_SPREAD));
 }
 
-/** A district's share of the seat score (as metrics.reach_count): +5..+20 95% its win chance + 5% if won today;
- *  In reach 90% its better-year win chance + 7.5% its win chance today (both on the 2-point curve) + 2.5% if won today. */
+/** A district's share of the seat score (as metrics.reach_count): 95% its win chance at the setting's line + 5% if
+ *  won today (one formula for In reach and +5..+20: user, 2026-12-24; In reach on the wider 2-point curve). */
 export function seatValue(t: number, margin: number): number {
-  return margin < 0 ? 0.9 * winChance(t, margin) + 0.075 * normCdf((t - 0.5) / REACH_SPREAD) + (t > 0.5 ? 0.025 : 0)
-    : 0.95 * winChance(t, margin) + (t > 0.5 ? 0.05 : 0); // (user, 2026-12-21: safety is in the tie-breaker, as in "Any")
+  return 0.95 * winChance(t, margin) + (t > 0.5 ? 0.05 : 0);
 }
 
 /** Seats past the line of a plan (every setting but "Any"): the sum over districts on the seat curve, as the site shows it. */
@@ -284,12 +283,28 @@ export function seatSafety(t: number): number {
   return m / (m + 0.05);
 }
 
+/** The cushion's weight against the first part's (metrics.CUSHION: 0.4 against 1.6). */
+export const CUSHION = 0.25;
+
+/** Every setting but "Any" (as metrics.safety_parts): [safety between a tie and the setting's line, averaged over all districts;
+ *  cushion past the higher of the two, averaged over the seats past it]. t: the party's share per district. */
+export function safetyParts(t: number[], margin: number): [number, number] {
+  const lo = 0.5 + Math.min(margin, 0), hi = 0.5 + Math.max(margin, 0), at = seatSafety(hi - lo + 0.5);
+  let between = 0, beyond = 0, past = 0;
+  for (const x of t) {
+    const q = seatSafety(x - lo + 0.5);
+    between += Math.min(q, at);
+    if (x > hi) { beyond += Math.max(q - at, 0); past++; }
+  }
+  return [between / t.length, past ? beyond / past : 0];
+}
+
 /** Ranking key of a gerrymander, as in pipeline/metrics.py gerry_key: seats won by more than `margin`, then the
  *  tie-breaker value (safety of won seats, least-compact and mean Polsby-Popper, water crossings). 2024 result. */
 export function gerryKey(ctx: PlanContext, assign: ArrayLike<number>, seats: number, target: "dem" | "rep",
   margin: number, w: TidyWeights = DEFAULT_TIDY): GerryKey {
   const r = evaluatePlan(ctx, assign, seats, makeShares0(ctx));
-  const thr = 0.5 + margin;
+  const thr = 0.5 + margin, ts: number[] = [];
   let wins = 0, winsCount = 0, winsAny = 0, nAny = 0, safe = 0, expected = 0; // safe: summed over won seats
   for (let d = 1; d <= seats; d++) {
     const s = r.share[d];
@@ -299,21 +314,25 @@ export function gerryKey(ctx: PlanContext, assign: ArrayLike<number>, seats: num
     wins += margin !== 0 ? seatValue(t, margin) : t > thr ? 1 : 0;
     if (margin !== 0) expected += winChance(t, margin);
     // safety: every seat won, by seatSafety
-    if (t > 0.5) { nAny++; safe += seatSafety(t); }
+    if (t > 0.5) nAny++;
+    if (t > 0.5) safe += seatSafety(t);
+    ts.push(t);
     // second level: seats actually won (none for In reach: it would beat a better win-chance count)
     winsAny += t > 0.5 && margin === 0 ? 1 : 0;
   }
-  const safety = nAny ? safe / nAny : 0;
+  // every setting but "Any" (user, 2026-12-24): metrics.line_safety
+  const [between, cushion] = safetyParts(ts, margin);
+  const safety = margin !== 0 ? between + CUSHION * cushion : nAny ? safe / nAny : 0;
   const ppMean = lowQuarterMean(r.pp, seats);
   const crossings = waterCrossings(ctx, assign);
   const cap = Math.max(1, Math.round(w.water_cap * seats), w.water_cap_min);
-  // safety averaged over won seats (user, 2026-12-21); In reach has no safety term (its own term rewards safer seats)
-  let value = (margin < 0 ? 0 : w.safety * safety) + w.pp_mean * capped(ppMean, w) +
+  // safety averaged over won seats (user, 2026-12-21)
+  let value = w.safety * safety + w.pp_mean * capped(ppMean, w) +
     w.water * (1 - Math.min(crossings, cap) / cap);
   if (margin !== 0) wins += value; // a straight sum: seat score plus the tie-breakers (no levels)
   let maxDev = 0;
   for (let d = 1; d <= seats; d++) maxDev = Math.max(maxDev, Math.abs(r.pop[d] / r.ideal - 1));
-  return { expected: margin !== 0 ? expected : wins, wins, winsCount, winsAny, value, safety, ppMean, crossings, countySplits: r.countySplits, maxDev };
+  return { expected: margin !== 0 ? expected : wins, wins, winsCount, winsAny, value, safety, between, cushion, ppMean, crossings, countySplits: r.countySplits, maxDev };
 }
 
 let shares0Cache: { ctx: PlanContext; shares: Float64Array } | null = null;
