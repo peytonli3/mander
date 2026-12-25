@@ -1629,7 +1629,11 @@ function setView(v: View) {
   }
   if (!map?.getSource(SRC)) return; // map not ready; the load handler calls setView again
   if (drawing && isRaw(v)) { setView(Object.keys(data.enacted)[0]); return; }
-  if (drawing) ensureDrawing(v);
+  if (drawing) { // (this chamber's own district colors, before the table's swatches are drawn)
+    ensureDrawing(v);
+    distColors = new Int32Array(0);
+    applyDrawColors();
+  }
   // single-district chambers (e.g. Alaska's at-large U.S. House seat) have no plans to choose
   $("plan-section").hidden = isRaw(v) || drawing || (data.enacted[v]?.seats ?? 2) < 2;
   applyPrecinctLines();
@@ -2425,9 +2429,9 @@ function renderOptimizedControls(show: boolean) {
       `statewide swings and each district moving on its own: above all the majority (${nMaj} seats), then the ` +
       `supermajority that overrides a veto (${nSup}) and keeping ${other === "R" ? "Republicans" : "Democrats"} short of ` +
       `theirs (${nBlock} seats blocks it), plus compactness, as the other seat settings do. ` +
-      `The displayed map is the best found so far, not a proven optimum.`, "About power maps")}`;
+      `This is the best map found so far; a better one may exist.`, "About power maps")}`;
   }  // (gerrymanders: no seats / upper-limit line, user 2026-12-21)
-  tip += "The displayed map is the best found so far, not a proven optimum.";
+  tip += "This is the best map found so far; a better one may exist.";
   const alts = findPlans(optimized, c);
   let step = "";
   if (alts.length > 1) {

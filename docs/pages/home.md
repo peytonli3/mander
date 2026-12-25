@@ -8,13 +8,13 @@ Every ten years, each US state redraws their congressional districts. This site 
 
 ## What you can do here
 
-The maps page has the current districts for every state, 1,000 random maps for each legislative chamber covered, the strongest gerrymanders we could find for either party, and several kinds of fair maps. You can also draw your own map. Open a state, choose Draw, and paint precincts into districts.
+The maps page has the current districts for every state, 1,000 random maps for each legislative chamber covered, the strongest gerrymanders we could find for either party, and several kinds of fair maps. You can also draw your own map: open a state, choose Draw, and paint precincts into districts. Save your maps in your browser, share them with a link, or export them to other mapping apps.
 
 [[chart: cards]]
 
 - [Findings](./findings.html): what we learned from trying to gerrymander the whole country.
-- [Detecting gerrymanders](./detecting.html): how people test whether a map is rigged, and how to draw a fair one.
-- [Methodology](./methodology.html): the data, rules and scoring behind every map.
+- [Detecting gerrymanders](./detecting.html): how people test whether a map is a gerrymander, and ways to draw a fair one.
+- [Methodology](./methodology.html): how every map is scored, and how the maps were made.
 - [Sources](./sources.html): credits and data sources.
 
 ## What gerrymandering is
@@ -33,9 +33,9 @@ There are few laws and rules regarding redistricting:
 - Most states require each district to be in one connected piece. Many also ask for compact shapes, or for counties and cities to be kept together where possible.
 - The Voting Rights Act limits maps that dilute the votes of racial minorities. In April 2026, the Supreme Court [significantly narrowed](https://www.congress.gov/crs-product/LSB11431) this protection in *Louisiana v. Callais*.
 
-Notably, in 2019, the Supreme Court ruled in [*Rucho v. Common Cause*](https://www.law.cornell.edu/supremecourt/text/18-422) that federal courts cannot hear claims that a map is unfair to a political party.
+In 2019, the Supreme Court ruled in [*Rucho v. Common Cause*](https://www.law.cornell.edu/supremecourt/text/18-422) that federal courts cannot hear claims that a map is unfair to a political party.
 
-As such, in many states where one political party has unilateral control over the redistricting process (usually through controlling the state legislature), district maps are drawn strategically in a way that increases the safety of the seats that they hold, while reducing the number of opponent-held districts and competitive districts. As the redistricting process applies to state legislatures themselves, gerrymandering could effectively lock in partisan advantages long-term.
+As a result, in many states where one political party has unilateral control over the redistricting process (usually through controlling the state legislature), district maps are drawn strategically in a way that increases the safety of the seats that they hold, while reducing the number of opponent-held districts and competitive districts. As the redistricting process applies to state legislatures themselves, gerrymandering could effectively lock in partisan advantages long-term.
 
 ## How gerrymandering works
 
@@ -49,7 +49,7 @@ In the third picture, blue has 60% of the voters but only wins two of the five s
 
 ## Why gerrymandering matters
 
-The most direct harm of gerrymandering is that it lets politicians strategically choose their voters. With gerrymandered maps, a party may keep all of its seats comfortably even when it loses ground with voters across the state. If the lines are drawn so that districts are safe, individual voters lose much of their influence over elected officials.
+The most direct harm of gerrymandering is that it lets politicians choose their voters. With gerrymandered maps, a party may keep all of its seats comfortably even when it loses ground with voters across the state. If the lines are drawn so that districts are safe, individual voters lose much of their influence over elected officials.
 
 Nationally, the two parties' gerrymanders partly cancel out. A [2023 study](https://pubmed.ncbi.nlm.nih.gov/37310996/) of the maps drawn after the 2020 census put the net effect at about two extra Republican seats. However, the same study found that gerrymandering had made elections less competitive and the House slower to respond when voters change their minds. A Democrat in Texas isn't represented any better because Illinois is gerrymandered the other way.
 

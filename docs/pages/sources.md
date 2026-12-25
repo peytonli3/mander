@@ -9,7 +9,7 @@
 
 ## Precinct boundaries
 
-Most precinct boundaries start from [The New York Times' 2024 precinct-level election results](https://www.nytimes.com/interactive/2025/us/elections/2024-election-map-precinct-results.html). We rebuilt them from Census blocks, so they won't match the originals exactly.
+Most precinct boundaries start from [The New York Times' 2024 precinct-level election results](https://www.nytimes.com/interactive/2025/us/elections/2024-election-map-precinct-results.html). We rebuilt them from Census blocks, so they don't match the originals exactly.
 
 That data comes under the [NYT Computational Use of Data Agreement](https://github.com/nytimes/presidential-precinct-map-2024/blob/main/LICENSE), which is non-commercial. If you reuse precinct data from this site, you need to credit The New York Times and follow the same terms.
 
