@@ -627,6 +627,14 @@ setting and compactness level.
 
 ## Display only
 
+- 2026-12-25 (user): "Submit to site" and the user-maps list were removed; "My maps" keeps named maps in the visitor's
+  browser. Submitted maps already in use stay.
+- 2026-12-25 (user): shared links store only what a model can't guess from the neighbors, the county, how full each district is
+  and the enacted map (web/src/plancode.ts). Tested on 9 chambers' optimized maps: 81,281 characters in all before, 15,398 now.
+  They depend on the state's precincts, borders, population and enacted map: when those change, older links say so instead of
+  opening. Links made before this still open.
+- 2026-12-25: exported shapes no longer carry zero-size holes or outlines that touch themselves, and the shapefile sits at
+  the top of its .zip.
 - 2026-12-25 (user): the trial build, with every state legislature, became the main site.
 - 2026-12-25 (user): national numbers on the text pages count all 435 U.S. House seats, one-district states included (429 before).
 - 2026-12-25 (user): in Precincts view, a click shows a circle per precinct sized by its margin in votes, over thin precinct lines.

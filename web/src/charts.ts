@@ -1,7 +1,7 @@
 // Charts on the text pages, placed by a line "[[chart: name]]" in web/content/*.md. Numbers come from
 // data/US/findings.json (pipeline/site_findings.py), except the packing diagram, which is drawn from GRID below.
 import { DEM, REP } from "./colors";
-import { TRIAL } from "./data";
+import { dataUrl, getJSON } from "./data";
 
 type Pair = { rep: number; dem: number };
 interface Example { name: string; seats: number; enacted: number; vote: number; maps: number; counts: Record<string, number> }
@@ -83,7 +83,7 @@ function packing(): string {
 /** The Sources page's table of current plans, from data/US/sources.json (pipeline/site_sources.py). */
 async function plansTable(el: HTMLElement) {
   try {
-    const states = (await (await fetch("data/US/sources.json")).json()) as { state: string; plans: { chamber: string; plan: string; source: string }[] }[];
+    const states = (await getJSON(dataUrl("US", "sources.json"))) as { state: string; plans: { chamber: string; plan: string; source: string }[] }[];
     const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
     el.innerHTML = `<div class="scroll"><table><thead><tr><th>State</th><th>Chamber</th><th>Plan</th><th>From</th></tr></thead><tbody>${states.map((s) =>
       s.plans.map((p, i) => `<tr${i ? "" : ' class="first"'}>${i ? "" : `<th scope="row" rowspan="${s.plans.length}">${esc(s.state)}</th>`}<td>${esc(p.chamber)}</td><td>${esc(p.plan)}</td><td>${esc(p.source)}</td></tr>`).join("")).join("")}</tbody></table></div>`;
@@ -119,7 +119,7 @@ export async function drawCharts(root: HTMLElement) {
   const rest = figs.filter((el) => el.dataset.chart! in CHARTS);
   if (!rest.length) return;
   try {
-    const f = (await (await fetch(TRIAL ? "data-trial/US/findings.json" : "data/US/findings.json")).json()) as Findings;
+    const f = await getJSON<Findings>(dataUrl("US", "findings.json"));
     for (const el of rest) el.innerHTML = CHARTS[el.dataset.chart!](f);
   } catch (err) {
     console.error(err);

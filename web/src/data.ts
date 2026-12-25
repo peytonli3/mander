@@ -74,25 +74,63 @@ export interface StateData {
   crossings: [number, number][];
 }
 
-export async function getJSON<T>(url: string): Promise<T> {
+/** Set in the built site (vite.config.ts): each state's data version. Its files are stored as scripts/site-data.ts writes them. */
+declare const __DATA_V__: Record<string, string> | null;
+export const BUILT = __DATA_V__ !== null;
+
+/** A file's bytes, unpacked if gzipped (some hosts have the browser unpack .gz already); null if it isn't there. */
+export async function getBytes(url: string): Promise<Uint8Array | null> {
   const r = await fetch(url);
-  if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
-  return r.json() as Promise<T>;
+  if (!r.ok) return null;
+  const buf = new Uint8Array(await r.arrayBuffer());
+  if (buf[0] !== 0x1f || buf[1] !== 0x8b) return buf;
+  const s = new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"));
+  return new Uint8Array(await new Response(s).arrayBuffer());
 }
 
-// The site's data is web/public/data (the trial build became the live data on 2026-12-10). "?trial" loads a trial
-// build from data-trial/ (a link to data/trial, made only for local trial work; not part of the site).
+/** A data file (.json, stored as .json.gz in the built site), or null if it isn't there. */
+export async function tryJSON<T>(url: string): Promise<T | null> {
+  const b = await getBytes(BUILT ? url.replace(/(\.(?:geo)?json)(?=\?|$)/, "$1.gz") : url);
+  // (a missing file: a 404, or the page itself on hosts and dev servers that answer with it)
+  if (!b || b[0] === 0x3c) return null;
+  return JSON.parse(new TextDecoder().decode(b)) as T;
+}
+
+export async function getJSON<T>(url: string): Promise<T> {
+  const j = await tryJSON<T>(url);
+  if (j === null) throw new Error(`${url}: not found`);
+  return j;
+}
+
+const orders = new Map<string, Promise<Uint16Array | null>>();
+/** A file of whole maps (random or optimized): plan after plan, a district per precinct; null if it isn't there. */
+export async function getPlans(code: string, file: string, dtype: string, n: number): Promise<Uint8Array | Uint16Array | null> {
+  if (BUILT && !orders.has(code)) {
+    orders.set(code, getBytes(dataUrl(code, "order.bin.gz")).then((b) => b && new Uint16Array(b.buffer, b.byteOffset, b.byteLength / 2)));
+  }
+  const [buf, order] = await Promise.all([getBytes(dataUrl(code, file)), BUILT ? orders.get(code)! : null]);
+  if (!buf) return null;
+  const v = dtype === "uint16" ? new Uint16Array(buf.buffer, buf.byteOffset, buf.byteLength / 2) : buf;
+  if (!BUILT) return v;
+  if (order?.length !== n) throw new Error(`${code}: precinct order missing`);
+  const out = dtype === "uint16" ? new Uint16Array(v.length) : new Uint8Array(v.length);
+  for (let s = 0; s < v.length; s += n) for (let j = 0; j < n; j++) out[s + order[j]] = v[s + j];
+  return out;
+}
+
+// The site's data is web/public/data (the trial build became the live data on 2026-12-25). "?trial" loads a trial
+// build from data-trial/ (web/public/data-trial, a link to data/trial made only for local trial work; the build leaves it out).
 export const TRIAL = new URLSearchParams(location.search).has("trial");
 /** The query prefix that keeps the current data set in links: "trial&" for a trial build, "" for the site's data. */
 export const DATA_QS = TRIAL ? "trial&" : "";
 
 export function dataUrl(code: string, file: string): string {
-  return new URL(`${TRIAL && code !== "US" ? "data-trial" : "data"}/${code}/${file}`, document.baseURI).href;
+  const v = __DATA_V__?.[code];
+  return new URL(`${TRIAL && code !== "US" ? "data-trial" : "data"}/${code}/${file}${v ? `?v=${v}` : ""}`, document.baseURI).href;
 }
 
 export async function loadState(code: string): Promise<StateData> {
-  const optional = <T>(file: string, empty: T) => fetch(dataUrl(code, file)).then((r) =>
-    r.ok && (r.headers.get("content-type") ?? "").includes("json") ? (r.json() as Promise<T>) : empty);
+  const optional = <T>(file: string, empty: T) => tryJSON<T>(dataUrl(code, file)).then((x) => x ?? empty);
   const [precincts, enacted, graph, water, lakeBorders, links, noRely, crossings] = await Promise.all([
     getJSON<Precincts>(dataUrl(code, "precincts.json")),
     getJSON<Record<string, Chamber>>(dataUrl(code, "enacted.json")),

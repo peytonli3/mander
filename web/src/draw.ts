@@ -212,12 +212,12 @@ export function colorDistricts(assign: ArrayLike<number>, seats: number, d: Stat
 
 // ------------------------------------------------------------------ save / load
 
-const b64url = (bytes: Uint8Array) => {
+export const b64url = (bytes: Uint8Array) => {
   let s = "";
   for (const x of bytes) s += String.fromCharCode(x);
   return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 };
-const unb64url = (s: string) => {
+export const unb64url = (s: string) => {
   const t = atob(s.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((s.length + 3) % 4));
   return Uint8Array.from(t, (c) => c.charCodeAt(0));
 };
@@ -227,7 +227,7 @@ async function pipe(bytes: Uint8Array, stream: CompressionStream | Decompression
   return new Uint8Array(await out.arrayBuffer());
 }
 
-/** Assignment -> compact URL-safe text: one byte per precinct (two if > 255 districts), raw deflate, base64url. */
+/** Assignment -> compact text for saving in this browser (shared links use plancode.ts; older ones used this): one byte per precinct (two if > 255 districts), raw deflate, base64url. */
 export async function encodePlan(assign: ArrayLike<number>, seats: number): Promise<string> {
   const wide = seats > 255;
   const raw = new Uint8Array(assign.length * (wide ? 2 : 1));
@@ -255,5 +255,4 @@ export interface PlanFile {
   seats: number;
   n_precincts: number;
   assignment: number[]; // per precinct, in precincts.json order; 0 = unassigned
-  author?: string; // display name, for submissions
 }

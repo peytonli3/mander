@@ -4,7 +4,7 @@
 // shared borders (topojson-client), so their outlines are clean. Votes are the 2024 presidential results.
 import { merge } from "topojson-client";
 import type { Topology, GeometryCollection } from "topojson-specification";
-import { dataUrl, type Precincts } from "./data";
+import { dataUrl, getBytes, type Precincts } from "./data";
 
 /** Carried in every file that has room for it (user, 2026-12-17). Block and precinct CSVs have none: a note line would
  *  break imports into other programs, so the export dialog shows the terms instead. */
@@ -29,15 +29,9 @@ export const EXPORT_FORMATS: [ExportFormat, string][] = [
 ];
 
 async function gzFile(url: string): Promise<Uint8Array> {
-  const r = await fetch(url);
-  if (!r.ok) throw new Error(`${url.split("/").pop()}: HTTP ${r.status}`);
-  let buf = new Uint8Array(await r.arrayBuffer());
-  // (some hosts send .gz with Content-Encoding: gzip and the browser already decompressed it)
-  if (buf[0] === 0x1f && buf[1] === 0x8b) {
-    const s = new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"));
-    buf = new Uint8Array(await new Response(s).arrayBuffer());
-  }
-  return buf;
+  const b = await getBytes(url);
+  if (!b) throw new Error(`${new URL(url).pathname.split("/").pop()} could not be loaded`);
+  return b;
 }
 
 export interface ExportPlan {
@@ -87,6 +81,57 @@ function totals(plan: ExportPlan): DistrictProps[] {
   return out;
 }
 
+/** Signed area of a ring in square meters, near enough (positive: counterclockwise). */
+function ringArea(r: number[][]): number {
+  const kx = Math.cos((r[0][1] * Math.PI) / 180) * 111320, ky = 110574;
+  let a = 0;
+  for (let i = 1; i < r.length; i++) a += (r[i - 1][0] - r[0][0]) * (r[i][1] - r[0][1]) - (r[i][0] - r[0][0]) * (r[i - 1][1] - r[0][1]);
+  return (a / 2) * kx * ky;
+}
+
+/** A ring that meets itself at a corner, as separate simple rings. */
+function simpleRings(r: number[][]): number[][][] {
+  const out: number[][][] = [], path: number[][] = [], at = new Map<string, number>();
+  for (const pt of r) {
+    const k = `${pt[0]},${pt[1]}`, from = at.get(k);
+    if (from !== undefined) {
+      out.push([...path.slice(from), pt]);
+      for (const q of path.splice(from + 1)) at.delete(`${q[0]},${q[1]}`);
+    } else { at.set(k, path.length); path.push(pt); }
+  }
+  return out;
+}
+
+const inRing = (p: number[], r: number[][]) => {
+  let c = false;
+  for (let i = 1; i < r.length; i++) {
+    const [x1, y1] = r[i - 1], [x2, y2] = r[i];
+    if ((y1 > p[1]) !== (y2 > p[1]) && p[0] < ((x2 - x1) * (p[1] - y1)) / (y2 - y1) + x1) c = !c;
+  }
+  return c;
+};
+
+/** The merged shape as other programs want it: no ring that closed on itself (under 1 square meter; the outlines are good to
+ *  about 10 m), and none that touches itself (split into parts and holes). */
+function cleanShape(g: GeoJSON.MultiPolygon): GeoJSON.MultiPolygon {
+  const coordinates: number[][][][] = [];
+  for (const [outer, ...holes] of g.coordinates) {
+    const sign = Math.sign(ringArea(outer));
+    const parts: number[][][][] = [], inner: number[][][] = [];
+    for (const r of simpleRings(outer)) {
+      const a = ringArea(r) * sign;
+      if (a >= 1) parts.push([r]); else if (a <= -1) inner.push(r);
+    }
+    for (const h of holes) for (const r of simpleRings(h)) if (Math.abs(ringArea(r)) >= 1) inner.push(r);
+    for (const h of inner) { // (each hole goes to the part most of its corners are in)
+      const votes = parts.map(([o]) => (parts.length > 1 ? h.filter((p) => inRing(p, o)).length : 1));
+      parts[votes.indexOf(Math.max(...votes))]?.push(h);
+    }
+    coordinates.push(...parts);
+  }
+  return { type: "MultiPolygon", coordinates };
+}
+
 async function districtShapes(plan: ExportPlan): Promise<GeoJSON.FeatureCollection> {
   const topo = JSON.parse(new TextDecoder().decode(await gzFile(dataUrl(plan.state, "shapes.topo.json.gz")))) as Topology;
   const units = (topo.objects.units as GeometryCollection).geometries;
@@ -97,7 +142,7 @@ async function districtShapes(plan: ExportPlan): Promise<GeoJSON.FeatureCollecti
   }
   const features: GeoJSON.Feature[] = totals(plan).map((t) => ({
     type: "Feature", properties: { ...t },
-    geometry: merge(topo, (by.get(t.district) ?? []) as never) as GeoJSON.MultiPolygon,
+    geometry: cleanShape(merge(topo, (by.get(t.district) ?? []) as never) as GeoJSON.MultiPolygon),
   }));
   return { type: "FeatureCollection", features };
 }
@@ -160,11 +205,17 @@ export async function exportPlan(plan: ExportPlan, format: ExportFormat): Promis
     return `Saved the KML.${note}`;
   }
   const shp = await import("@mapbox/shp-write");
-  const zip = await shp.zip<"blob">(fc, { folder: base, filename: base, outputType: "blob", compression: "DEFLATE",
-    types: { polygon: `${base}-single`, multipolygon: base } }); // (merged districts are all multipolygons)
+  // (column names in a shapefile have 10 characters at most)
+  const short = { ...fc, features: fc.features.map((f) => {
+    const { district, population, deviation_pct: dev_pct, harris, trump, harris_share: harris_shr } = f.properties as DistrictProps;
+    return { ...f, properties: { district, population, dev_pct, harris, trump, harris_shr } };
+  }) };
+  const zip = await shp.zip<"blob">(short, { filename: base, outputType: "blob", compression: "DEFLATE",
+    types: { polygon: base, multipolygon: base } });
+  // (the files at the top of the .zip, as other programs expect)
   const JSZip = (await import("jszip")).default;
   const z = await JSZip.loadAsync(zip);
-  z.file(`${base}/TERMS.txt`, termsNote() + "\n");
+  z.file("TERMS.txt", termsNote() + "\n");
   save(await z.generateAsync({ type: "blob", compression: "DEFLATE" }), `${base}-shapefile.zip`, "application/zip");
   return `Saved the shapefile.${note}`;
 }

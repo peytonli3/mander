@@ -1,5 +1,5 @@
 // Goal-seeking plans from pipeline/optimize.py.
-import { dataUrl } from "./data";
+import { dataUrl, getPlans, tryJSON } from "./data";
 
 export type OptKind = "gerrymander" | "power" | "proportional" | "competitive" | "typical" | "symmetric" | "compact" | "compact_county" | "fewest_splits" | "minority";
 /** Settings that come in a county-following version too (served as "<kind>_county"). */
@@ -111,17 +111,10 @@ export function loadOptimized(code: string, chamber: string): Promise<Optimized 
 }
 
 async function fetchOptimized(code: string, chamber: string): Promise<Optimized | null> {
-  const mr = await fetch(dataUrl(code, `optimized_${chamber}.json`));
-  if (!mr.ok || !(mr.headers.get("content-type") ?? "").includes("json")) return null;
-  const meta = (await mr.json()) as OptimizedMeta;
-  const br = await fetch(dataUrl(code, `optimized_${chamber}.bin.gz`));
-  if (!br.ok) return null;
-  let buf = new Uint8Array(await br.arrayBuffer());
-  if (buf[0] === 0x1f && buf[1] === 0x8b) {
-    const stream = new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"));
-    buf = new Uint8Array(await new Response(stream).arrayBuffer());
-  }
-  const plans = meta.dtype === "uint16" ? new Uint16Array(buf.buffer, buf.byteOffset, buf.byteLength / 2) : buf;
+  const meta = await tryJSON<OptimizedMeta>(dataUrl(code, `optimized_${chamber}.json`));
+  if (!meta) return null;
+  const plans = await getPlans(code, `optimized_${chamber}.bin.gz`, meta.dtype, meta.n_precincts);
+  if (!plans) return null;
   if (plans.length !== meta.plans.length * meta.n_precincts) throw new Error(`optimized_${chamber}: size mismatch`);
   return { meta, plans };
 }

@@ -1,5 +1,5 @@
 // Random-plan ensembles: loading, ordering, and the seats histogram.
-import { dataUrl } from "./data";
+import { dataUrl, getPlans, tryJSON } from "./data";
 import type { GerryBase } from "./gerryscore";
 
 export interface EnsembleStats {
@@ -45,19 +45,10 @@ export function loadEnsemble(code: string, chamber: string): Promise<Ensemble | 
 }
 
 async function fetchEnsemble(code: string, chamber: string): Promise<Ensemble | null> {
-  const sr = await fetch(dataUrl(code, `ensemble_${chamber}_stats.json`));
-  // Missing file: a 404, or (dev servers / SPA hosts) an HTML fallback page with status 200.
-  if (!sr.ok || !(sr.headers.get("content-type") ?? "").includes("json")) return null;
-  const stats = (await sr.json()) as EnsembleStats;
-  const br = await fetch(dataUrl(code, `ensemble_${chamber}.bin.gz`));
-  if (!br.ok) return null;
-  let buf = new Uint8Array(await br.arrayBuffer());
-  // Some hosts send .gz with Content-Encoding: gzip (browser already decompressed); others don't.
-  if (buf[0] === 0x1f && buf[1] === 0x8b) {
-    const stream = new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"));
-    buf = new Uint8Array(await new Response(stream).arrayBuffer());
-  }
-  const plans = stats.dtype === "uint16" ? new Uint16Array(buf.buffer, buf.byteOffset, buf.byteLength / 2) : buf;
+  const stats = await tryJSON<EnsembleStats>(dataUrl(code, `ensemble_${chamber}_stats.json`));
+  if (!stats) return null;
+  const plans = await getPlans(code, `ensemble_${chamber}.bin.gz`, stats.dtype, stats.n_precincts);
+  if (!plans) return null;
   if (plans.length !== stats.n_plans * stats.n_precincts) {
     throw new Error(`ensemble_${chamber}: expected ${stats.n_plans}x${stats.n_precincts} values, got ${plans.length}`);
   }

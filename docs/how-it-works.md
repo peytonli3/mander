@@ -229,7 +229,6 @@ adults. For the U.S. House in every state with at least two seats, and for state
 - Limits can move: a more compact map raises the compactness levels, and a map with fewer county splits lowers the
   county limit. A map that no longer fits is moved back inside the limit with small changes, and searched for again only
   if that fails.
-- A visitor's map that becomes the best in any setting is credited to its author.
 
 ## Statehouse power maps
 

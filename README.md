@@ -41,10 +41,16 @@ come from `pipeline/site_findings.py`. [docs/methodology.md](docs/methodology.md
   Start from the enacted plan, a random plan, any optimized map, or blank. "Balance & polish"
   runs a search in the browser (Web Worker) from your drawing: it balances population first (giving up a seat only
   as a fallback), then polishes compactness and removes small county splits. Drawings are saved in the browser
-  automatically; share them as a link or a JSON file. On the local dev server, "Submit to site" saves a
-  drawing to `data/submissions/<STATE>/` and adds it to the served maps where it beats or nearly matches
-  them, credited to the name given (shown with a notice on the map). A 30-second search from the
-  submitted map then follows in the background, only in the settings it comes close to winning.
+  automatically; "My maps" keeps named
+  maps in the browser; share them as a link (`web/src/plancode.ts`) or a JSON file.
+
+## Building the site
+
+`cd web && npm run build` writes the site to `web/dist` (about 0.8 GB, 2 minutes the first time). `web/scripts/site-data.ts`
+copies only the files visitors use, compressed, and adds each state's version to its files' addresses, so a host can let
+browsers keep everything under `data/` for good. The host must support range requests (for the `.pmtiles` map tiles); three
+of those files are over 25 MB (California, Texas, Alaska). `web/public/data-trial`, a link to `data/trial` made for trial
+work, is left out.
 
 ## Data pipeline
 

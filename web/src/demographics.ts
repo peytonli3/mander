@@ -1,6 +1,6 @@
 /** Voting-age population by race and Hispanic origin (Census 2020 P.L. 94-171, table P4; pipeline/demographics.py),
  *  for display only: the map coloring, hovers and the majority-minority metric. Never used by the optimizer. */
-import { dataUrl } from "./data";
+import { dataUrl, tryJSON } from "./data";
 
 export const GROUPS = ["hisp", "black", "asian", "native", "pacific"] as const;
 export type Group = (typeof GROUPS)[number] | "white" | "minority" | "largest" | Extra;
@@ -67,13 +67,7 @@ export interface ExtraData {
 
 /** The state's census_extra.json, or null where it hasn't been made. */
 export async function loadExtra(code: string): Promise<ExtraData | null> {
-  try {
-    const r = await fetch(dataUrl(code, "census_extra.json"));
-    if (!r.ok || !(r.headers.get("content-type") ?? "").includes("json")) return null;
-    return (await r.json()) as ExtraData;
-  } catch {
-    return null;
-  }
+  return tryJSON<ExtraData>(dataUrl(code, "census_extra.json")).catch(() => null);
 }
 
 const isExtra = (g: Group | null): g is Extra => (EXTRAS as readonly string[]).includes(g as string);
@@ -83,13 +77,7 @@ export const isPacked = (g: Group | null) => g === "largest" || isExtra(g);
 
 /** The state's demographics.json, or null where it hasn't been made. */
 export async function loadDemographics(code: string): Promise<Demographics | null> {
-  try {
-    const r = await fetch(dataUrl(code, "demographics.json"));
-    if (!r.ok || !(r.headers.get("content-type") ?? "").includes("json")) return null;
-    return (await r.json()) as Demographics;
-  } catch {
-    return null;
-  }
+  return tryJSON<Demographics>(dataUrl(code, "demographics.json")).catch(() => null);
 }
 
 /** A group's count in precinct i ("minority": everyone but non-Hispanic whites). */

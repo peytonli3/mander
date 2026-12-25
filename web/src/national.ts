@@ -1,7 +1,7 @@
 // National view: every built state's own precinct tiles, colored by the districts of one plan per state, picked by
 // one universal setting (enacted, or an optimized kind with party, margin, compactness level and county mode).
 import type { Map as MLMap, AddLayerObject } from "maplibre-gl";
-import { dataUrl, getJSON, swingShares } from "./data";
+import { BUILT, dataUrl, getJSON, swingShares } from "./data";
 import { encodeShift, marginShift, shareColorExpression, swingColorExpression } from "./colors";
 import { type Demographics, type Group, EXTRAS, LARGEST_ORDER, demoRow, loadExtra, groupColorExpression, groupCount, groupShare, largestCode, loadDemographics } from "./demographics";
 import { findPlans, floorLevels, forgetOptimized, loadOptimized, optAssignment } from "./optimized";
@@ -43,15 +43,17 @@ interface StateNat {
   rep: number[];
   county: string[];
   countyNames: Record<string, string>;
-  geoid: string[];
+  geoid: string[] | null; // precinct names (needNames)
+  names?: Promise<void>;
   unit: string;
-  nTile: number;
-  pairs: [number, number][]; // drawn edges, then display-only borders
+  nTile: number | undefined;
+  pairs: [number, number][]; // drawn edges, then display-only borders (needLines)
+  lines?: Promise<void>;
   ids: number[]; // tile feature id of each pair
   enacted: number[] | null;
   before: number[] | null; // the map before a mid-decade redraw
   random?: number[] | null; // the 50th percentile random map (read when first shown)
-  opt: Optimized | null;
+  opt: Optimized | null | undefined; // (undefined: not read yet)
   assign: ArrayLike<number> | null; // the shown plan
   note: string; // what was shown, if not the setting itself
   seats: number;
@@ -65,7 +67,7 @@ interface StateNat {
   v24: { dem: number[]; rep: number[] }; // 2024 votes (dem/rep above hold the shown year's)
   v20?: { dem: number[]; rep: number[] } | null; // 2020 votes once read (null: the state has none, e.g. D.C.)
   noYear?: boolean; // the shown year has no precinct results here: the state keeps its statewide fill
-  demo: Demographics | null; // voting-age population by group (display only)
+  demo: Demographics | null | undefined; // (undefined: not read yet) voting-age population by group (display only)
 }
 
 type NatChamber = { seats: number; district: number[] | null; before?: { district: number[] } };
@@ -74,33 +76,46 @@ const loading = new Map<string, Promise<StateNat | null>>();
 
 async function load(abbr: string): Promise<StateNat | null> {
   const p = await getJSON<{ n: number; dem: number[]; rep: number[]; n_tile_edges?: number; county: string[];
-    county_names?: Record<string, string>; geoid: string[]; unit_label?: string }>(dataUrl(abbr, "precincts.json")).catch(() => null);
+    county_names?: Record<string, string>; geoid?: string[]; unit_label?: string }>(dataUrl(abbr, BUILT ? "votes.json" : "precincts.json")).catch(() => null);
   if (!p) return null;
-  const [graph, lake, enacted, opt, demo] = await Promise.all([
-    getJSON<[number, number, number][]>(dataUrl(abbr, "graph.json")),
-    getJSON<{ offset: number; pairs: [number, number][] }>(dataUrl(abbr, "lake_borders.json")).catch(() => ({ offset: 0, pairs: [] })),
-    getJSON<Record<string, NatChamber>>(dataUrl(abbr, "enacted.json")).catch(() => ({} as Record<string, NatChamber>)),
-    loadOptimized(abbr, "congress").catch(() => null),
-    loadDemographics(abbr),
-  ]);
+  const enacted = await getJSON<Record<string, NatChamber>>(dataUrl(abbr, "enacted.json")).catch(() => ({} as Record<string, NatChamber>));
   // (no House chamber: an at-large state, one district -- except D.C., which has no voting seat: precincts only)
   const ch: NatChamber = enacted.congress ?? { seats: abbr === "DC" ? 0 : 1, district: null };
-  const nTile = p.n_tile_edges ?? graph.filter((e) => e[2] > 0).length;
-  const pairs: [number, number][] = [];
-  const ids: number[] = [];
-  for (let i = 0; i < nTile; i++) { pairs.push([graph[i][0], graph[i][1]]); ids.push(i); }
-  lake.pairs.forEach(([a, b], k) => { pairs.push([a, b]); ids.push(lake.offset + k); });
-  return { abbr, n: p.n, dem: p.dem, rep: p.rep, v24: { dem: p.dem, rep: p.rep }, county: p.county, countyNames: p.county_names ?? {}, geoid: p.geoid,
-    unit: p.unit_label ?? "precinct", nTile, pairs, ids, enacted: ch.district, before: ch.before?.district ?? null, opt, assign: null, note: "",
-    seats: ch.seats, cut: new Uint8Array(pairs.length),
+  return { abbr, n: p.n, dem: p.dem, rep: p.rep, v24: { dem: p.dem, rep: p.rep }, county: p.county, countyNames: p.county_names ?? {}, geoid: p.geoid ?? null,
+    unit: p.unit_label ?? "precinct", nTile: p.n_tile_edges, pairs: [], ids: [], enacted: ch.district, before: ch.before?.district ?? null, opt: undefined, assign: null, note: "",
+    seats: ch.seats, cut: new Uint8Array(0),
     coarseIndex: await getJSON<Record<string, string>>(dataUrl(abbr, "coarse/index.json")).catch(() => null),
-    countyIds: new Map(), demo };
+    countyIds: new Map(), demo: undefined };
+}
+
+/** The state's precinct names, read when first needed (zoomed in on the Precincts view). */
+function needNames(st: StateNat): Promise<void> {
+  return st.names ??= st.geoid ? Promise.resolve() : getJSON<{ geoid: string[] }>(dataUrl(st.abbr, "precincts.json"))
+    .then((p) => { st.geoid = p.geoid; }).catch((err) => { st.names = undefined; console.error(err); });
+}
+
+/** The state's precinct borders, read when first needed (zoomed in, or no whole-district shapes to draw). */
+function needLines(st: StateNat): Promise<void> {
+  return st.lines ??= (async () => {
+    const [graph, lake] = await Promise.all([
+      getJSON<[number, number, number][]>(dataUrl(st.abbr, "graph.json")),
+      getJSON<{ offset: number; pairs: [number, number][] }>(dataUrl(st.abbr, "lake_borders.json")).catch(() => ({ offset: 0, pairs: [] })),
+    ]);
+    const nTile = st.nTile ?? graph.filter((e) => e[2] > 0).length;
+    const pairs: [number, number][] = [], ids: number[] = [];
+    for (let i = 0; i < nTile; i++) { pairs.push([graph[i][0], graph[i][1]]); ids.push(i); }
+    lake.pairs.forEach(([a, b], k) => { pairs.push([a, b]); ids.push(lake.offset + k); });
+    st.cut = new Uint8Array(pairs.length);
+    st.ids = ids;
+    st.pairs = pairs;
+  })().catch((err) => { st.lines = undefined; console.error(err); });
 }
 
 const isExtraGroup = (g: Group | null) => (EXTRAS as readonly string[]).includes(g as string);
 
-/** A census-extra view (population density) is shown: read the state's census_extra.json the first time. */
+/** A population view is shown: read the state's demographics (and census_extra.json for a census-extra view) the first time. */
 async function needExtra(st: StateNat): Promise<void> {
+  if (group && st.demo === undefined) st.demo = await loadDemographics(st.abbr);
   if (isExtraGroup(group) && st.demo && st.demo.extra === undefined) st.demo.extra = await loadExtra(st.abbr);
 }
 
@@ -151,12 +166,38 @@ export const precinctLineOpacity = (closeUp: boolean) =>
 export class National {
   private map: MLMap;
   private shown = false;
-  constructor(map: MLMap) { this.map = map; }
+  private boxOf: (abbr: string) => [number, number, number, number]; // a state's bounds: west, south, east, north
+  constructor(map: MLMap, boxOf: (abbr: string) => [number, number, number, number]) {
+    this.map = map;
+    this.boxOf = boxOf;
+    map.on("move", () => { void this.linesInView(); });
+  }
+
+  /** Zoomed in on the state (or nearly: the precinct tiles take over at COARSE_ZOOM). */
+  private closeTo(st: StateNat): boolean {
+    if (this.map.getZoom() < COARSE_ZOOM - 0.5) return false;
+    const [w, s, e, n] = this.boxOf(st.abbr), b = this.map.getBounds();
+    return w < b.getEast() && e > b.getWest() && s < b.getNorth() && n > b.getSouth();
+  }
+
+  /** Zoomed in: the district lines of the states in view, their borders read the first time. */
+  private async linesInView() {
+    if (!this.shown || this.map.getZoom() < COARSE_ZOOM - 0.5) return;
+    const token = this.token;
+    await Promise.all([...this.visible].map(async (a) => {
+      const st = states.get(a)!;
+      if ((st.lines && (st.names || this.view !== "precincts")) || !this.closeTo(st)) return;
+      if (this.view === "precincts") void needNames(st);
+      if (st.lines) return;
+      await needLines(st);
+      if (token === this.token && this.visible.has(a)) this.drawLines(st);
+    }));
+  }
 
   /** Color by a group's share of the voting-age population (null: by votes); recolors what is shown. */
   async setGroup(g: Group | null, swing: number) {
     group = g;
-    if (isExtraGroup(g)) await Promise.all([...this.visible].map((a) => needExtra(states.get(a)!)));
+    if (g) await Promise.all([...this.visible].map((a) => needExtra(states.get(a)!)));
     if (group !== g) return;  // (another view picked meanwhile)
     for (const a of states.keys()) {
       for (const id of [`nat-${a}-fill`, `natc-${a}-fill`]) if (this.map.getLayer(id)) this.map.setPaintProperty(id, "fill-color", fillColor());
@@ -203,7 +244,9 @@ export class National {
       { id: `${src}-outline`, type: "line", source: src, "source-layer": "outline",
         paint: { "line-color": "#1f1f1f", "line-width": 1, "line-opacity": 0, "line-opacity-transition": { duration: 0 } } },
     ];
-    for (const l of layers) this.map.addLayer(l, firstSymbol);
+    // (House and Counties: no precinct tiles are fetched zoomed out, unless setCoarse finds no whole-district shapes)
+    const from = this.view === "precincts" ? 0 : COARSE_ZOOM;
+    for (const l of layers) this.map.addLayer({ ...l, minzoom: from, maxzoom: 24 } as AddLayerObject, firstSymbol);
   }
 
   private view: NatView = "house";
@@ -228,15 +271,16 @@ export class National {
       if (!loading.has(a)) loading.set(a, load(a).then((st) => { if (st) states.set(a, st); return st; }));
       const st = await loading.get(a)!;
       if (token !== this.token) return;
-      if (st && st.fresh !== undefined && st.fresh !== token) {
+      if (import.meta.env.DEV && st && st.fresh !== undefined && st.fresh !== token) {
         // loaded in an earlier view: its saved maps and their zoomed-out shapes may have changed since (the optimizer
         // keeps improving them) -- read both again, so the picks and the shapes match the state's own page
         forgetOptimized(a, "congress");
-        st.opt = await loadOptimized(a, "congress").catch(() => null);
+        st.opt = undefined;
         st.coarseIndex = await getJSON<Record<string, string>>(dataUrl(a, "coarse/index.json")).catch(() => null);
         if (token !== this.token) return;
       }
       if (st) st.fresh = token;
+      if (st && s.plan === "optimized" && st.seats > 1 && st.opt === undefined) st.opt = await loadOptimized(a, "congress").catch(() => null);
       if (st) await useYear(st);
       if (st) await needExtra(st);
       if (st && st.seats > 1 && s.plan === "random" && !st.random) {
@@ -254,9 +298,12 @@ export class National {
       const p = st.seats < 2 ? { assign: new Uint8Array(st.n).fill(1), note: "", key: "atlarge" } : pick(st, s);
       st.assign = p.assign;
       st.note = p.note;
-      this.drawLines(st);
       st.coarse = await this.setCoarse(st, p.key);
       if (token !== this.token) return;
+      if ((!st.coarse && view !== "precincts") || this.closeTo(st)) await needLines(st);
+      if (view === "precincts" && this.closeTo(st)) void needNames(st);
+      if (token !== this.token) return;
+      this.drawLines(st);
       this.recolorState(st, swing);
       await this.whenLoaded(`nat-${a}`);
       if (token !== this.token) return;
@@ -544,7 +591,7 @@ export class National {
     for (let i = 0; i < st.n; i++) if (this.group(st, i) === g) { dem += st.dem[i]; rep += st.rep[i]; }
     const { D, T } = this.sums(st, swing);
     const share = T.get(g) ? D.get(g)! / T.get(g)! : NaN;
-    const name = this.view === "counties" ? (st.countyNames[String(g)] ?? String(g)) : this.view === "precincts" ? st.geoid[pid] : "";
+    const name = this.view === "counties" ? (st.countyNames[String(g)] ?? String(g)) : this.view === "precincts" ? st.geoid?.[pid] ?? "" : "";
     return { kind: this.view, d: typeof g === "number" ? g : 0, name, dem, rep, share, seats: st.seats, note: st.note, unit: st.unit };
   }
 
