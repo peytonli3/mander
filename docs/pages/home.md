@@ -1,12 +1,12 @@
 # Mandle
 
-Every ten years, each US state redraws their congressional districts. This site displays a variety of gerrymandered and fair maps for the US House and for state legislatures.
+Every ten years, each US state redraws their congressional districts. These are gerrymandered and fair versions of those maps, along with maps for state legislatures.
 
 [Open the maps](./map.html)
 
 [[chart: threemaps]]
 
-## What you can do here
+## What you can do
 
 The maps page has the current districts for every state, 1,000 random maps for each legislative chamber covered, the strongest gerrymanders we could find for either party, and several kinds of fair maps. You can also draw your own map: open a state, choose Draw, and paint precincts into districts, with any number of districts you like. You can also redraw the whole country, such as for a 650-seat House. Save your maps in your browser, share them with a link, or export them to other mapping apps.
 

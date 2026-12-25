@@ -40,7 +40,7 @@ export interface OptInput {
    *  equalizing; medium = also ReCom bursts (seats, then the tie-breakers), peninsula swaps and the county cleanup;
    *  heavy = also the pipeline's hull polish (bays, arms, corner counties; hullpolish.ts), which needs `xy` */
   effort?: "light" | "medium" | "heavy";
-  /** (2026-12-25) stop once the population is even: no polishing ("Balance only", and the Random start) */
+  /** (2026-12-25) stop once the population is even: no polishing (the Random start) */
   balanceOnly?: boolean;
   xy?: Float64Array; // precinct centroids (x scaled by cos(latitude)): x0, y0, x1, y1, ...
   usable: Uint8Array; // per CSR entry: 1 = a connection districts may rely on (the pipeline's water rules)
@@ -738,7 +738,7 @@ function run(I: OptInput) {
     rescoreBest();
     if (bestWins < winsBefore) notes.push(`population could not be balanced without losing a seat (${winsBefore} -> ${bestWins})`);
   }
-  // tidy: ReCom bursts (not Light: border moves only, so the districts keep their shape) and random border moves until
+  // tidy: ReCom bursts (not Light, unless empty districts were filled in: border moves only, so the districts keep their shape) and random border moves until
   // the last RECENT added under 2% of the polish's gain so far
   // the map the polish starts from (user, 2026-12-22): equalizing may give back at most what the polish gained, and the
   // result never ranks below it
@@ -746,7 +746,7 @@ function run(I: OptInput) {
   const polishAt = tAt + fTidy * span;
   const tPol = performance.now(), base0 = bestScore, hist: [number, number][] = [[tPol, bestScore]];
   while (performance.now() < polishAt && !stopFlag) {
-    if (!light) bursts(Math.min(polishAt, performance.now() + 300), "tidy");
+    if (!light || filled) bursts(Math.min(polishAt, performance.now() + 300), "tidy");
     cur.set(best);
     tally(cur);
     const s = flips(cur, bestScore, 4 * n);

@@ -5,13 +5,12 @@ Everything below uses the 2024 presidential vote, counting only the two major pa
 ## Map statistics
 
 - **Democratic seats:** districts with more Harris than Trump votes. An exact tie counts for neither party.
-- **Efficiency gap:** `(wasted Republican votes − wasted Democratic votes) ÷ all votes`. Every vote for a district's loser is wasted, and so is every vote for its winner beyond 50%. Above 0 favors Democrats.
-- **Mean–median:** the median district's Democratic share minus the average district's. Above 0 favors Democrats.
-- **Competitive districts:** districts where each party has 45–55%.
+- **Efficiency gap:** `(wasted Republican votes − wasted Democratic votes) ÷ all votes`. Every vote for a district's loser is considered wasted, and so is every vote for its winner beyond 50%. Values above 0 favor Democrats.
+- **Mean–median:** the median district's Democratic share minus the average district's. Values above 0 favor Democrats.
+- **Competitive districts:** districts where each party has 45–55% of the two-party vote.
 - **Compactness:** see below.
-- **County splits:** a county divided among n districts counts as n − 1 splits.
+- **County splits:** A county divided among n districts counts as n − 1 splits, summed over all counties.
 - **Racial representation gap:** the score of the [Proportional racial representation](./methodology.html#proportional-racial-representation) setting. 0 is exactly proportional.
-- **Percentiles:** the share of the 1,000 random maps with a lower value, counting equal ones as half.
 
 ## Compactness
 
@@ -144,10 +143,10 @@ Gerrymanders at Any may also list up to 2 safer maps: the same seats, won more s
 
 ## Your own maps
 
-- **Evaluate** scores your map with the formulas above, next to the site's best and the enacted map.
+- **Evaluate** scores your map with the formulas above, next to the best map found for the same setting and the enacted map.
 - **Balance & polish** evens out population first, then improves compactness, detached pieces and county splits.
   - **Protect D or R seats** keeps every seat that party holds past the margin you pick. It gives up one only if population can't be balanced otherwise.
   - **Unbiased** ignores votes.
-  - **Balance only** evens out population and stops there. **Light** only adjusts borders, **Medium** also redraws pairs of districts, and **Heavy** also fills in bays and trims arms.
-  - Districts left empty are filled in at random first.
+  - **Light** only adjusts borders, **Medium** also redraws pairs of districts, and **Heavy** also fills in bays and trims arms.
+  - Districts left empty are filled in at random first. Light then redraws pairs too.
 - **Custom** maps can have up to 500 districts per state, with a population limit from ±0.1% to ±25%. A House size is divided among the states with the formula used after each census (equal proportions, 2020 populations).

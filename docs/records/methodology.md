@@ -642,7 +642,8 @@ setting and compactness level.
 - 2026-12-25 (user): Balance & polish balances population directly first (web/src/optimizer/balance.ts): population flows
   between neighboring districts, moved as border precincts, then single moves and swaps. A protected party's seats are kept,
   or won back while balanced. The staged search runs only when this fails. Tested on 28 drawings (up to 348% off) and on
-  gerrymanders of PA, NC and TX for either party: all balanced, no seat lost.
+  gerrymanders of PA, NC and TX for either party: all balanced, no seat lost. A separate "Balance only" level was dropped the
+  same day (user): balancing alone left ugly districts (NC with 3 empty districts: worst one 3% as compact as a circle).
 - 2026-12-25 (user): the trial build, with every state legislature, became the main site.
 - 2026-12-25 (user): national numbers on the text pages count all 435 U.S. House seats, one-district states included (429 before).
 - 2026-12-25 (user): in Precincts view, a click shows a circle per precinct sized by its margin in votes, over thin precinct lines.

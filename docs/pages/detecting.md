@@ -12,24 +12,24 @@ A bad score isn't proof of a gerrymander, since coastlines, rivers and city limi
 
 ## Comparing seats with votes
 
-It seems wrong for a party to get half the votes and a quarter of the seats, but single-member districts often don't give proportional results. Massachusetts has nine districts, and Trump won 37% of its two-party vote in 2024. Republican voters there are spread so evenly that 999 of our 1,000 random maps give them no seats at all.
+It seems wrong for a party to get a third of the votes and none of the seats, but single-member districts often don't give proportional results. Massachusetts has nine districts, and Trump won 37% of its two-party vote in 2024. Republican voters there are spread so evenly, though, that 999 of our 1,000 random maps give them no seats at all.
 
 ## Formulas based on votes
 
 Several formulas score a map with a single number.
 
-- **Efficiency gap.** Count each party's wasted votes: every vote for a loser, and every vote for a winner beyond what they needed. The gap is the difference divided by the total number of votes cast.
+- **Efficiency gap.** Count each party's wasted votes, or every vote in lost districts plus the votes won over 50% in won districts. Efficiency gap measures the difference in the number of wasted votes between the two parties as a percentage of the total number of votes cast.
 - **Mean–median difference.** Take a party's vote share in each district and compare the average with the middle value. If the median is below the mean, the party's voters may be packed into a few districts.
 - **Partisan bias.** Shift every district by the same amount until the statewide vote is tied, then see whether the seats are tied too.
 - **Declination.** Line up the districts from least to most favorable and compare the ones a party wins with the ones it loses. A [sharp bend](https://arxiv.org/abs/1803.04799) at the 50% line suggests that someone was working around it.
 
-These are quick to compute but can give the wrong answer. [One comparison of these measures](https://arxiv.org/pdf/1805.12572) found the efficiency gap among the more reliable and the mean–median difference and partisan bias among the less reliable.
+These metrics are quick to compute, but can give the wrong answer. [One comparison of these measures](https://arxiv.org/pdf/1805.12572) found the efficiency gap among the more reliable and the mean–median difference and partisan bias among the less reliable.
 
 Tennessee's current map, for example, splits the Democrats of Memphis and Nashville among several districts, and Harris carries none of the nine. However, the mean–median difference says the map favors Democrats by 2.8 points. Splitting the cities left most districts at 37 to 40% Democratic, which raised the median. The formula assumes the middle district is close to being won, and in a state this lopsided it isn't. On our strongest Democratic gerrymander of Tennessee, which wins four seats, the same measure says the map favors Republicans.
 
 A mapmaker can also draw a gerrymander that gets a good score. [One study](https://arxiv.org/abs/2409.17186) had a computer search for lopsided maps that still looked fine on a given formula. It worked for all four formulas they tried, including the efficiency gap, mean–median and declination.
 
-The Supreme Court never adopted any of these. Challengers of Wisconsin's legislative map built their case on the efficiency gap, and in 2018 the Court [sent it back](https://www.law.cornell.edu/supremecourt/text/16-1161) because they hadn't shown harm to their own districts. State courts have been more willing. The supreme courts of Pennsylvania and Ohio [both considered](https://statedemocracy.law.wisc.edu/2024-partisan-gerrymandering-explainer/2024/New-York-2/) the efficiency gap and the mean–median difference when they struck down congressional maps, alongside other evidence.
+The Supreme Court never adopted any of these. Challengers of Wisconsin's legislative map built their case on the efficiency gap, and in 2018 the Court [sent it back](https://www.law.cornell.edu/supremecourt/text/16-1161) because they hadn't shown harm to their own districts. State courts have been more willing, though. The supreme courts of Pennsylvania and Ohio [both considered](https://statedemocracy.law.wisc.edu/2024-partisan-gerrymandering-explainer/2024/New-York-2/) the efficiency gap and the mean–median difference when they struck down congressional maps, alongside other evidence.
 
 ## Comparing with random maps
 
@@ -80,4 +80,4 @@ Most reforms are about who draws the districts.
 - **Strict criteria** set the rules in advance. Our results suggest that compactness and county rules help, but still allow strong gerrymanders.
 - **Public scrutiny.** Software is now good enough that anyone can draw an alternative and show that a fairer map was possible. You can [do it here](./map.html): open a state and choose Draw.
 - **Dividing the work.** In one [proposed method](https://arxiv.org/abs/1710.08781), one party draws a map, the other freezes one district and redraws the rest, and they take turns until every district is frozen, so neither side has to trust the other.
-- **A different electoral system.** If each district elected several members by proportional representation, the lines would matter much less. Federal law currently requires single-member House districts, but this is not constitutionally mandated.
+- **A different electoral system.** If each district elected several members by proportional representation, the lines would matter much less. Federal law currently requires single-member House districts, but they are not constitutionally mandated.

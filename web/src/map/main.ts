@@ -3696,7 +3696,7 @@ async function loadFile(file: File) {
   try {
     const j = JSON.parse(await file.text()) as PlanFile;
     if ((j.format as string) === NAT_FORMAT) { loadNatFile(j as unknown as NatFile); return; }
-    if (j.format !== "mander-plan") throw new Error("not a plan file saved by this site");
+    if (j.format !== "mander-plan") throw new Error("not a saved plan file");
     if (mode === "us" || j.state !== STATE) throw new Error(`this plan is for ${j.state}; open that state first`);
     if (!data.enacted[j.chamber]) throw new Error(`unknown chamber ${j.chamber}`);
     if (j.n_precincts !== data.precincts.n || j.assignment.length !== data.precincts.n)
@@ -3960,16 +3960,16 @@ function standings(assign: ArrayLike<number>, seats: number): Standing[] {
     let status: Standing["status"], detail: string, closeness: number;
     if (short.length) {
       status = "unqualified";
-      const seatsNote = mine.wins >= site.wins ? ` (your ${fmt(ms)} ${unit} would ${mine.wins > site.wins ? "beat" : "match"} the site's ${fmt(ss)})` : "";
+      const seatsNote = mine.wins >= site.wins ? ` (your ${fmt(ms)} ${unit} would ${mine.wins > site.wins ? "beat" : "match"} the best found, ${fmt(ss)})` : "";
       detail = short.join("; ") + seatsNote;
       closeness = (e.pp_floor ? ((e.pp_floor - mine.ppMean) / e.pp_floor) : 0) + Math.max(0, gap);
     } else if (cmp > 0) { status = "beat"; detail = `${fmt(ms)} vs ${fmt(ss)} ${unit}${past}`; closeness = -1; }
-    else if (cmp === 0) { status = "tie"; detail = "ties the site's map"; closeness = 0; }
+    else if (cmp === 0) { status = "tie"; detail = "ties the best map found"; closeness = 0; }
     else if (Math.abs(gap) < 1e-6) {
       status = "close";
       detail = Math.abs(site.winsAny - mine.winsAny) >= 1e-6
         ? `same ${fmt(ms)} seats; ${site.winsAny} vs your ${mine.winsAny} seats overall`
-        : `same seats; tie-breaker ${mine.value.toFixed(3)} vs the site's ${site.value.toFixed(3)} (safety ${mine.safety.toFixed(2)} vs ${site.safety.toFixed(2)}, compactness ${mine.ppMean.toFixed(3)} vs ${site.ppMean.toFixed(3)})`;
+        : `same seats; tie-breaker ${mine.value.toFixed(3)} vs ${site.value.toFixed(3)} (safety ${mine.safety.toFixed(2)} vs ${site.safety.toFixed(2)}, compactness ${mine.ppMean.toFixed(3)} vs ${site.ppMean.toFixed(3)})`;
       closeness = site.value - mine.value;
     } else if (gap <= 1 + 1e-6) {
       status = "close"; detail = `${fmt(gap)} short on the ${unit} (${fmt(ms)} vs ${fmt(ss)})${past}`; closeness = gap;
@@ -4059,7 +4059,7 @@ function tieRows(lv: number, seats: number, county: boolean, k: { pp: number; cr
 function evalGerry(target: "dem" | "rep", margin: number, mine: ArrayLike<number>, seats: number): EvalResult | string {
   const o = optimized!, cap = o.meta.county_split_cap;
   const all = standings(mine, seats).filter((x) => x.e.target === target && x.e.margin === margin);
-  if (!all.length) return "The site has no map for this setting.";
+  if (!all.length) return "No map for this setting.";
   const k0 = all[0].mine;
   const useCounty = all.some((x) => x.e.county) && k0.countySplits <= cap;
   const pool = all.filter((x) => Boolean(x.e.county) === useCounty);
@@ -4069,7 +4069,7 @@ function evalGerry(target: "dem" | "rep", margin: number, mine: ArrayLike<number
   const lvl = s.e.pp_floor ? `≥ ${floorPercent(s.e.pp_floor, useCounty)}% compact` : "no compactness limit";
   const title = `Gerrymander for ${target === "rep" ? "Republicans" : "Democrats"}, ${label} · compared at ${lvl}, counties ${useCounty ? "kept" : "ignored"}`;
   const verdict = s.status === "unqualified" ? `Not eligible: ${s.detail}.` : "";
-  const cols: EvalCol[] = [{ name: "Yours", assign: mine }, { name: "Site's best", assign: optAssignment(o, s.i) }];
+  const cols: EvalCol[] = [{ name: "Yours", assign: mine }, { name: "Best found", assign: optAssignment(o, s.i) }];
   const enacted = data.enacted[view]?.district;
   if (enacted) cols.push({ name: "Enacted", assign: enacted });
   const keys = cols.map((c, j) => j === 0 ? s.mine : j === 1 ? s.site : gerryKey(ctx, c.assign, seats, target, margin, tidyWeights()));
@@ -4149,9 +4149,9 @@ function evalFair(base: string, mine: ArrayLike<number>, seats: number): EvalRes
   const hasCounty = o.meta.plans.some((e) => e.kind === `${base}_county`);
   const county = hasCounty && r0.countySplits <= cap, kind = county ? `${base}_county` : base;
   const i = o.meta.plans.findIndex((e) => e.kind === kind && !e.rank);
-  if (i < 0) return "The site has no map for this setting.";
+  if (i < 0) return "No map for this setting.";
   const e = o.meta.plans[i], floor = e.pp_floor ?? 0;
-  const cols: EvalCol[] = [{ name: "Yours", assign: mine }, { name: "Site's best", assign: optAssignment(o, i) }];
+  const cols: EvalCol[] = [{ name: "Yours", assign: mine }, { name: "Best found", assign: optAssignment(o, i) }];
   const enacted = data.enacted[view]?.district;
   if (enacted) cols.push({ name: "Enacted", assign: enacted });
   const k = cols.map((c) => fairKey(kind, c.assign, seats));
@@ -4226,7 +4226,7 @@ function renderEval() {
   if (!dr || !optimized) { body.textContent = "Nothing to evaluate."; return; }
   const res = gerry ? evalGerry(target, evalSel.margin, dr.assign, dr.seats) : evalFair(evalSel.option, dr.assign, dr.seats);
   if (typeof res === "string") { body.textContent = res; return; }
-  const names = ["Yours", "Site's best", ...(data.enacted[view]?.district ? ["Enacted"] : [])];
+  const names = ["Yours", "Best found", ...(data.enacted[view]?.district ? ["Enacted"] : [])];
   body.innerHTML = `<p class="planline muted">${esc(res.title)}</p>${res.verdict ? `<p class="planline"><b>${esc(res.verdict)}</b></p>` : ""}` +
     `<table class="eval-table"><thead><tr><th></th><th class="eval-w">Weight</th>${names.map((n) => `<th>${n}</th>`).join("")}</tr></thead><tbody>` +
     res.rows.map((r) => {
@@ -4254,7 +4254,7 @@ function updateEvalButton() {
   const dr = drawings.get(view), b = $<HTMLButtonElement>("draw-eval");
   const ready = !!dr && dr.count[0] === 0 && !!optimized;
   b.disabled = !ready || !!optWorkers;
-  b.title = view === CUSTOM ? "The site has no maps of this size to compare with" : !optimized ? "The site's maps for this chamber aren't available yet" : !ready ? "Assign every precinct to evaluate" : "";
+  b.title = view === CUSTOM ? "No maps of this size to compare with" : !optimized ? "No optimized maps for this chamber yet" : !ready ? "Assign every precinct to evaluate" : "";
 }
 
 function wireEval() {
@@ -4280,7 +4280,7 @@ function toggleOptimize(random = false) {
   const p = data.precincts;
   const n = p.n;
   const { elen, usable, land: landE } = graphArrays(data, ctx, adj);
-  // Balance only: stops at even population; the Random start: the same from an empty drawing
+  // the Random start: an empty drawing filled in and balanced, no polishing
   const effort: Effort = random ? "balance" : optSettings.effort, balanceOnly = effort === "balance";
   const levels = optimized ? floorLevels(optimized, false) : [0];
   const ppFloor = balanceOnly ? 0 : levels[Math.min(optSettings.floor, levels.length - 1)] ?? 0;
@@ -4318,7 +4318,6 @@ function toggleOptimize(random = false) {
   // parallel searches from different seeds; the best is kept, ranked like the site
   const nW = random ? 1 : Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
   const party = target === "dem" ? "D" : "R", by = byMargin(margin);
-  const movedIn = (asg: ArrayLike<number>) => { let t = 0; for (let i = 0; i < n; i++) if (optOriginal![i] && optOriginal![i] !== asg[i]) t += p.pop[i]; return t; };
   const better = (x: GerryKey, y: GerryKey) => (unbiased ? y.ppMean - x.ppMean : compareKeys(y, x));
   // before -> after: population deviation, compactness, seats, residents moved (2026-12-09)
   const totalPop = p.pop.reduce((t, x) => t + x, 0);
@@ -4399,8 +4398,7 @@ function toggleOptimize(random = false) {
         : "stopped before any result")}.`;
       return;
     }
-    // (Balance only: the map closest to the drawing)
-    const b = balanceOnly && !random ? ranked.map((x) => ({ x, m: movedIn(x.r.assign) })).sort((x, y) => x.m - y.m)[0].x : ranked[0];
+    const b = ranked[0];
     const report = summary(optOriginal ?? dr.assign, b.r.assign); // (before finishOptimizing, which clears optOriginal)
     finishOptimizing(b.r.assign);
     void startKey;
@@ -4422,7 +4420,7 @@ function toggleOptimize(random = false) {
         const now = performance.now();
         if (m.assign && top === wi && now - lastPreview > 400) { lastPreview = now; previewPlan(m.assign); }
         const steps = latest.reduce((s, x) => s + x.steps, 0);
-        const phase = m.phase === "prepared" ? "Prepared the drawing; optimizing" : m.phase === "tidy" ? "Polishing (site's ranking)" : m.phase === "polish" ? "Filling bays and trimming arms" : m.phase === "balance" ? "Balancing population first, keeping every seat" : m.phase === "climb" ? `Raising compactness to ≥ ${floorPercent(ppFloor)}% without losing seats (now ${floorPercent(m.score + 2000)}%)` : "Optimizing seats";
+        const phase = m.phase === "prepared" ? "Prepared the drawing; optimizing" : m.phase === "tidy" ? "Polishing" : m.phase === "polish" ? "Filling bays and trimming arms" : m.phase === "balance" ? "Balancing population first, keeping every seat" : m.phase === "climb" ? `Raising compactness to ≥ ${floorPercent(ppFloor)}% without losing seats (now ${floorPercent(m.score + 2000)}%)` : "Optimizing seats";
         $("opt-status").textContent = `${phase}… ${nW} parallel searches, ${int(steps)} steps` +
           (unbiased ? "." : `; ${party} seats so far: ${fmtW(latest[top].wins)}${by}.`);
       } else {
