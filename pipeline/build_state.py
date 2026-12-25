@@ -691,7 +691,13 @@ def owned_water(land, blocks, bl, max_area, lenient, log, spacing=100.0, own_all
         if own_shape:
             water = shapely.difference(water, shapely.union_all(own_shape))
         del wgeoms  # (merged: the pieces aren't needed again)
-        water = _polygonal(shapely.make_valid(water))
+        if own_all or water.geom_type != "MultiPolygon":
+            water = _polygonal(shapely.make_valid(water))
+        else:
+            # body by body (2026-12-24): repairing the state's water as one shape took 5-8 GB (North Dakota, Mississippi: killed),
+            # and only bodies touching along an edge made it invalid; they are taken apart below anyway
+            water = shapely.multipolygons([x for g in shapely.make_valid(shapely.get_parts(water)) for y in shapely.get_parts(g)
+                                           for x in shapely.get_parts(_polygonal(y)) if not x.is_empty])
         own_ids, sea_ids = set(), set()
         if own_all:
             # own_all_water (Louisiana's bayous): all water is divided among the precincts on its shores (each keeping

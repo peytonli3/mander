@@ -1,7 +1,8 @@
 // Districts in order (user, 2026-12-15; replaced the winning-margin histogram on state pages): the shown map's districts
 // from most Republican to most Democratic, over the middle 90% of the random maps at each rank. After the ordered
 // box plots of Herschlag et al., "Quantifying Gerrymandering in North Carolina" (arXiv 1801.03783).
-import { DEM, REP, shareColor } from "./colors";
+import { DEM, REP, TIED, shareColor } from "./colors";
+import { isTied } from "./metrics";
 import { type Ensemble, planAssignment } from "./ensemble";
 import { gerryBase } from "./gerryscore";
 
@@ -102,11 +103,11 @@ export function districtOrderSvg(shares: number[], ranges: RankRanges | null): s
     ds.forEach((_, r) => out.push(`<line x1="${x(r) - w / 2}" x2="${x(r) + w / 2}" y1="${y(rg.mid[r])}" y2="${y(rg.mid[r])}" stroke="#8a8a8a" stroke-width="1.5"/>`));
   }
   const R = Math.max(1.1, Math.min(4.5, step * 0.36));
-  ds.forEach((c, r) => out.push(`<circle data-d="${c.d}" cx="${x(r)}" cy="${y(c.s)}" r="${R}" fill="${shareColor(c.s)}" stroke="${c.s > 0.5 ? DEM : REP}" stroke-width="${R > 2.5 ? 1.2 : R > 1.5 ? 0.7 : 0}"/>`));
+  ds.forEach((c, r) => out.push(`<circle data-d="${c.d}" cx="${x(r)}" cy="${y(c.s)}" r="${R}" fill="${shareColor(c.s)}" stroke="${isTied(c.s) ? TIED : c.s > 0.5 ? DEM : REP}" stroke-width="${R > 2.5 ? 1.2 : R > 1.5 ? 0.7 : 0}"/>`));
   ds.forEach((c, r) => out.push(`<rect class="hit" x="${left + r * step}" y="0" width="${step}" height="${H}" fill="transparent" data-d="${c.d}" data-r="${r}"/>`));
-  const dem = ds.filter((c) => c.s > 0.5).length;
+  const tied = ds.filter((c) => isTied(c.s)).length, dem = ds.filter((c) => c.s > 0.5 && !isTied(c.s)).length;
   return `<div class="do">
-    <svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Districts from most Republican to most Democratic: ${ds.length - dem} Republican, ${dem} Democratic">${out.join("")}</svg>
+    <svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Districts from most Republican to most Democratic: ${ds.length - dem - tied} Republican, ${dem} Democratic${tied ? `, ${tied} tied` : ""}">${out.join("")}</svg>
     <div class="mh-axis"><span>Most Republican</span><span>Most Democratic</span></div>
   </div>`;
 }

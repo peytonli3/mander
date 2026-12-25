@@ -68,6 +68,7 @@ export function legendGradientCss(): string {
 
 export let DEM = "#1b64be";
 export const REP = "#b8302d";
+export const TIED = "#6f6f6f"; // an exactly tied district's label and bar
 
 /** The map's color for a two-party Democratic share (the same diverging scale, linearly interpolated). */
 export function shareColor(v: number): string {

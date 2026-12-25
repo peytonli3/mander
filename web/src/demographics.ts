@@ -226,12 +226,21 @@ const SQMI = 2_589_988.11; // m2
 const INCOME_GROUPS: [string, number, number][] = [["Under $30,000", 0, 30], ["$30,000–$49,999", 30, 50], ["$50,000–$99,999", 50, 100],
   ["$100,000–$199,999", 100, 200], ["$200,000 or more", 200, Infinity]];
 /** Display ranges (darkest at the top end): average adult age 35-60, bachelor's 0-100% of adults 25+, income $20k-$200k (log),
- *  density 10-30,000 people per square mile (log). */
-export const AGE_RANGE = [40, 57], INCOME_RANGE = [20_000, 200_000], DENSITY_RANGE = [10, 30_000]; // (age 40-57, user 2026-12-22: about the middle 90% of adults; was 35-60)
+ *  density: DENSITY_STOPS. */
+export const AGE_RANGE = [40, 57], INCOME_RANGE = [20_000, 200_000]; // (age 40-57, user 2026-12-22: about the middle 90% of adults; was 35-60)
 export const URBAN_HEX = "#653a9c", RURAL_HEX = "#447a12";
 const hexRgb = (h: string) => [1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16));
 const URBAN_RGB = hexRgb(URBAN_HEX), RURAL_RGB = hexRgb(RURAL_HEX), PALE = [0xf4, 0xf1, 0xf6];
-const DENSITY_FLOOR = 0.12; // the shade of the emptiest populated areas (0 = blank, 1 = darkest)
+/** Density shades (user, 2026-12-25: suburbs, towns and cities looked alike; before, 10-30,000 on one log scale ending at
+ *  the full hue): people per square mile -> shade, straight lines on a log scale between. 0 = blank, DENSITY_FULL = the
+ *  full urban or rural hue, 1 = that hue almost black. Most of the range goes to 1,000-30,000, where most people live;
+ *  below 1,000 the shades are about as before. */
+const DENSITY_STOPS = [[10, 0.08], [1_000, 0.36], [10_000, 0.76], [100_000, 1]], DENSITY_FULL = 0.6, DENSITY_DARK = 0.3;
+function densityShade(v: number): number {
+  const s = DENSITY_STOPS, x = Math.min(Math.max(v, s[0][0]), s[s.length - 1][0]);
+  const k = Math.max(1, s.findIndex(([d]) => x <= d)), [d0, t0] = s[k - 1], [d1, t1] = s[k];
+  return t0 + ((t1 - t0) * Math.log(x / d0)) / Math.log(d1 / d0);
+}
 const pack = (c: number[]) => Math.round(c[0]) * 65536 + Math.round(c[1]) * 256 + Math.round(c[2]);
 const clamp01 = (t: number) => Math.min(Math.max(t, 0), 1);
 /** The one-hue scale (light to dark purple), at t in 0..1. */
@@ -251,11 +260,13 @@ function extraColor(g: Extra, s: Sums, edges: number[]): number {
     return ramp(logPos(1000 * mid, INCOME_RANGE));
   }
   if (!(s.pop > 0) || !(s.aland > 0)) return NaN;
-  // (user, 2026-12-22) anyone living there: at least a faint shade (DENSITY_FLOOR); the hue blends urban and rural by
+  // (user, 2026-12-22) anyone living there: at least a faint shade; the hue blends urban and rural by
   // the share of residents in urban blocks
   const u = s.upop / s.pop, hue = [0, 1, 2].map((c) => u * URBAN_RGB[c] + (1 - u) * RURAL_RGB[c]);
-  const t = DENSITY_FLOOR + (1 - DENSITY_FLOOR) * logPos(s.pop / (s.aland / SQMI), DENSITY_RANGE);
-  return pack([0, 1, 2].map((c) => PALE[c] + (hue[c] - PALE[c]) * t));
+  const t = densityShade(s.pop / (s.aland / SQMI));
+  if (t <= DENSITY_FULL) return pack([0, 1, 2].map((c) => PALE[c] + (hue[c] - PALE[c]) * (t / DENSITY_FULL)));
+  const dark = (t - DENSITY_FULL) / (1 - DENSITY_FULL);
+  return pack(hue.map((h) => h * (1 - (1 - DENSITY_DARK) * dark)));
 }
 
 /** An extra view's packed color over a set of precincts (NaN without data). */

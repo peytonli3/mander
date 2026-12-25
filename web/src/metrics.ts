@@ -76,6 +76,7 @@ export interface PlanResult {
   pp: Float64Array; // index 1..seats
   ideal: number;
   demSeats: number;
+  tied: number; // districts with an exact tie
   eg: number;
   meanMedian: number;
   bias: number;
@@ -85,6 +86,10 @@ export interface PlanResult {
   expectedSeats: number;
   lean: number;
 }
+
+/** An exact tie in a two-party share, floating-point dust aside (one vote is over 1e-7 in any district). It counts for neither
+ *  party on the page (user, 2026-12-24); the scores always gave it to neither. */
+export const isTied = (share: number) => Math.abs(share - 0.5) < 1e-9;
 
 export function evaluatePlan(ctx: PlanContext, assign: ArrayLike<number>, seats: number, shares: Float64Array): PlanResult {
   const pop = new Float64Array(seats + 1);
@@ -118,7 +123,7 @@ export function evaluatePlan(ctx: PlanContext, assign: ArrayLike<number>, seats:
   }
   const share = new Float64Array(seats + 1);
   const pp = new Float64Array(seats + 1);
-  let demSeats = 0, seats50 = 0, competitive = 0, wastedD = 0, wastedR = 0, allVotes = 0, lean = 0;
+  let demSeats = 0, tied = 0, seats50 = 0, competitive = 0, wastedD = 0, wastedR = 0, allVotes = 0, lean = 0;
   const list: number[] = [];
   for (let d = 1; d <= seats; d++) {
     pp[d] = per[d] > 0 ? (4 * Math.PI * area[d]) / (per[d] * per[d]) : 0;
@@ -131,8 +136,9 @@ export function evaluatePlan(ctx: PlanContext, assign: ArrayLike<number>, seats:
     allVotes += V;
     if (dem50[d] / V > 0.5) seats50++;
     if (s >= COMPETITIVE_LO && s <= COMPETITIVE_HI) competitive++;
+    if (isTied(s)) tied++;
     if (s > 0.5) {
-      demSeats++;
+      if (!isTied(s)) demSeats++;
       wastedD += D - V / 2;
       wastedR += R;
     } else {
@@ -154,7 +160,7 @@ export function evaluatePlan(ctx: PlanContext, assign: ArrayLike<number>, seats:
   const m = list.length;
   const median = m % 2 ? list[(m - 1) / 2] : (list[m / 2 - 1] + list[m / 2]) / 2;
   return {
-    seats, pop, share, dem, votes, allVotes: allVotesD, pp, ideal: totalPop / seats, demSeats,
+    seats, pop, share, dem, votes, allVotes: allVotesD, pp, ideal: totalPop / seats, demSeats, tied,
     eg: (wastedR - wastedD) / allVotes,
     meanMedian: median - lean / m,
     bias: seats50 / seats - 0.5,

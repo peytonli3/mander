@@ -93,7 +93,7 @@ export function competitiveRaw(s: number[], sym: SymTarget | null): { band: numb
 
 export const GROUP_COLS = ["hisp", "black", "asian", "native", "pacific", "white"] as const;
 
-/** Proportional minority representation (optimize.minority_value, squared gaps): per group, its credit summed over
+/** Proportional racial representation (optimize.minority_value, squared gaps): per group, its credit summed over
  *  districts (share cubed over the district's sum of cubes) against its share of the state's adults x seats.
  *  vap: per district; g: per group, per district (voting-age population). Returns [value, credit per group]. */
 export function minorityValue(vap: number[], g: number[][], targets: number[]): [number, number[]] {

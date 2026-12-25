@@ -203,11 +203,11 @@ Configured in `pipeline/states.py`; each gets a full section here once built and
   old units and every map drawn on them: `data/backup/before-bg/`.
   Open-water block groups (Census tracts 9900 and up: no residents; 4 in Connecticut, 25 in Hawaii) are left out as units
   in every block-group state (2026-12-24): kept as units, they let districts connect across the sea.
-- **Maine, Rhode Island, New Hampshire, Montana, Wyoming, North Dakota, Mississippi and South Dakota, rebuilt from block groups
+- **Maine, Rhode Island, New Hampshire, Montana, Wyoming, North Dakota and South Dakota, rebuilt from block groups
   (trial, 2026-12-24, user):** the same sources and method as Connecticut and Hawaii (TIGER/Line 2020 block groups; RDH 2024
   results by block, summed), because their towns or precincts were too coarse for a legislative chamber. Water: USGS National
-  Hydrography Dataset state files (`NHD_H_<State>_State_Shape.zip`, prd-tnm.s3.amazonaws.com), public domain. ME, RI, NH and MT
-  are built; WY, ND, MS and SD are being built. Alaska's and Maine's House also get water links joining the parts of a few
+  Hydrography Dataset state files (`NHD_H_<State>_State_Shape.zip`, prd-tnm.s3.amazonaws.com), public domain. All are
+  built. Mississippi was planned too, but keeps its precincts (user, 2026-12-24). Alaska's and Maine's House also get water links joining the parts of a few
   enacted districts (`pipeline/add_enacted_links.py`), run again after any rebuild.
 - **Alaska:** precinct results from the Division of Elections (`ENRbyPrecinct.csv`, saved by hand), with absentee,
   early and questioned ballots reported per House district allocated to precincts by
@@ -498,8 +498,9 @@ block, from the state's DHC zip) and `pipeline/census_extra.py <STATE>`, which w
   - Average adult age: each P12 cell counted at its middle in whole years (22–24 as 23.5), 85+ as 90. Colored from 40
     to 57 (about the middle 90% of adults by precinct in 12 large states; 2026-12-22, was 35–60).
   - Density: people per square mile of land; the hue is the share of residents in Census urban blocks (urban
-    purple, rural green, blended); darkness from 10 to 30,000 per square mile on
-    a log scale, starting at a faint 12% shade so every populated area is visible (only empty areas stay blank).
+    purple, rural green, blended); darkness from 10 to 100,000 per square mile
+    on a log scale with most of the range between 1,000 and 30,000 (2026-12-25; was 10 to 30,000, evenly), starting at a
+    faint shade so every populated area is visible (only empty areas stay blank).
     Density, average age, education and income are also on the national screen (2026-12-22), by district, county or
     precinct; each state's file is read the first time one is picked. No number scale under the menu for density or
     income (user, 2026-12-22). Whole-state hovers and the statewide fill use each state's sums

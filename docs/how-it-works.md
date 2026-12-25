@@ -48,7 +48,7 @@
   stay exact.
 - **Race and ethnicity:** each group's share of the voting-age population (2020 Census). People reporting a minority
   race and white count in that minority, as the Justice Department counts for Voting Rights Act work. Only the
-  minority representation setting uses this data.
+  proportional racial representation setting uses this data.
 - Sources for each state are on the [sources page](./sources.html).
 
 ## Rules every map follows
@@ -165,7 +165,7 @@ Each fair setting also has a version that keeps counties whole (see below).
   - within a score gap of the best: 0.5 for Highly competitive, 0.1 for Proportional to votes, 0.25 for Symmetric
     random map, 0.02 for Most compact.
 
-## Proportional minority representation
+## Proportional racial representation
 
 Maps where each racial or ethnic group's share of the districts is as close as possible to its share of the state's
 adults. For the U.S. House, in every state with at least two seats.

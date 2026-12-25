@@ -546,8 +546,9 @@ setting and compactness level.
   gerrymanders at A- or better went from 127 to 177 of 1,440 (the new ones within a seat of the random median), F from
   609 to 568, fair maps at A- or better from 78 to 67 of 143 (mostly Highly competitive).
 
-## Proportional minority representation
+## Proportional racial representation
 
+- 2026-12-24 (user): the setting is called Proportional racial representation; it was Proportional minority representation.
 - 2026-12-21 (pilot: GA, NY, TX, CA U.S. House): each group's districts over half the voting-age population (Hispanic,
   Black, Asian, Native American, Pacific Islander, white) as close as possible to its share of the state's adults x
   seats. Overshoot penalized like shortfall (user: counting white voters too). Targets rounded to whole districts after

@@ -1364,6 +1364,7 @@ def assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov=None
     }
     out_dir.mkdir(parents=True, exist_ok=True)
     record_fallen(code, chamber, out_dir, levels, ctx, seats)
+    record_lost(code, chamber, out_dir, entries, plans, ctx, seats, profs, pc, split_cap, levels, fair_floor)
     # written to temporary files and renamed, so a reader never sees half a file or a mismatched pair
     tmp_bin, tmp_json = out_dir / f".optimized_{chamber}.bin.gz.tmp", out_dir / f".optimized_{chamber}.json.tmp"
     with gzip.open(tmp_bin, "wb", compresslevel=9) as f:
@@ -1428,6 +1429,67 @@ def record_fallen(code, chamber, out_dir, levels, ctx, seats):
     if added:
         np.savez_compressed(out_f, plans=np.asarray(plans_l, np.uint8).reshape(-1, len(ctx.dem)), keys=np.asarray(keys_l))
         print(f"[{chamber}] levels rose: {added} served maps fell below their level; listed for climbing back", flush=True)
+
+
+def record_lost(code, chamber, out_dir, entries, plans, ctx, seats, profs, pc, split_cap, levels, fair_floor):
+    """(user, 2026-12-24) A limit moved (a compactness level rose, or the county-split limit fell): every fair map and power
+    gerrymander whose best map no longer meets its setting's limit, and whose replacement scores lower, is listed in
+    data/build/<STATE>/lost_<chamber>.json; pipeline/search_lost.py searches just those settings again. (U.S. House seat
+    gerrymanders: record_fallen, the scheduler and refine.)"""
+    mf, bf = out_dir / f"optimized_{chamber}.json", out_dir / f"optimized_{chamber}.bin.gz"
+    if not mf.exists() or not bf.exists():
+        return
+    old = json.loads(mf.read_text())
+    if old.get("n_precincts") != len(ctx.dem) or old.get("seats") != seats:
+        return
+    with gzip.open(bf) as f:
+        old_plans = np.frombuffer(f.read(), dtype=old.get("dtype", "uint8")).reshape(len(old["plans"]), len(ctx.dem))
+    sup, sw = STATES[code]["chambers"][chamber].get("supermajority"), ctx.dem.sum() / ctx.tp.sum()
+
+    def best_maps(es, pls, lv):  # {setting: (map, its limit's place on the scale)}
+        out = {}
+        for e, pl in zip(es, pls):
+            if e.get("rank"):
+                continue
+            if e["kind"] in FAIR_KINDS:
+                out[(e["kind"],)] = pl
+            elif e["kind"] == "power":
+                row = (lv or {}).get("county" if e["county"] else "off", [])
+                if e.get("pp_floor") in row:
+                    out[("power", e["target"], bool(e["county"]), row.index(e["pp_floor"]))] = pl
+        return out
+
+    def score(key, pl):
+        s = np.bincount(pl, weights=ctx.dem, minlength=seats + 1)[1:] / np.maximum(np.bincount(pl, weights=ctx.tp, minlength=seats + 1)[1:], 1e-9)
+        if key[0] == "power":
+            import power
+            return power.seat_units(s, key[1], sup, pc["swing_range"])
+        return fair_value(key[0], s, sw, pc, fair_target(key[0], profs), plan=pl)
+
+    before = best_maps(old["plans"], old_plans, old.get("pp_floor_levels"))
+    after = best_maps(entries, plans, {"off": levels[False], "county": levels[True]})
+    lost = []
+    for key, pl in before.items():
+        if key not in after or np.array_equal(pl, after[key]):
+            continue
+        pl = pl.astype(np.int64)
+        m = plan_metrics([pl], seats, ctx)
+        county = key[2] if key[0] == "power" else key[0].endswith("_county")
+        floor = levels[county][key[3]] if key[0] == "power" else fair_floor.get(key[0], 0.0)
+        if m["pp_mean"][0] + 1e-9 >= floor and not (county and m["county_splits"][0] > split_cap):
+            continue  # (still allowed: replaced by a better map)
+        was, now = score(key, pl), score(key, after[key].astype(np.int64))
+        if now < was - 1e-6:
+            lost.append({"setting": list(key), "was": round(float(was), 3), "now": round(float(now), 3)})
+    if not lost:
+        return
+    f = BUILD_ROOT / code / f"lost_{chamber}.json"
+    have = {json.dumps(x["setting"]): x for x in (json.loads(f.read_text()) if f.exists() else [])}
+    for x in lost:
+        have.setdefault(json.dumps(x["setting"]), x)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(list(have.values())))
+    print(f"[{chamber}] a limit moved: {len(lost)} settings lost their map; listed for a new search (search_lost.py)", flush=True)
 
 
 def _valid(plan, g, seats, tol):
@@ -1554,14 +1616,21 @@ def report_submissions(code, chamber, plan_files, out_dir, n):
         print("SUBMISSION_RESULT " + json.dumps({"file": str(pf), "settings": used}), flush=True)
 
 
-def tidy_up(code, chamber, folder, out_dir, steps, tmp=None, margins=None, compact=False, power_only=False, seconds=None, only=None):
+def served_key(e, plan):
+    """A served map in its setting: the same key before and after a run means the setting kept its map."""
+    return (e["kind"], e.get("target"), e.get("margin"), e.get("county"), e.get("pp_floor"), plan_key(plan))
+
+
+def tidy_up(code, chamber, folder, out_dir, steps, tmp=None, margins=None, compact=False, power_only=False, seconds=None, only=None,
+            unchanged=None):
     """Re-polish every gerrymander in an optimized output under its own constraints with the tidy
     tie-breaker (safety of won seats, mean PP, PP of the least compact district; seats can't drop),
     pool the results with the folder's plans, select again and write to out_dir. compact=True: re-polish the most
     compact maps (plain and county-following) instead, e.g. after a change to the compactness measure; the
     gerrymanders' compactness levels are set from them at the merge. seconds: a quick search instead (user, 2026-12-24: 10 s per
     map after porting a rebuilt state's maps): each setting's own map, that long, with the regular search's weights. only: just these
-    settings, "target|margin|county 0/1", without a compactness level (user, 2026-12-24: the settings trade_check.py flags)."""
+    settings, "target|margin|county 0/1", without a compactness level (user, 2026-12-24: the settings trade_check.py flags).
+    unchanged: served_key of the maps to leave alone (user, 2026-12-24: county-limit reruns touch up only what changed)."""
     st = STATES[code]
     cfg = st["optimize"]
     tol = st["chambers"][chamber]["pop_tolerance"]
@@ -1583,6 +1652,8 @@ def tidy_up(code, chamber, folder, out_dir, steps, tmp=None, margins=None, compa
         steps = 10**6
     jobs, rows = [], []
     for i, e in enumerate(meta["plans"]):
+        if unchanged and served_key(e, sel[i]) in unchanged:
+            continue
         if compact:
             if e["kind"] in ("compact", "compact_county"):
                 obj = {"objective": "mander", "goal": "compact"}
@@ -1631,6 +1702,10 @@ def tidy_up(code, chamber, folder, out_dir, steps, tmp=None, margins=None, compa
                      "region_weight": cfg["county_region_weight"] if e["county"] else 0,
                      "start": sel[i].copy(), "max_steps": steps, "seed": 70000 + 100 * len(jobs)})
         rows.append((jid, i))
+    if unchanged is not None:
+        print(f"[{chamber}] final tidy-up: {len(jobs)} changed maps", flush=True)
+        if not jobs:
+            return
     res = run_all(jobs, f"{chamber}/{'compact maps' if compact else 'final'} tidy-up")
     tidied = sel.copy()
     for jid, i in rows:
@@ -1901,10 +1976,30 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
                 if e["kind"] == "gerrymander" and e["county"] and not e.get("rank") and e["pp_floor"] == 0:
                     county_start[(e["target"], e["margin"])] = arr[i].astype(np.int64)
         print(f"[{chamber}] county mode: {len(county_start)} searches start from the saved county-following gerrymanders", flush=True)
+    # county-limit reruns (--reuse-base --county-modes 1; user, 2026-12-24): a setting whose saved maps already win the most
+    # seats the votes allow (vote_bound) at every compactness level is not searched, and the final tidy-up below
+    # re-polishes only the maps this run changed
+    limit_rerun = reuse_base and keep_existing and not power_only and not only_base and not only_submissions \
+        and mf.exists() and [bool(c) for c in county_modes] == [True]
+    full, before = set(), None
+    if limit_rerun:
+        with gzip.open(web / f"optimized_{chamber}.bin.gz") as fh:
+            arr_b = np.frombuffer(fh.read(), dtype=np.uint8).reshape(len(mj["plans"]), p["n"])
+        before = {served_key(e, pl) for e, pl in zip(mj["plans"], arr_b)}
+        for t_, bounds in mj.get("vote_bound", {}).items():
+            for m_, top_ in bounds.items():
+                won = {e["pp_floor"]: e["wins"] for e in mj["plans"] if e["kind"] == "gerrymander" and e["county"]
+                       and not e.get("rank") and e["target"] == t_ and abs(e["margin"] - float(m_)) < 1e-9}
+                # (wins and bounds are saved to two decimals)
+                if set(levels[True]) <= set(won) and all(w >= top_ - 0.005 for w in won.values()):
+                    full.add((t_, float(m_)))
+        print(f"[{chamber}] {len(full)} county settings already at their seat ceiling, not searched", flush=True)
     jobs = []
     for target in (() if only_base else targets):
         for margin in [m for m in margins_for(cfg, seats) if only_margins is None or m in only_margins]:
             for county in county_modes:
+                if (target, float(margin)) in full:
+                    continue
                 obj = {"objective": "mander", "goal": "seats", "target": target, "margin": margin, **seat_weights}
                 if county:
                     obj.update(county_obj, max_splits=split_cap)
@@ -1951,6 +2046,17 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
                       and e["target"] == target and bool(e["county"]) == county and not e.get("rank")
                       and e["pp_floor"] == 0]
                 starts = on + ([best["compact_county"]] if county else list(partisan_starts[target]))
+                if os.environ.get("MANDER_FAIR_NEAR") in ("1", "only"):  # (search_lost.py: also the best map ever served, at any compactness)
+                    pw, over = np.asarray(p["pop"], float), (lambda sp: max(0, sp - split_cap) if county else 0)
+                    ever = [pl for pl in load_archive(code, chamber, p["n"]) if pl.min() >= 1 and pl.max() == seats and
+                            np.abs(np.bincount(pl, weights=pw, minlength=seats + 1)[1:] / (pw.sum() / seats) - 1).max() <= tol + 1e-9]
+                    spl = plan_metrics(ever, seats, ctx)["county_splits"] if ever else []
+                    val = [power.seat_units(np.bincount(pl, weights=ctx.dem, minlength=seats + 1)[1:] /
+                                            np.maximum(np.bincount(pl, weights=ctx.tp, minlength=seats + 1)[1:], 1e-9),
+                                            target, sup, cfg["proportional"]["swing_range"]) - over(sp) for pl, sp in zip(ever, spl)]
+                    top = next((ever[int(k)] for k in np.argsort(-np.asarray(val)) if _valid(ever[int(k)], g, seats, tol)), None) if ever else None
+                    if top is not None:
+                        starts = [top.astype(np.uint8)] + (starts if os.environ["MANDER_FAIR_NEAR"] == "1" else [])
                 for r, st_ in enumerate(starts):
                     jobs.append({**base, "id": f"power|{target}|{int(county)}#{r}", "objective": obj,
                                  "levels": levels[county], "region_weight": rw if county else 0,
@@ -2001,6 +2107,28 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
             scored.append((fair_value(kind, s_, dem_share, pc, tgt, plan=pl), j))
         scored.sort(reverse=True)
         return [pls[j] for _, j in scored[:k]]
+
+    def near_miss(kind, tgt):
+        """MANDER_FAIR_NEAR=1 (user, 2026-12-24: fair maps lost when a compactness minimum or county limit moved): the best
+        map ever served for `kind`, at any compactness; county version: each split over the limit costs one point.
+        The search starts there and climbs back to the limits (soft_floor). "only": a rescue, that one start and no other
+        (user, 2026-12-24: rescue old maps, don't search anew)."""
+        if os.environ.get("MANDER_FAIR_NEAR") not in ("1", "only") or kind.startswith("minority"):
+            return []
+        if "ever" not in _on_file:
+            pw = np.asarray(p["pop"], float)
+            tot = pw.sum() / seats
+            ok = [pl for pl in load_archive(code, chamber, p["n"]) if pl.min() >= 1 and pl.max() == seats
+                  and np.abs(np.bincount(pl, weights=pw, minlength=seats + 1)[1:] / tot - 1).max() <= tol + 1e-9]
+            _on_file["ever"] = (ok, plan_metrics(ok, seats, ctx)["county_splits"] if ok else [])
+        best_v, best_pl = -1e18, None
+        for pl, sp in zip(*_on_file["ever"]):
+            s_ = np.bincount(pl, weights=ctx.dem, minlength=seats + 1)[1:] / \
+                np.maximum(np.bincount(pl, weights=ctx.tp, minlength=seats + 1)[1:], 1e-9)
+            v = fair_value(kind, s_, dem_share, pc, tgt, plan=pl) - (max(0, sp - split_cap) if kind.endswith("_county") else 0)
+            if v > best_v and _valid(pl, g, seats, tol):
+                best_v, best_pl = v, pl
+        return [] if best_pl is None else [np.asarray(best_pl, dtype=np.int64)]
 
     def minority_starts(kind, tgt, floor, county, rand_vals):
         """Starts for the minority searches (user, 2026-12-22; the default since 2026-12-24): one pool -- the maps
@@ -2078,12 +2206,13 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
                 # for its score -- maps of other kinds may already hold the minority's seats the target asks for
                 # (Massachusetts: Republican gerrymanders), which a search from random maps rarely finds
                 near = on_file_closest(kind, typ_run, floor, split_cap if county else None, 2)
+                near = (near_miss(kind, typ_run) + near)[: max(1, base_restarts - 1)]
                 fstarts = near + ranked[: base_restarts - len(near)]
                 print(f"[{chamber}] {kind}: {len(near)} start(s) from maps on file", flush=True)
             else:
                 # every fair kind (user, 2026-12-10): also the 1-2 maps on file best for its score
                 near = on_file_closest(kind, typ_run, floor, split_cap if county else None, 2)
-                near = near[: max(1, base_restarts - 1)]
+                near = (near_miss(kind, typ_run) + near)[: max(1, base_restarts - 1)]
                 n_c = min((base_restarts + 1) // 2 if county else min(2, base_restarts), base_restarts - len(near))
                 cstart = best["compact_county"] if county else compact_start
                 # minority, plain (user, 2026-12-21): also the enacted map, which often holds majority districts already
@@ -2092,7 +2221,9 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
                 print(f"[{chamber}] {kind}: {len(near)} start(s) from maps on file", flush=True)
                 if kind.startswith("minority"):
                     fstarts = minority_starts(kind, typ_run, floor, county, vals)
-            for r in range(base_restarts):
+            if os.environ.get("MANDER_FAIR_NEAR") == "only" and near_miss(kind, typ_run):
+                fstarts = near_miss(kind, typ_run)
+            for r in range(min(base_restarts, len(fstarts))):
                 jobs.append({**base, **base_search, "id": f"{kind}#{r}", "objective": obj,
                              "region_weight": rw if county else 0, "start": fstarts[r], "seed": 9000 + 1000 * r + 100 * kf,
                              "hard_finish": True})
@@ -2188,7 +2319,7 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
 
     # ---------------- final tidy-up of every selected gerrymander (see tidy_up)
     if not only_base and not only_submissions:  # quick submission runs skip the full tidy-up
-        tidy_up(code, chamber, out_dir, out_dir, final_polish_steps, tmp=tmp, power_only=power_only)
+        tidy_up(code, chamber, out_dir, out_dir, final_polish_steps, tmp=tmp, power_only=power_only, unchanged=before)
     # chunk traces -> data/build/<STATE>/optimize_trace_<chamber>.jsonl (appended; one line per chunk)
     if True:
         dest = BUILD_ROOT / code / f"optimize_trace_{chamber}.jsonl"

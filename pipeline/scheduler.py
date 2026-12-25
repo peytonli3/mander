@@ -1473,9 +1473,7 @@ def main():
                 return
             round_once(code, ch, tries, rng, log, focus=set(a.focus.split(",")) if a.focus else None,
                        reach_boost=a.reach_boost, expected_boost=a.expected_boost)
-        r += 1
-        if subprocess.run(PY + ["pipeline/build_us.py"], cwd=ROOT, capture_output=True).returncode != 0:
-            log("build_us failed")
+        r += 1  # (no build_us.py here since 2026-12-24: a search changes no votes and no enacted map)
 
 
 if __name__ == "__main__":

@@ -156,6 +156,27 @@ def add_vap():
     print(f"added voting-age population to {path}; no demographics.json for: {missing or 'none'}")
 
 
+def tiles(code):
+    """The state's precinct shapes: its own folder's (a state rebuilt on trial has its own units), else the live build's."""
+    own = WEB / code / "tiles_precincts.geojsonl"
+    return own if own.exists() else ROOT / "data/build" / code / "tiles_precincts.geojsonl"
+
+
+def kept_house(built):
+    """{state: its features in house.geojson} for the states whose shapes, votes and enacted map haven't changed since it was
+    written: dissolving every state took ~40 minutes and 3 GB after every search round (2026-12-24)."""
+    f = OUT / "house.geojson"
+    if not f.exists():
+        return {}
+    t, by = f.stat().st_mtime, {}
+    for x in json.loads(f.read_text())["features"]:
+        by.setdefault(x["properties"]["state"], []).append(x)
+    # (the live build's shapes were used for every state until 2026-12-24: states with units of their own are made once more)
+    return {c: by[c] for c in built if c in by and all(
+        q.stat().st_mtime < t for q in (WEB / c / "precincts.json", WEB / c / "enacted.json", tiles(c)))
+        and len(by[c]) == len(set(json.loads((WEB / c / "enacted.json").read_text())["congress"]["district"]) - {0})}
+
+
 def house_districts(code):
     """Enacted U.S. House districts of a built state, dissolved from its precinct tiles."""
     p = json.loads((WEB / code / "precincts.json").read_text())
@@ -163,7 +184,7 @@ def house_districts(code):
     ch = enacted.get("congress")
     if ch is None:
         return None
-    g = gpd.read_file(ROOT / "data/build" / code / "tiles_precincts.geojsonl")
+    g = gpd.read_file(tiles(code))
     dist = np.array(ch["district"])
     g["district"] = dist[g["pid"].to_numpy()]
     g["geometry"] = g.geometry.make_valid().buffer(0)  # tile shapes have tiny self-intersections
@@ -229,8 +250,9 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     write(OUT / "states.geojson", {"type": "FeatureCollection", "features": feats})
     add_outlines()
-    parts = [d for d in (house_districts(c) for c in built) if d is not None]
-    hfeats = []
+    kept = kept_house(built)
+    parts = [d for d in (house_districts(c) for c in built if c not in kept) if d is not None]
+    hfeats = [x for c in kept for x in kept[c]]
     for d in parts:
         for _, r in d.iterrows():
             fid = int(st.loc[st["STUSPS"] == r["state"], "STATEFP"].iloc[0]) * 100 + int(r["district"])

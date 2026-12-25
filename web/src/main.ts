@@ -5,7 +5,7 @@ import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import { Protocol } from "pmtiles";
 import { EXPORT_FORMATS, type ExportFormat, exportPlan } from "./export";
 import "./style.css";
-import { DEM, DEM_BLUE, DEM_LETTER, IND_GOLD, DEM_WORD, LEGEND_MAX, presShareColorExpression, setOpponent, LEGEND_MIN, REP, encodeShift, legendGradientCss, marginShift, shareColor, shareColorExpression, swingColorExpression,
+import { DEM, TIED, DEM_BLUE, DEM_LETTER, IND_GOLD, DEM_WORD, LEGEND_MAX, presShareColorExpression, setOpponent, LEGEND_MIN, REP, encodeShift, legendGradientCss, marginShift, shareColor, shareColorExpression, swingColorExpression,
   } from "./colors";
 import { type Demographics, type Extra, type ExtraData, type Group, EXTRAS, extraCode, GROUP_LABELS, RURAL_HEX, URBAN_HEX, isPacked, loadExtra, LARGEST_COLORS, LARGEST_ORDER, SELECTABLE, largestCode, demoRow, districtShares, groupColorExpression, groupCount,
   groupShare, loadDemographics } from "./demographics";
@@ -15,7 +15,7 @@ import type { ElectionMeta, ElectionVotes, Precincts, StateData } from "./data";
 import { histogramSvg, loadEnsemble, percentileOfPlan, planAssignment, planAtPercentile } from "./ensemble";
 import type { Ensemble, EnsembleStats } from "./ensemble";
 import { speedUpFeatureState } from "./faststate";
-import { COARSE_ZOOM, DEFAULT_NAT, National } from "./national";
+import { precinctLineOpacity, COARSE_ZOOM, DEFAULT_NAT, National } from "./national";
 import { type GerryScore, gerryGrade, gerryParty, gerryScore } from "./gerryscore";
 import { type RankRanges, districtOrderSvg, orderPlans, rankRanges } from "./districtorder";
 import { marginHistogram } from "./marginhist";
@@ -23,7 +23,7 @@ import { type CountyPart, DistrictFocus, type FocusSpec } from "./focus";
 import type { NatSetting, NatYear, SeatRow } from "./national";
 import { COUNTY_KINDS, OPT_KINDS, POWER_MARGIN, choiceLabel, findPlan, findPlans, floorLevels, forgetOptimized, gerryEntry, loadOptimized, optAssignment } from "./optimized";
 import type { OptChoice, OptEntry, Optimized } from "./optimized";
-import { CUSHION, DEFAULT_TIDY, capped, compareKeys, landPartsByDistrict, evaluatePlan, gerryKey, makeContext, median, percentileOf, waterCrossings, winChance, winProb } from "./metrics";
+import { CUSHION, DEFAULT_TIDY, capped, compareKeys, landPartsByDistrict, evaluatePlan, isTied, gerryKey, makeContext, median, percentileOf, waterCrossings, winChance, winProb } from "./metrics";
 import type { GerryKey, PlanContext, PlanResult, TidyWeights } from "./metrics";
 import { COMPETITIVE_NEAR, COMPETITIVE_SEAT_WEIGHT, GROUP_COLS, type SymTarget, competitiveRaw, competitiveValue, minorityValue, proportionalValue, tidyParts, typicalRaw, typicalValue } from "./fairscore";
 import { DISTRICT_PALETTE, Drawing, UNASSIGNED_COLOR, adjacency, colorDistricts, decodePlan, encodePlan } from "./draw";
@@ -53,10 +53,12 @@ const gapDigits = (dem: number, rep: number, total: number) => {
 };
 /** Two-party margin from a Harris share, e.g. "D+3.2" / "R+0.45": 1 decimal, 2 under 1 point, 3 under 0.1;
  *  truncated, never rounded up. */
-const marginLabel = (share: number) => partyPts((2 * share - 1) * 100);
+const marginLabel = (share: number) => isTied(share) ? "Tied" : partyPts((2 * share - 1) * 100);
+const winnerColor = (share: number) => isTied(share) ? TIED : share > 0.5 ? DEM : REP;
 /** The same in the leading party's color, darker for safer seats and as heavy as the hover box's title. The map's scale
  *  from its 20-point shade (a tie) to its darkest (60 points and over): the paler shades can't be read as text on white. */
 const marginHtml = (share: number) => {
+  if (isTied(share)) return `<span style="color:${TIED};font-weight:600">Tied</span>`;
   const off = 0.1 + (Math.min(0.3, Math.abs(share - 0.5)) * 2) / 3;
   return `<span style="color:${shareColor(share >= 0.5 ? 0.5 + off : 0.5 - off)};font-weight:600">${marginLabel(share)}</span>`;
 };
@@ -170,7 +172,7 @@ let shownColor = new Int32Array(0); // feature-state "c" cache
 // (pieces: over every allowed connection; detached: over land only, so parts joined across water show apart)
 let pieceFocus: { d: number; kind: "pieces" | "detached" } | null = null;
 const PIECE_PALETTE = ["#d62728", "#1f77b4", "#2ca02c", "#ff7f0e", "#9467bd", "#17becf", "#e377c2", "#8c564b", "#bcbd22", "#000000"];
-const PIECE_BASE = 100, DIM_INDEX = 99; // feature-state "c" values used while focused
+let pieceIds: number[] = []; // precincts holding a piece number (feature state "pc") while focused
 let pieces: Int32Array = new Int32Array(0);
 let pendingPlan: { state: string; chamber: string; code: string } | null = null; // from a #plan= link
 // optimizing a drawn plan (Web Worker)
@@ -308,6 +310,10 @@ async function main() {
   map.addControl(new NavigationControl({ showCompass: false }), "top-right");
   if (import.meta.env.DEV) Object.assign(window, { __map: map });
   map.on("load", () => {
+    // about half as many place names zoomed in (user, 2026-12-25): wider empty space around each, bigger places first
+    for (const l of ["label_other", "label_village", "label_town", "label_city", "label_city_capital"]) {
+      if (map.getLayer(l)) map.setLayoutProperty(l, "text-padding", ["interpolate", ["linear"], ["zoom"], 8, 2, 10, 20, 11, 20, 12, 60, 14, 130]);
+    }
     addUsLayers();
     wireDrawMap();
     const want = new URLSearchParams(location.search).get("state")?.toUpperCase();
@@ -718,7 +724,7 @@ function natControls(): string {
       ${opt("proportional", "Proportional to votes", kindVal === "proportional")}
       ${opt("symmetric", "Symmetric random map", kindVal === "symmetric")}
       ${opt("competitive", "Highly competitive", kindVal === "competitive")}
-      ${opt("minority", "Proportional minority representation", kindVal === "minority")}
+      ${opt("minority", "Proportional racial representation", kindVal === "minority")}
       ${opt("compact", "Most compact", kindVal === "compact")}
       ${opt("fewest_splits", "Fewest county splits", kindVal === "fewest_splits")}
     </select>
@@ -786,6 +792,7 @@ function wireNatControls() {
 /** A closest-races row (user, 2026-12-22): light blue or red, palest at an even race and a little deeper toward a
  *  5-point margin, no gray. */
 function closeRowColor(share: number): string {
+  if (isTied(share)) return "#efefef";
   const t = Math.min(1, Math.abs(share - 0.5) * 2 * 100 / 5);
   const [a, b] = share >= 0.5 ? [[234, 242, 253], [200, 222, 248]] : [[253, 236, 236], [247, 204, 204]];
   return `rgb(${a.map((x, k) => Math.round(x + t * (b[k] - x))).join(",")})`;
@@ -796,9 +803,9 @@ function closestRaces(rows: SeatRow[]): string {
   const total = rows.length, need = Math.floor(total / 2) + 1;
   const sorted = [...rows].sort((a, b) => b.share - a.share);
   const tip = sorted[need - 1];
-  const dem = rows.filter((r) => r.share > 0.5 && r.share <= 0.55).sort((a, b) => a.share - b.share).slice(0, 10).reverse();
-  const rep = rows.filter((r) => r.share <= 0.5 && r.share >= 0.45).sort((a, b) => b.share - a.share).slice(0, 10);
-  const nd = rows.filter((r) => r.share > 0.5).length;
+  const dem = rows.filter((r) => r.share > 0.5 && r.share <= 0.55 && !isTied(r.share)).sort((a, b) => a.share - b.share).slice(0, 10).reverse();
+  const rep = rows.filter((r) => r.share <= 0.5 && r.share >= 0.45 && !isTied(r.share)).sort((a, b) => b.share - a.share).slice(0, 10);
+  const ties = rows.filter((r) => isTied(r.share)), nd = rows.filter((r) => r.share > 0.5 && !isTied(r.share)).length;
   const margin = marginLabel;
   const name = (r: SeatRow) => `${r.abbr}-${r.d ? r.d : "AL"}`;
   const row = (r: SeatRow) => `<button type="button" class="close-row" data-state="${r.abbr}" data-d="${r.d}" style="background:${closeRowColor(r.share)}"><span>${name(r)}${r === tip ? ' <span class="tip-tag">tipping point</span>' : ""}</span><span>${margin(r.share)}</span></button>`;
@@ -806,9 +813,10 @@ function closestRaces(rows: SeatRow[]): string {
     <h3>Closest races</h3>
     ${tip ? `<div class="muted close-tip">Tipping point: ${name(tip)} (${margin(tip.share)})</div>` : ""}
     ${dem.map(row).join("")}
-    <div class="close-divider">D ${nd} · R ${total - nd}</div>
+    ${ties.map(row).join("")}
+    <div class="close-divider">D ${nd} · R ${total - nd - ties.length}${ties.length ? ` · ${ties.length} tied` : ""}</div>
     ${rep.map(row).join("")}
-    ${!dem.length && !rep.length ? `<div class="muted">No seat within 5 points of 50%.</div>` : ""}
+    ${!dem.length && !rep.length && !ties.length ? `<div class="muted">No seat within 5 points of 50%.</div>` : ""}
   </div>`;
 }
 
@@ -828,7 +836,7 @@ function renderUsPanel() {
       swungRows(dem, rep, total) + `</div>` +
       seatBar("Electoral College", "270 to win", evd, evr, 270);
     let html = "";
-    const ns = nat ? nat.seats(swing) : { dem: 0, total: 0, notes: [] as string[], expDem: 0, shares: [] as number[], rows: [] as SeatRow[] };
+    const ns = nat ? nat.seats(swing) : { dem: 0, tied: 0, total: 0, notes: [] as string[], expDem: 0, shares: [] as number[], rows: [] as SeatRow[] };
     // at-large states not drawn from their own precincts (not built, or still loading): their one seat is the
     // statewide vote (D.C. has no voting seat)
     const drawn = new Set(nat ? nat.shownStates() : []);
@@ -836,22 +844,24 @@ function renderUsPanel() {
       if (houseSeats(p) !== 1 || p.abbr === "DC" || drawn.has(p.abbr)) continue;
       const s = swungShare(p.dem, p.rep);
       ns.total++;
-      if (s > 0.5) ns.dem++;
+      if (isTied(s)) ns.tied++;
+      else if (s > 0.5) ns.dem++;
       ns.expDem += winProb(s);
       ns.shares.push(s);
       ns.rows.push({ abbr: p.abbr, d: 0, share: s });
     }
     if (ns.total && usView === "house") {
       // as on a state's page: the two counts, expected seats under each, and the bar with the majority mark
-      const d = ns.dem, r = ns.total - ns.dem, dw = (d / ns.total) * 100;
-      html = `<div class="hero-row" role="img" aria-label="${d} Democratic and ${r} Republican seats of ${ns.total}">
+      const d = ns.dem, tied = ns.tied, r = ns.total - d - tied, dw = (d / ns.total) * 100, rw = (r / ns.total) * 100;
+      html = `<div class="hero-row" role="img" aria-label="${d} Democratic and ${r} Republican seats of ${ns.total}${tied ? `, ${tied} tied` : ""}">
           <div class="hero dem"><span class="hero-num" style="color:${DEM}">${d}</span><span class="hero-lbl">Democratic</span><span class="hero-exp">expected ${ns.expDem.toFixed(1)}</span></div>
-          <div class="hero-mid"></div>
+          <div class="hero-mid">${tied ? `<b style="color:${TIED}">${tied} tied</b>` : ""}</div>
           <div class="hero rep"><span class="hero-num" style="color:${REP}">${r}</span><span class="hero-lbl">Republican</span><span class="hero-exp">expected ${(ns.total - ns.expDem).toFixed(1)}</span></div>
         </div>
         <div class="seat-bar hero-bar">
           ${d ? `<span style="width:${dw}%;background:${DEM}"></span>` : ""}
-          ${r ? `<span style="width:${100 - dw}%;background:${REP}"></span>` : ""}
+          ${tied ? `<span style="width:${100 - dw - rw}%;background:${TIED}"></span>` : ""}
+          ${r ? `<span style="width:${rw}%;background:${REP}"></span>` : ""}
           <i class="majority" style="left:50%"></i>
         </div>` +
         marginHistogram(ns.shares) + closestRaces(ns.rows);
@@ -934,7 +944,7 @@ function buildUsButtons() {
   }
 }
 
-const STATE_LAYERS = ["precinct-fill", "hover-fill", "precinct-lines", "district-casing", "district-lines", "state-outline", "water-links", "water-links-hover", "precinct-hover"];
+const STATE_LAYERS = ["precinct-fill", "piece-fill", "hover-fill", "precinct-lines", "district-casing", "district-lines", "state-outline", "water-links", "water-links-hover", "precinct-hover"];
 
 function removeStateLayers() {
   ++viewGen; // stop pending retries for the state being left
@@ -959,7 +969,7 @@ function removeStateLayers() {
   for (const id of STATE_LAYERS) if (map.getLayer(id)) map.removeLayer(id);
   if (map.getSource(SRC)) map.removeSource(SRC);
   if (map.getSource("links")) map.removeSource("links");
-  highlighted = []; hoverPid = null; litKey = ""; litPids = [];
+  highlighted = []; hoverPid = null; litKey = ""; litPids = []; pieceFocus = null; pieceIds = [];
   districtEdges = new Map();
   ensemble = null; optimized = null; result = null;
   STATE = "";
@@ -1491,6 +1501,12 @@ function addLayers() {
       paint: { "fill-color": shareColorExpression("v") as never, "fill-opacity": 0.82 },
     },
     {
+      // a district's pieces, each in its own color, the rest gray (see applyPieceFocus): always there, off at opacity 0
+      id: "piece-fill", type: "fill", source: SRC, "source-layer": "precincts",
+      paint: { "fill-color": ["match", ["coalesce", ["feature-state", "pc"], -1], ...PIECE_PALETTE.flatMap((c, i) => [i, c]), "#e4e4e4"] as never,
+        "fill-opacity": 0, "fill-opacity-transition": { duration: 30, delay: 0 } } as never,
+    },
+    {
       // hover highlight: a light wash over the hovered district (or precinct)
       id: "hover-fill", type: "fill", source: SRC, "source-layer": "precincts",
       paint: { "fill-color": "#ffffff", "fill-opacity": ["case", ["boolean", ["feature-state", "lit"], false], 0.3, 0] },
@@ -1612,6 +1628,7 @@ function focusPartRows(c: CountyPart): string {
 
 function setView(v: View) {
   if (optWorkers && v !== view) finishOptimizing(null); // switching chamber stops the optimizer
+  if (pieceFocus && v !== view) setPieceFocus(null);
   view = v;
   for (const b of document.querySelectorAll<HTMLButtonElement>("#view-buttons button")) {
     b.setAttribute("aria-checked", String(b.dataset.view === v));
@@ -1973,8 +1990,8 @@ function describeOpt(e: OptEntry): string {
     case "fewest_splits":
       return "fewest county splits found, then most compact";
     case "minority":
-      return "each racial or ethnic group's majority districts (over half the voting-age population) as close as " +
-        "possible to its share of the state's adults times the seats, with compactness of at least " +
+      return "each racial or ethnic group's share of the districts (a district counts mostly toward its largest group) as " +
+        "close as possible to its share of the state's adults, with compactness of at least " +
         `${(e.pp_floor ?? 0).toFixed(3)} required`;
   }
 }
@@ -2176,7 +2193,7 @@ function renderServedNote() {
   }
 }
 
-/** Majority districts per group and each group's proportional target (states with the minority representation setting;
+/** Majority districts per group and each group's proportional target (states with the proportional racial representation setting;
  *  user, 2026-12-21): for every map shown, enacted and random included. */
 function renderGroupLine(seats: number) {
   const el = $("group-line");
@@ -2214,26 +2231,27 @@ function renderSeatHero(seats: number) {
     $("seat-hero").innerHTML = "";
     return;
   }
-  const d = result.demSeats;
-  let r = seats - d;
+  const d = result.demSeats, tied = result.tied;
+  let r = seats - d - tied;
   if (drawing) { // districts with no votes yet don't count for either party
     r = 0;
-    for (let k = 1; k <= seats; k++) if (result.votes[k] > 0 && !(result.share[k] > 0.5)) r++;
+    for (let k = 1; k <= seats; k++) if (result.votes[k] > 0 && result.share[k] < 0.5 && !isTied(result.share[k])) r++;
   }
   // expected seats: each district's win chance at the shown swing, summed
   let expD = 0, nv = 0;
   for (let k = 1; k <= seats; k++) if (result.votes[k] > 0) { expD += winProb(result.share[k]); nv++; }
   const expR = nv - expD;
-  const dw = (d / seats) * 100;
+  const dw = (d / seats) * 100, tw = (tied / seats) * 100;
   $("seat-hero").innerHTML = `
-    <div class="hero-row" role="img" aria-label="${d} ${DEM_WORD} and ${r} Republican seats of ${seats}">
+    <div class="hero-row" role="img" aria-label="${d} ${DEM_WORD} and ${r} Republican seats of ${seats}${tied ? `, ${tied} tied` : ""}">
       <div class="hero dem"><span class="hero-num" style="color:${DEM}">${d}</span><span class="hero-lbl">${DEM_WORD}</span><span class="hero-exp">expected ${expD.toFixed(1)}</span></div>
-      <div class="hero-mid">of ${seats} seats</div>
+      <div class="hero-mid">of ${seats} seats${tied ? ` · <b style="color:${TIED}">${tied} tied</b>` : ""}</div>
       <div class="hero rep"><span class="hero-num" style="color:${REP}">${r}</span><span class="hero-lbl">Republican</span><span class="hero-exp">expected ${expR.toFixed(1)}</span></div>
     </div>
     <div class="seat-bar hero-bar">
       ${d ? `<span style="width:${dw}%;background:${DEM}"></span>` : ""}
-      ${r ? `<span style="width:${100 - dw}%;background:${REP}"></span>` : ""}
+      ${tied ? `<span style="width:${tw}%;background:${TIED}"></span>` : ""}
+      ${r ? `<span style="width:${100 - dw - tw}%;background:${REP}"></span>` : ""}
       <i class="majority" style="left:50%"></i>
     </div>
     ` +
@@ -2456,7 +2474,7 @@ function electionSeats(sE0: Float64Array): number[] {
     // (precincts without votes have no share -- NaN -- and are skipped: NaN x 0 would void the district's sum)
     for (let i = 0; i < n; i++) if (tp[i] > 0) { d[a[i]] += sE0[i] * tp[i]; t[a[i]] += tp[i]; }
     let w = 0;
-    for (let x = 1; x <= seats; x++) if (t[x] > 0 && d[x] / t[x] > 0.5) w++;
+    for (let x = 1; x <= seats; x++) if (t[x] > 0 && d[x] / t[x] > 0.5 && !isTied(d[x] / t[x])) w++;
     out.push(w);
   }
   electionSeatsCache = { key, seats: out };
@@ -2696,8 +2714,7 @@ function setHoverPrecinct(pid: number | null) {
 // ------------------------------------------------------------------ drawing mode
 
 const drawFill = () => ["match", ["coalesce", ["feature-state", "c"], -1],
-  ...DISTRICT_PALETTE.flatMap((c, i) => [i, c]), DIM_INDEX, "#e4e4e4",
-  ...PIECE_PALETTE.flatMap((c, i) => [PIECE_BASE + i, c]), UNASSIGNED_COLOR] as never;
+  ...DISTRICT_PALETTE.flatMap((c, i) => [i, c]), UNASSIGNED_COLOR] as never;
 
 /** May a district holding both ends of graph edge k rely on it? Not through a precinct's separate land piece, and
  *  a water link only if every precinct it passes over is in the same district (as the pipeline's rule). */
@@ -2844,18 +2861,18 @@ function applyPrecinctLines() {
   const all = view === "precincts" || drawing;
   const lit = ["boolean", ["feature-state", "lit"], false];
   map.setPaintProperty("precinct-lines", "line-opacity", (all
-    ? ["interpolate", ["linear"], ["zoom"], 6, 0, 9, 0.6]
+    ? precinctLineOpacity(!drawing)
     : ["interpolate", ["linear"], ["zoom"], 5, ["case", lit, 0.35, 0], 9, ["case", lit, 0.7, 0]]) as never);
 }
 
 function applyDrawStyle() {
   applyPrecinctLines();
   if (!map?.getLayer("precinct-fill")) return;
-  const districtColors = drawing && (colorBy === "district" || pieceFocus !== null);
+  const districtColors = drawing && colorBy === "district";
   for (const id of ["water-links", "water-links-hover"]) if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", drawing ? "visible" : "none");
   map.setPaintProperty("precinct-fill", "fill-color", districtColors ? drawFill()
     : (swingFrom ? swingColorExpression("v", DEM_LETTER === "I") : colorGroup ? groupColorExpression("v", colorGroup) : shareColorExpression("v")) as never);
-  map.setPaintProperty("precinct-fill", "fill-opacity", districtColors ? 0.78 : 0.82);
+  applyPieceFocus();
   // by precinct: each precinct has its own color, so districts show only by their borders -- make those bold
   // (white casing, thicker dark line) and the precinct lines fainter
   const byPrecinct = drawing && colorBy === "precinct";
@@ -2874,15 +2891,38 @@ function applyDrawStyle() {
   if (drawing) applyDrawColors();
 }
 
+/** The focused district's pieces, each in its own color (piece-fill), or the usual colors back. As the district view's
+ *  layers (focus.ts, 2026-12-22; user, 2026-12-24): only that district's precincts get a state, and the layers switch
+ *  with plain opacities, instead of a new color on every precinct in the state. */
+function applyPieceFocus() {
+  if (!map?.getLayer("piece-fill")) return;
+  const dr = drawing ? drawings.get(view) : undefined, on = !!(pieceFocus && dr), was = pieceIds;
+  const state = (id: number, pc: number) => map.setFeatureState({ source: SRC, sourceLayer: "precincts", id }, { pc });
+  const lab = on ? districtPieces(dr!.assign, pieceFocus!.d, pieceFocus!.kind === "detached") : null;
+  for (const i of was) if (!lab || lab[i] < 0) state(i, -1);
+  pieceIds = [];
+  if (lab) for (let i = 0; i < lab.length; i++) if (lab[i] >= 0) { pieceIds.push(i); state(i, lab[i] % PIECE_PALETTE.length); }
+  map.setPaintProperty("piece-fill", "fill-opacity", on ? 0.78 : 0);
+  map.setPaintProperty("precinct-fill", "fill-opacity-transition", { duration: on || was.length ? 30 : 300, delay: 0 } as never);
+  map.setPaintProperty("precinct-fill", "fill-opacity", on ? 0 : drawing && colorBy === "district" ? 0.78 : 0.82);
+}
+
+/** Turn a district's piece view on or off: the map's layers and the table's marked cell, nothing recomputed. */
+function setPieceFocus(f: typeof pieceFocus) {
+  pieceFocus = f;
+  applyPieceFocus();
+  for (const td of document.querySelectorAll<HTMLElement>("#draw-table td[data-focus]")) {
+    td.classList.toggle("focused", !!f && Number(td.closest<HTMLElement>("tr[data-d]")!.dataset.d) === f.d);
+  }
+}
+
 /** District colors (neighbors differ) -> feature-state "c" on every precinct that changed color. */
 function applyDrawColors() {
   const dr = drawings.get(view);
   if (!dr || !map?.getSource(SRC)) return;
   distColors = colorDistricts(dr.assign, dr.seats, data, distColors.length ? distColors : undefined);
-  const lab = pieceFocus ? districtPieces(dr.assign, pieceFocus.d, pieceFocus.kind === "detached") : null;
   for (let i = 0; i < dr.assign.length; i++) {
-    const c = lab ? (lab[i] >= 0 ? PIECE_BASE + (lab[i] % PIECE_PALETTE.length) : DIM_INDEX)
-      : dr.assign[i] ? distColors[dr.assign[i]] : -1;
+    const c = dr.assign[i] ? distColors[dr.assign[i]] : -1;
     if (c !== shownColor[i]) {
       shownColor[i] = c;
       map.setFeatureState({ source: SRC, sourceLayer: "precincts", id: i }, { c });
@@ -2901,7 +2941,7 @@ function renderDrawPanel() {
   // a focused warning that is fixed (the district is whole again) ends the focus
   if (pieceFocus && (pieceFocus.d > n || (pieceFocus.kind === "pieces" ? pieces[pieceFocus.d] <= 1 : !detached[pieceFocus.d]))) {
     pieceFocus = null;
-    applyDrawStyle();
+    applyPieceFocus();
   }
   const total = dr.pop.reduce((a, b) => a + b, 0);
   const ideal = total / n;
@@ -2924,7 +2964,7 @@ function renderDrawPanel() {
       <td><span class="sw" style="background:${swatch(k)}"></span>${k}</td>
       <td>${int(dr.pop[k])}</td>
       <td class="${devBad ? "warn" : ""}">${empty ? "" : signedPct(dev)}</td>
-      <td style="color:${Number.isNaN(sh) ? "inherit" : sh > 0.5 ? DEM : REP}">${Number.isNaN(sh) ? "" : marginLabel(sh)}</td>
+      <td style="color:${Number.isNaN(sh) ? "inherit" : winnerColor(sh)}">${Number.isNaN(sh) ? "" : marginLabel(sh)}</td>
       <td>${empty ? "" : pp[k].toFixed(3)}</td>
       <td class="${empty ? "empty" : split ? "warn" : "detached"}${pieceFocus?.d === k ? " focused" : ""}"${split || detached[k] ? ` data-focus="${split ? "pieces" : "detached"}" role="button" tabindex="0"` : ""} title="${split ? "Not contiguous. Click to show its pieces, each in its own color" : crosses ? `Relies on a water connection that crosses one district ${crosses} relies on: two districts can't both depend on crossing water connections` : detached[k] ? "Parts not connected over land (joined only across water, by a bridge or a ferry). Click to show them, each in its own color" : ""}">${warn}</td></tr>`);
   }
@@ -2997,7 +3037,7 @@ function renderDrawChip() {
   const tol = ensemble?.stats.pop_tolerance ?? (view === "congress" ? 0.01 : 0.05);
   chip.innerHTML = `<span><span class="sw" style="background:${DISTRICT_PALETTE[distColors[selDistrict] ?? 0]}"></span><b>District ${selDistrict}</b></span>` +
     `<span>${int(s.pop)} <span class="${Math.abs(s.dev) > tol ? "warn" : "muted"}">${s.count ? signedPct(s.dev) : "empty"}</span></span>` +
-    (Number.isNaN(s.share) ? "" : `<span style="color:${s.share > 0.5 ? DEM : REP}"><b>${marginLabel(s.share)}</b></span>`) +
+    (Number.isNaN(s.share) ? "" : `<span style="color:${winnerColor(s.share)}"><b>${marginLabel(s.share)}</b></span>`) +
     (s.pieces > 1 ? `<span class="warn">⚠ ${s.pieces} pieces</span>` : "") +
     `<span class="muted">right-click: pick · [ ]: cycle</span>`;
 }
@@ -3067,6 +3107,7 @@ function afterDrawChange() {
   scheduleSave();
   refreshPlan();
   applyDrawColors();
+  if (pieceFocus) applyPieceFocus();
   setHighlight(selDistrict ? districtEdges.get(selDistrict) ?? [] : []);
 }
 
@@ -3093,6 +3134,11 @@ function paintAt(x: number, y: number) {
     const c = selDistrict ? (distColors[selDistrict] ?? 0) : -1;
     shownColor[i] = c;
     map.setFeatureState({ source: SRC, sourceLayer: "precincts", id: i }, { c });
+    if (pieceFocus) { // (its pieces are counted again when the stroke ends)
+      const mine = pieceFocus.d === selDistrict;
+      map.setFeatureState({ source: SRC, sourceLayer: "precincts", id: i }, { pc: mine ? 0 : -1 });
+      if (mine) pieceIds.push(i);
+    }
     for (const k of incident[i]) {
       const cut = dr.assign[bA[k]] !== dr.assign[bB[k]];
       if (cut !== Boolean(edgeCut[k])) {
@@ -3458,9 +3504,7 @@ function wireDraw() {
     if (cell) {
       const d = Number(cell.closest<HTMLElement>("tr[data-d]")!.dataset.d);
       const kind = cell.dataset.focus as "pieces" | "detached";
-      pieceFocus = pieceFocus && pieceFocus.d === d && pieceFocus.kind === kind ? null : { d, kind }; // click again: off
-      applyDrawStyle();
-      renderDrawPanel();
+      setPieceFocus(pieceFocus && pieceFocus.d === d && pieceFocus.kind === kind ? null : { d, kind }); // click again: off
       return;
     }
     const row = (e.target as HTMLElement).closest<HTMLElement>("tr[data-d]");
@@ -3469,7 +3513,7 @@ function wireDraw() {
   window.addEventListener("keydown", (e) => {
     if (!drawing || (e.target as HTMLElement).closest("input, textarea")) return;
     const k = e.key.toLowerCase();
-    if (e.key === "Escape" && pieceFocus) { pieceFocus = null; applyDrawStyle(); renderDrawPanel(); return; }
+    if (e.key === "Escape" && pieceFocus) { setPieceFocus(null); return; }
     if ((e.ctrlKey || e.metaKey) && k === "z") { e.preventDefault(); undoRedo(e.shiftKey); }
     else if ((e.ctrlKey || e.metaKey) && k === "y") { e.preventDefault(); undoRedo(true); }
     else if ((e.key === "[" || e.key === "]") && drawings.has(view)) {
@@ -3691,7 +3735,7 @@ const num = (x: number, d: number) => (x < -0.5 * 10 ** -d ? "−" : "") + Math.
 function generalRows(cols: EvalCol[], county: boolean, compact: boolean): EvalRow[] {
   const seats = data.enacted[view]?.seats ?? optimized!.meta.seats;
   const r = cols.map((c) => evaluatePlan(ctx, c.assign, seats, shares0));
-  const rows: EvalRow[] = [{ label: "Seats (D–R)", cells: r.map((x) => `${x.demSeats}–${seats - x.demSeats}`) }];
+  const rows: EvalRow[] = [{ label: "Seats (D–R)", cells: r.map((x) => `${x.demSeats}–${seats - x.demSeats - x.tied}${x.tied ? ` (${x.tied} tied)` : ""}`) }];
   if (compact) rows.push({ label: "Compactness", cells: r.map((x) => `${compactPct(x.ppMean, county)}%`), nums: r.map((x) => x.ppMean), better: 1,
     hint: "0% = the least compact 5% of random maps, 100% = the most compact map known" });
   return rows;

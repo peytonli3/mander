@@ -94,7 +94,7 @@ export const OPT_KINDS: [OptKind | "gerry_rep" | "gerry_dem", string][] = [
   ["competitive", "Highly competitive"], // (the Average random map was dropped, 2026-12-12)
   ["compact", "Most compact"], // (the county toggle picks the county-following version)
   ["fewest_splits", "Fewest county splits"], // (user, 2026-12-18: its own map; it sets the county-split limit)
-  ["minority", "Proportional minority representation"], // (user, 2026-12-21; every state since 2026-12-24)
+  ["minority", "Proportional racial representation"], // (user, 2026-12-21; every state since 2026-12-24)
 ];
 
 const cache = new Map<string, Promise<Optimized | null>>();
@@ -171,7 +171,7 @@ export function choiceLabel(c: OptChoice): string {
     case "compact_county":
     case "fewest_splits":
     case "minority": {
-      const name = { proportional: "proportional to votes", competitive: "competitive", typical: "average random map", symmetric: "symmetric random map", compact: "most compact", compact_county: "most compact, counties", fewest_splits: "fewest county splits", minority: "proportional minority representation" }[c.kind];
+      const name = { proportional: "proportional to votes", competitive: "competitive", typical: "average random map", symmetric: "symmetric random map", compact: "most compact", compact_county: "most compact, counties", fewest_splits: "fewest county splits", minority: "proportional racial representation" }[c.kind];
       const counties = COUNTY_KINDS.has(c.kind) && c.county ? ", counties" : "";
       return `${name}${counties}${c.alt ? ` (alternative ${c.alt + 1})` : ""}`;
     }

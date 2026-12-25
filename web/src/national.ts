@@ -5,7 +5,7 @@ import { dataUrl, getJSON, swingShares } from "./data";
 import { encodeShift, marginShift, shareColorExpression, swingColorExpression } from "./colors";
 import { type Demographics, type Group, EXTRAS, LARGEST_ORDER, demoRow, loadExtra, groupColorExpression, groupCount, groupShare, largestCode, loadDemographics } from "./demographics";
 import { findPlans, floorLevels, forgetOptimized, loadOptimized, optAssignment } from "./optimized";
-import { winProb } from "./metrics";
+import { isTied, winProb } from "./metrics";
 import type { Optimized } from "./optimized";
 
 export interface NatSetting {
@@ -143,6 +143,11 @@ function pick(st: StateNat, s: NatSetting): { assign: ArrayLike<number> | null; 
   return { assign: null, note: "no map for this party" };
 }
 
+/** Precinct lines by zoom: only close up on the maps to look at (user, 2026-12-25: they washed out areas of many small
+ *  precincts); from farther out in draw mode, where precincts are painted. */
+export const precinctLineOpacity = (closeUp: boolean) =>
+  closeUp ? ["interpolate", ["linear"], ["zoom"], 10, 0, 13, 0.6] : ["interpolate", ["linear"], ["zoom"], 6, 0, 9, 0.6];
+
 export class National {
   private map: MLMap;
   private shown = false;
@@ -188,7 +193,7 @@ export class National {
       // precinct lines, faint and only when zoomed in, as inside a state
       { id: `${src}-plines`, type: "line", source: src, "source-layer": "precincts",
         paint: { "line-color": "#ffffff", "line-width": 0.5,
-          "line-opacity": ["interpolate", ["linear"], ["zoom"], 6, 0, 9, 0.6] as never } },
+          "line-opacity": precinctLineOpacity(true) as never } },
       { id: `${src}-lines`, type: "line", source: src, "source-layer": "edges",
         layout: { "line-join": "round", "line-cap": "round" },
         paint: { "line-color": "#111111",
@@ -503,8 +508,8 @@ export class National {
   }
 
   /** Democratic and total seats of the shown plans after the swing, and states shown with a fallback. */
-  seats(swing: number): { dem: number; total: number; notes: string[]; expDem: number; shares: number[]; rows: SeatRow[] } {
-    let dem = 0, total = 0, expDem = 0;
+  seats(swing: number): { dem: number; tied: number; total: number; notes: string[]; expDem: number; shares: number[]; rows: SeatRow[] } {
+    let dem = 0, tied = 0, total = 0, expDem = 0;
     const shares: number[] = [];
     const rows: SeatRow[] = [];
     const notes: string[] = [];
@@ -521,13 +526,14 @@ export class National {
         if (t[k] <= 0) continue;
         total++;
         const v = d[k] / t[k];
-        if (v > 0.5) dem++;
+        if (isTied(v)) tied++;
+        else if (v > 0.5) dem++;
         expDem += winProb(v);
         shares.push(v);
         rows.push({ abbr: st.abbr, d: st.seats < 2 ? 0 : k, share: v });
       }
     }
-    return { dem, total, notes, expDem, shares, rows };
+    return { dem, tied, total, notes, expDem, shares, rows };
   }
 
   /** What a precinct belongs to in the current view: its votes (the shown year) and its two-party share after the swing. */
