@@ -26,7 +26,7 @@ export default defineConfig(({ command }) => ({
   base: "./",
   plugins: [siteData()],
   define: { __DATA_V__: JSON.stringify(command === "build" ? dataVersions(DATA) : null) },
-  server: { fs: { allow: [ROOT] } }, // the methodology page reads docs/how-it-works.md
+  server: { fs: { allow: [ROOT] } }, // the text pages read docs/pages/*.md
   build: {
     copyPublicDir: false, // (siteData copies what is needed)
     chunkSizeWarningLimit: 1500, // (the map library)
