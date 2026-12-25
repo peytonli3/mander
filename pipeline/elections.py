@@ -105,16 +105,17 @@ def to_blocks(blocks, prec, votes, key):
 
 def write(code, eid, meta, per_block, n):
     web = WEB_ROOT / code
-    agg = per_block.groupby("pid")[["dem", "rep", "total"]].sum().reindex(range(n), fill_value=0.0)
+    cols = [c for c in ("dem", "rep", "third", "total") if c in per_block]
+    agg = per_block.groupby("pid")[cols].sum().reindex(range(n), fill_value=0.0)
     data = {"id": eid, **meta}
-    for c in ("dem", "rep", "total"):
+    for c in cols:
         data[c] = [int(x) for x in largest_remainder(agg[c].values, round(agg[c].sum()))]
     if not sum(data["dem"]) + sum(data["rep"]):  # (no results for this state in the source: write nothing)
         raise SystemExit(f"{code} {eid}: no votes found in the source for this state; nothing written")
     (web / f"election_{eid}.json").write_text(json.dumps(data, separators=(",", ":")))
     idx_path = web / "elections.json"
     idx = json.loads(idx_path.read_text()) if idx_path.exists() else []
-    idx = [e for e in idx if e["id"] != eid] + [{"id": eid, **{k: meta[k] for k in ("label", "dem_name", "rep_name", "dem_party") if k in meta},
+    idx = [e for e in idx if e["id"] != eid] + [{"id": eid, **{k: meta[k] for k in ("label", "dem_name", "rep_name", "dem_party", "third") if k in meta},
                                                   "file": f"election_{eid}.json"}]
     idx_path.write_text(json.dumps(sorted(idx, key=lambda e: e["id"]), indent=1))
     d, r = sum(data["dem"]), sum(data["rep"])
@@ -123,42 +124,6 @@ def write(code, eid, meta, per_block, n):
 
 
 # ---------------------------------------------------------------- per-race loaders
-
-def nc_sen2026():
-    """NC State Board of Elections certified precinct results (results_pct_20261103), precinct polygons in force
-    for the 2026 general election (SBE_PRECINCTS_20260824). 34 counties report early votes (and some mail and
-    provisional ballots) by early-voting site, not by precinct: those pools are allocated within the county."""
-    raw = ROOT / "data/raw/NC/2026"
-    df = pd.read_csv(raw / "results_pct_20261103.txt", sep="\t", dtype=str)
-    df = df[df["Contest Name"] == "US SENATE"].copy()
-    df["v"] = df["Total Votes"].astype(int)
-    df["party"] = df["Choice Party"].map(lambda p: p if p in ("DEM", "REP") else "OTH")
-    df["real"] = df["Real Precinct"].str.strip() == "Y"
-    wide = df.pivot_table(index=["County", "Precinct", "real"], columns="party", values="v", aggfunc="sum",
-                          fill_value=0).reset_index()
-    pct = wide[wide.real].copy()
-    pct[["aD", "aR", "aO"]] = 0
-    pools = wide[~wide.real]
-    for county, g in pools.groupby("County"):
-        m = (pct.County == county).values
-        d, r, o = allocate(*(pct.loc[m, c].values.astype(float) for c in ("DEM", "REP", "OTH")),
-                           int(g.DEM.sum()), int(g.REP.sum()), int(g.OTH.sum()))
-        pct.loc[m, "aD"] += d
-        pct.loc[m, "aR"] += r
-        pct.loc[m, "aO"] += o
-    pct["key"] = pct.County + "|" + pct.Precinct
-    votes = pd.DataFrame({"key": pct.key, "dem": pct.DEM + pct.aD, "rep": pct.REP + pct.aR,
-                          "total": pct.DEM + pct.REP + pct.OTH + pct.aD + pct.aR + pct.aO})
-    assert votes.dem.sum() == wide.DEM.sum() and votes.rep.sum() == wide.REP.sum()
-    prec = gpd.read_file(f"zip://{raw / 'SBE_PRECINCTS_20260824.zip'}", engine="pyogrio")
-    prec["key"] = prec.county_nam.str.upper() + "|" + prec.prec_id
-    pooled = int(pools[["DEM", "REP", "OTH"]].sum().sum())
-    meta = {"label": "U.S. Senate 2026", "dem_name": "Cooper", "rep_name": "Whatley",
-            "note": f"NC State Board of Elections precinct results; {pooled:,} votes reported by early-voting site "
-                    "or countywide were allocated to precincts (estimate)",
-            "source": "https://s3.amazonaws.com/dl.ncsbe.gov/ENRS/2026_11_03/results_pct_20261103.zip"}
-    return votes, prec, "key", meta
-
 
 def ma_sen2026():
     """Massachusetts Secretary of the Commonwealth precinct results (electionstats.state.ma.us, election 173531).
@@ -376,7 +341,8 @@ def rdh2026(code, office):
     """2026 U.S. Senate (office "USS") or governor ("GOV") results from the Redistricting Data Hub (user, 2026-12-18):
     "<State> 2026 General Election Results Disaggregated to the 2020 Block", saved as
     data/raw/<STATE>/rdh/<st>_2026_gen_2020_blocks.zip. The Democrat against the Republican; where no Democrat ran, the
-    independent with the most votes in the Democrat's place (dem_party "I"). Candidate names from the file's README."""
+    independent with the most votes in the Democrat's place (dem_party "I"). Where an independent beat the Democrat (Montana's
+    Senate race; user, 2026-12-25), the same, and the Democrat is the race's third candidate ("third"). Candidate names from the file's README."""
     import re
     import zipfile
     f = ROOT / "data/raw" / code / "rdh" / f"{code.lower()}_2026_gen_2020_blocks.zip"
@@ -392,9 +358,11 @@ def rdh2026(code, office):
     tot = df[cols].sum()
     rep = [c for c in cols if c[6] == "R"]
     dem = [c for c in cols if c[6] == "D"]
-    ind = not dem
+    best_ind = sorted([c for c in cols if c[6] == "I"], key=lambda c: -tot[c])[:1]
+    ind = bool(best_ind) and (not dem or tot[best_ind[0]] > max(tot[c] for c in dem))
+    third = max(dem, key=lambda c: tot[c]) if ind and dem else None
     if ind:
-        dem = sorted([c for c in cols if c[6] == "I"], key=lambda c: -tot[c])[:1]
+        dem = best_ind
     if not rep or not dem:
         raise SystemExit(f"{code} {office}: no two main candidates among {cols}")
     rep, dem = max(rep, key=lambda c: tot[c]), max(dem, key=lambda c: tot[c])
@@ -420,10 +388,13 @@ def rdh2026(code, office):
             "source": "https://redistrictingdatahub.org/"}
     if ind:
         meta["dem_party"] = "I"
+    if third:
+        per["third"] = j[third].astype(float)
+        meta["third"] = {"name": name(third), "party": "D"}
     return per, meta
 
 
-LOADERS = {("NC", "sen2026"): nc_sen2026, ("MA", "sen2026"): ma_sen2026, ("ME", "sen2026"): me_sen2026}
+LOADERS = {("MA", "sen2026"): ma_sen2026, ("ME", "sen2026"): me_sen2026}
 
 
 def main():

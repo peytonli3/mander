@@ -7,12 +7,13 @@ import home from "../content/home.md?raw";
 import sources from "../content/sources.md?raw";
 import terms from "../content/terms.md?raw";
 import methodology from "../../docs/how-it-works.md?raw";
+import { LOGO, SITE } from "./brand";
 import { drawCharts } from "./charts";
+import { drawHome } from "./home";
 import { render } from "./markdown";
 import { DATA_QS } from "./data";
 import "./doc.css";
 
-const SITE = "Mandle";
 const PAGES: Record<string, { text: string; link: string; label: string }> = {
   home: { text: home, link: "./", label: "Home" },
   maps: { text: "", link: "./map.html", label: "Maps" },
@@ -28,13 +29,14 @@ const keep = (l: string) => (DATA_QS ? `${l}${l.includes("?") ? "&" : "?"}${DATA
 const nav = Object.entries(PAGES).filter(([k]) => k !== "home" && k !== "terms").map(([k, p]) =>
   `<a href="${keep(p.link)}"${k === page ? ' aria-current="page"' : ""}>${p.label}</a>`).join("");
 document.body.insertAdjacentHTML("afterbegin",
-  `<header id="site"><a class="name" href="${keep("./")}">${SITE}</a><nav aria-label="Pages">${nav}</nav></header>`);
+  `<header id="site"><a class="name" href="${keep("./")}">${LOGO}${SITE}</a><nav aria-label="Pages">${nav}</nav></header>`);
 const doc = document.getElementById("doc")!;
 doc.innerHTML = render(PAGES[page].text);
 // a paragraph holding only a link to the maps is shown as a button
 for (const a of doc.querySelectorAll<HTMLAnchorElement>('p > a[href="./map.html"]:only-child')) {
   if (a.parentElement!.textContent === a.textContent) a.className = "button";
 }
+if (page === "home") drawHome(doc);
 doc.insertAdjacentHTML("afterend", `<footer id="site-foot"><a href="./terms.html">Terms of use</a></footer>`);
 void drawCharts(doc);
 if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();

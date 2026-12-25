@@ -571,7 +571,7 @@ def add_existing(cands, folder, chamber, n, prov=None):
 FAIR_KINDS = ("competitive", "competitive_county", "proportional", "proportional_county", "symmetric", "symmetric_county",
               "minority", "minority_county")
 
-# Proportional minority representation (user, 2026-12-21; U.S. House, states with "minority": True in states.py): minus
+# Proportional minority representation (user, 2026-12-21; statehouses too since 2026-12-25; states with "minority": True in states.py): minus
 # the sum over groups of |the group's credit - its share of the state's adults x seats|; a district's credit per group is
 # its share of the voting-age population cubed, over the sum of the cubes across groups (each district adds up to 1;
 # 51-49 and 49-47-4 score alike, a 70% district counts 0.93). (Before, same day: majority districts on a curve 0.2
@@ -584,7 +584,7 @@ _MINORITY = {}
 
 
 def minority_on(code, chamber):
-    return chamber == "congress" and bool(STATES[code].get("minority")) and (WEB_ROOT / code / "demographics.json").exists()
+    return bool(STATES[code].get("minority")) and STATES[code]["chambers"][chamber]["seats"] > 1 and (WEB_ROOT / code / "demographics.json").exists()
 
 
 def minority_profile(code, chamber, seats):

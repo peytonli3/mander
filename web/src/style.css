@@ -29,6 +29,13 @@ html, body { margin: 0; height: 100%; }
 
 #map { flex: 1; min-width: 0; }
 
+/* the site's name, a link to the main page; stays in place while the panel scrolls */
+#brand { position: sticky; top: -16px; z-index: 5; display: flex; justify-content: space-between; margin: -16px -18px 12px; padding: 10px 18px;
+  background: var(--surface); border-bottom: 1px solid var(--line); color: var(--ink); text-decoration: none; font-weight: 600; }
+#brand .logo { width: 16px; height: 16px; margin-right: 7px; vertical-align: -3px; }
+#brand .go { font-weight: 400; color: var(--ink-2); }
+#brand:hover .go { color: var(--ink); text-decoration: underline; }
+
 h1 { font-size: 20px; margin: 0 0 2px; }
 h2 {
   font-size: 12px;
@@ -101,6 +108,7 @@ input[type="range"] { width: 100%; accent-color: var(--ink); }
 .gs-ref { font-size: 12px; color: var(--ink-2); }
 .gs-num { font-size: 34px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; white-space: nowrap; }
 .gs-of { font-size: 11px; color: var(--ink-3); margin-left: -4px; white-space: nowrap; line-height: 1.25; }
+.gs-few { align-self: center; line-height: 1.15; }
 .gs-ref .gs-num { font-size: 12px; letter-spacing: 0; }
 .hero-row { display: flex; align-items: flex-end; justify-content: space-between; }
 .hero { display: flex; flex-direction: column; line-height: 1; }
@@ -217,8 +225,8 @@ footer a { color: inherit; }
 #draw-chip .warn { color: #b3261e; font-weight: 600; }
 #draw-chip .muted { color: var(--ink-2); }
 .seg button[hidden] { display: none; }
-#before-buttons { margin-bottom: 12px; }
-#before-buttons[hidden] { display: none; }
+#before-menu { font: inherit; padding: 4px 6px; margin-bottom: 12px; width: 100%; }
+#before-menu[hidden] { display: none; }
 #draw-table td.detached { color: #a15c00; }
 #draw-table td[data-focus] { cursor: pointer; text-decoration: underline dotted; }
 #draw-table td[data-focus]:hover { text-decoration: underline; }
@@ -242,7 +250,6 @@ footer a { color: inherit; }
 #user-maps[hidden] { display: none; }
 .notice-box .beat { margin: 2px 0 8px 0; padding-left: 16px; color: var(--ink-2); font-size: 12.5px; }
 
-.hero-exp { display: block; font-size: 11px; color: var(--ink-2); margin-top: 2px; }
 
 .nat-controls { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
 .nat-controls select { font: inherit; font-size: 13px; padding: 3px 4px; }
@@ -335,7 +342,8 @@ footer a { color: inherit; }
 /* Draw tab: Evaluate popup (user, 2026-12-22) */
 .eval-modal { width: min(760px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow: auto; }
 .eval-pick { display: flex; gap: 8px; margin-bottom: 8px; }
-.eval-pick select { font: inherit; padding: 4px 6px; }
+.eval-pick select { font: inherit; padding: 4px 6px; flex: 1; min-width: 0; }
+#draw-eval { width: 100%; }
 .eval-table { width: 100%; border-collapse: collapse; margin-top: 6px; font-variant-numeric: tabular-nums; }
 .eval-table th, .eval-table td { padding: 4px 6px; border-bottom: 1px solid var(--line); text-align: right; }
 .eval-table th:first-child, .eval-table td:first-child { text-align: left; }

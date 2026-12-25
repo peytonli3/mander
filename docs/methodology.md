@@ -367,7 +367,7 @@ check (`pipeline/parity.py`) confirms all three give the same scores.
   weighted Voronoi starts, then scheduler rounds (mostly from random plans at first), a full polish and population
   equalizing.
 
-## Power gerrymanders (trial: NC Senate and House)
+## Power gerrymanders
 
 *2026-12-14 (user):* a state legislature gerrymander aims at power, not a seat count: a +15 majority that almost
 surely holds is worth more than a supermajority by half a point. In trial, chambers with a supermajority set
@@ -527,7 +527,8 @@ setting and compactness level.
   is, with percentiles among the random plans.
 - People reporting a minority race and white count in that minority, the Justice Department's rule for Voting Rights
   Act work. Voting-age population, not citizen voting-age population.
-- None of the maps use it: the optimizer, the random plans and the ranking ignore race. The counts describe a map;
+- Only the Proportional racial representation setting uses it (since 2026-12-21); every other map, the random plans and the
+  other rankings ignore race. The counts describe a map;
   they say nothing about what the Voting Rights Act requires in a state.
 
 ## Gerrymander grade
@@ -545,6 +546,10 @@ setting and compactness level.
   map with four seats at R+2 to R+9, ready to flip together, had an A+ (now C+). On 15 states' U.S. House maps,
   gerrymanders at A- or better went from 127 to 177 of 1,440 (the new ones within a seat of the random median), F from
   609 to 568, fair maps at A- or better from 78 to 67 of 143 (mostly Highly competitive).
+- 2026-12-25 (user): the points for few competitive districts are also multiplied by how far short of the random maps'
+  median the map falls (was rarity alone). Random maps of large chambers sit close together, so 42 competitive districts
+  against a typical 48 (Connecticut House) cost 9 of the 10 points, A+ to B; now 1 point. Enacted statehouse grades
+  lowered by this part: 28 of 89, from 48; U.S. House: 7 of 44, as before. North Carolina's 2022 court map: B to A-.
 
 ## Proportional racial representation
 
@@ -597,7 +602,40 @@ setting and compactness level.
   evened out on paper at the same combined vote. Ignoring counties 1 of 440 settings could gain over 0.1 of a seat, keeping counties
   mostly whole 93; 52 of these get a 5-minute search each.
 
+- 2026-12-25 (user): statehouses too, for consistency; same score and starts, every chamber with optimized maps. Georgia
+  Senate test: gap 85.7 enacted, 126.7 random median, 47.5 found (54.7 keeping counties whole).
+
+## Upkeep of saved maps
+
+- 2026-12-24 (user), when a limit moves (compactness level or county limit): each setting whose map drops out is listed
+  (optimize.record_lost) and gets its old map back with the smallest changes that fit, then a polish (search_lost.py). A
+  full search only where that fails.
+- 2026-12-24 (user), county-limit reruns skip every setting already at its seat ceiling: at every compactness level the map
+  has the most seats the votes allow (vote_bound, within 0.005 of a seat), so no search can add one.
+- 2026-12-25, after precincts are split along another map, measured compactness shifts by up to 0.2%, which can drop a map
+  just under its level. A few border precincts of the old map are moved first (data/trial/_logs/nudge_maps.py; one precinct
+  was enough in Maryland), then the searches above. Alabama, Maryland and Virginia ended with no setting below its
+  earlier seats.
+- Exact ties: a district tied to the vote counts for neither party and is shown as tied (2026-12-24).
+
+## Earlier and unused U.S. House maps
+
+- 2026-12-25 (user): the "Before mid-decade redistricting" button in a state became a menu of every U.S. House map
+  adopted since 2021, unused ones marked struck down or rejected (states.py OTHER_MAPS, finish_state.py --other). Precincts
+  are split along each map's lines, so its districts are exact. Saved maps are unchanged: a new piece takes the district
+  of the precinct it came from. The national map keeps its single "Before mid-decade redistricting" choice.
+
 ## Display only
+
+- 2026-12-25 (user): the trial build, with every state legislature, became the main site.
+- 2026-12-25 (user): national numbers on the text pages count all 435 U.S. House seats, one-district states included (429 before).
+- 2026-12-25 (user): in Precincts view, a click shows a circle per precinct sized by its margin in votes, over thin precinct lines.
+- 2026-12-25 (user): Montana's 2026 Senate race shows three candidates (Bodnar, independent; Alme, Republican; Bankhead,
+  Democrat). Races with an independent opponent are labeled I instead of D, the swing slider included.
+- 2026-12-25 (user): "Symmetric random map" is now called "Symmetric", since no such map is drawn.
+- 2026-12-25 (user), population density colors: steps by density class (10, 1,000, 10,000 and 100,000 people per square
+  mile), so towns, suburbs and cities are told apart; one log scale before. Precinct lines fade out when zoomed out in
+  every View-mode precinct map; the Draw tab keeps them.
 
 - District lines run through inland lakes (split between the precincts on their shores by nearest shore) so the
   map looks like official ones. The Great Lakes and the largest lakes (Champlain, Pontchartrain, Winnebago, the

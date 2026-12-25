@@ -11,7 +11,7 @@
 //                area = sum of precinct areas; perimeter = shared lengths of edges crossing
 //                district lines + outer-boundary lengths
 //   expectedSeats  Dem seats counted on the seat curve, Phi((share - 0.5) / EXPECTED_SPREAD) per district
-import { TRIAL, type StateData } from "./data";
+import type { StateData } from "./data";
 
 export const COMPETITIVE_LO = 0.45;
 export const COMPETITIVE_HI = 0.55;
@@ -244,8 +244,8 @@ export const EXPECTED_SPREAD = 0.002; // seat curve width: 0.2 points of two-par
 /** In reach (margin < 0) keeps a wider 2-point curve (pipeline/metrics.py REACH_SPREAD). */
 export const REACH_SPREAD = 0.02;
 /** A district's chance to win at the shown swing ("expected" seats, the gerrymander grade): the same 2-point curve
- *  (user, 2026-12-17; trial first, 1.7 points on the live site). */
-export const WIN_PROB_SPREAD = TRIAL ? REACH_SPREAD : 0.017;
+ *  (user, 2026-12-17). */
+export const WIN_PROB_SPREAD = REACH_SPREAD;
 export function winProb(demShare: number): number {
   return normCdf((demShare - 0.5) / WIN_PROB_SPREAD);
 }

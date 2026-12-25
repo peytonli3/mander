@@ -4,7 +4,7 @@ web/content/*.md against it.
 
     .venv/bin/python pipeline/site_findings.py
 
-Covers the states with two or more districts. "Best" = the best map the site has, not a proven maximum.
+Totals cover all 435 seats (user, 2026-12-25): the six one-district states count the same on every map. "Best" = the best map the site has, not a proven maximum.
 """
 import gzip
 import json
@@ -90,6 +90,29 @@ def main():
             examples[st] = {"name": p.get("name"), "seats": K, "enacted": int((es > 0.5).sum()), "plan": en["plan"],
                             "vote": round(float(dem.sum() / (dem.sum() + rep.sum())), 4), "maps": len(r_seats),
                             "counts": {str(k): int((r_seats == k).sum()) for k in range(lo, hi + 1)}}
+    single = 0  # the one-district states: the same seat on every map
+    for d in sorted(WEB.glob("??")):
+        if d.name in ("US", "DC") or (d / "optimized_congress.json").exists():
+            continue
+        p = json.loads((d / "precincts.json").read_text())
+        s = sum(p["dem"]) / (sum(p["dem"]) + sum(p["rep"]))
+        t, top, is_close = ("dem" if s > 0.5 else "rep"), max(s, 1 - s), int(0.45 <= s <= 0.55)
+        single += 1
+        tot["seats"] += 1
+        for k in ("enacted_d", "random_d"):
+            tot[k] += int(s > 0.5)
+        for k in ("enacted_close", "random_close", "competitive_close"):
+            tot[k] += is_close
+        for k in fair:
+            fair[k] += int(s > 0.5)
+        for x in best.values():
+            x[t] += 1
+        for mg, x in margin.items():
+            x[t] += int(top > 0.5 + int(mg) / 200)
+        won[t]["own"].append(top)
+        won["rep" if t == "dem" else "dem"]["other"].append(top)
+        won_random[t] += [top] * 50  # (as many copies as sampled random maps)
+    assert tot["seats"] == 435, f"{tot['seats']} seats, {single} one-district states"
     avg = lambda v: round(100 * float(np.mean(v)), 1)  # noqa: E731
     out = {"generated": time.strftime("%Y-%m-%d"), "states": states,
            **{k: (round(v, 1) if isinstance(v, float) else v) for k, v in tot.items()}, "fair": fair, "best": best,

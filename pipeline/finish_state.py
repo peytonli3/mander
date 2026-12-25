@@ -2,11 +2,11 @@
 links, lines, tiles and every saved map rewritten once at the end (user, 2026-12-15: "streamline fills and splits so that no
 redundant work is done"; the checks are a step of their own, after everything: pipeline/check_state.py).
 
-    .venv/bin/python pipeline/finish_state.py FL --dir STAGE --archive STAGE/_archive --subs STAGE/_submissions [--before congress]
+    .venv/bin/python pipeline/finish_state.py FL --dir STAGE --archive STAGE/_archive --subs STAGE/_submissions [--before congress | --other ID]
 
 Shapes, in this order:
  1. Specks (parts without area, under HAIR) are dropped from every unit, before anything can grow them.
- 2. --before / --plan CHAMBER: units the pre-redraw (or enacted) map's lines cut are split along them (add_plan.py's rules).
+ 2. --before / --plan CHAMBER, --other ID (states.py OTHER_MAPS: one more U.S. House map of the decade): units the pre-redraw (or enacted) map's lines cut are split along them (add_plan.py's rules).
  3. Gaps: every hole in the state's shape is split among the units around it by equal distance. Open stay: a hole over
     OPEN_AREA and wider than OPEN_WIDTH, and a hole wider than OPEN_WIDTH that is part of a body of water passing both
     limits (USGS NHD: the mouth of Tampa Bay, cut off by precincts that cross the bay; user, 2026-12-15).
@@ -30,7 +30,7 @@ from collections import defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from states import BEFORE_REDRAW, STATES  # noqa: E402  (first: the memory cap)
+from states import BEFORE_REDRAW, OTHER_MAPS, STATES, earlier_maps  # noqa: E402  (first: the memory cap)
 
 import geopandas as gpd  # noqa: E402
 import networkx as nx  # noqa: E402
@@ -326,7 +326,7 @@ class State:
         miss = self.unit < 0
         self.unit[miss] = t.nearest(self.pts[miss])  # (a point on a border or outside every shape)
         self.E = json.loads((self.d / "enacted.json").read_text())
-        self.plans = np.array([e["district"] for c in self.E.values() for e in (c, c.get("before") or {}) if e.get("district")])
+        self.plans = np.array([e["district"] for ch, c in self.E.items() for e in (c, *(x[1] for x in earlier_maps(code, ch, c))) if e.get("district")])
 
     def root(self, x):
         while x >= self.n0:
@@ -715,7 +715,7 @@ def split_counts(values, S, weights):
     return v
 
 
-def main(code, d, arch=None, subs=None, before=None, plan=None):
+def main(code, d, arch=None, subs=None, before=None, plan=None, other=None):
     d = Path(d)
     S = State(code, d)
     n0, P = S.n0, S.P
@@ -734,6 +734,11 @@ def main(code, d, arch=None, subs=None, before=None, plan=None):
     if before or plan:
         c = {**STATES[code]["chambers"][before or plan], "chamber": before or plan, **(BEFORE_REDRAW[code] if before else {})}
         entry = plan_cuts(S, c, f"{code} {before or plan}")
+        about = {"label": c["label"], "seats": c["seats"]}
+    if other:
+        o = next(x for x in OTHER_MAPS[code] if x["id"] == other)
+        entry = {**{k: o[k] for k in ("id", "label", "note")}, **plan_cuts(S, {**STATES[code]["chambers"]["congress"], "chamber": "congress", **o}, f"{code} {o['label']}")}
+    new_name = f"earlier {before}" if before else f"other congress {other}" if other else plan  # (the map added now: cut and joined as "new")
     g_cut = S.geom.copy()
     # 3 gaps
     water = Water(code, S.crs)
@@ -748,8 +753,8 @@ def main(code, d, arch=None, subs=None, before=None, plan=None):
     moved, marea, fresh, trimmed = 0, 0.0, 0, {}
     maps = {}  # every enacted map: (district of each block, {unit: district})
     for ch, e in S.E.items():
-        for nm, w_, c_ in ((ch, e, {}), (f"earlier {ch}", e.get("before") or {}, BEFORE_REDRAW.get(code, {}))):
-            if w_.get("district") and ch in STATES[code]["chambers"] and not (entry and ch == (before or plan) and (nm == ch) == bool(plan)):
+        for nm, w_, c_ in ((ch, e, {}), *earlier_maps(code, ch, e)):
+            if w_.get("district") and ch in STATES[code]["chambers"] and not (entry and nm == new_name):
                 maps[nm] = (plan_blocks(S, {**STATES[code]["chambers"][ch], "chamber": ch, **c_}), {i: int(x) for i, x in enumerate(w_["district"])})
     if entry:
         maps["new"] = (S.bl.district.values, {**{i: int(x) for i, x in enumerate(entry["district"])}, **{k_: int(v) for k_, v in S.new_district.items()}})
@@ -780,7 +785,9 @@ def main(code, d, arch=None, subs=None, before=None, plan=None):
     edges, nt, lines, files, changed, deg0, deg1, stats = rebuild_graph(S, g_cut, g_fill, split_counts(P["pop"], S, {i: float(start_blocks[i]) for i in range(n0)}))
     say(f"{len(changed)} units changed, {n - n0} new; {nt} borders, {len(edges) - nt} links, {len(files['lake_borders.json']['pairs'])} "
         f"lines without a link; {stats}")
-    if n == n0 and not changed and not given and len(edges) == len(json.loads((d / "graph.json").read_text())):
+    # (a plan's whole precinct can move to another district without any cut: Lancaster ward 6, 2026-12-25)
+    relabeled = bool(plan) and any(maps["new"][1][x] > 0 and maps["new"][1][x] != y for x, y in enumerate(S.E.get(plan, {}).get("district") or [0] * n0))
+    if n == n0 and not changed and not given and not relabeled and len(edges) == len(json.loads((d / "graph.json").read_text())):
         say("nothing to do")
         return
     # ---- unit data
@@ -833,8 +840,8 @@ def main(code, d, arch=None, subs=None, before=None, plan=None):
     for dist in (v for _, v in maps.values()):
         for x in range(n0, n):
             dist.setdefault(x, dist[par[x - n0]])
-    for ch, c in S.E.items():
-        for nm, e in ((ch, c), (f"earlier {ch}", c.get("before") or {})):
+    for ch, v in S.E.items():
+        for nm, e in ((ch, v), *(x[:2] for x in earlier_maps(code, ch, v))):
             if e.get("district"):
                 e["district"] = [maps[nm][1][x] for x in range(n)] if nm in maps else ext(e["district"]).tolist()
     if entry:
@@ -846,8 +853,11 @@ def main(code, d, arch=None, subs=None, before=None, plan=None):
         entry = {**entry, "district": dist.tolist()}
         if before:
             S.E[before]["before"] = entry
+        elif other:
+            order = [x["id"] for x in OTHER_MAPS[code]]
+            S.E["congress"]["others"] = sorted([x for x in S.E["congress"].get("others") or [] if x["id"] != other] + [entry], key=lambda x: order.index(x["id"]))
         else:
-            S.E[plan] = {"label": c["label"], "seats": c["seats"], **entry, **({"before": S.E[plan]["before"]} if S.E.get(plan, {}).get("before") else {})}
+            S.E[plan] = {**about, **entry, **{k: S.E[plan][k] for k in ("before", "others") if S.E.get(plan, {}).get(k)}}
     (d / "enacted.json").write_text(json.dumps(S.E))
     if n > n0:
         extend_maps(S, d, Path(arch) if arch else None, Path(subs) if subs else None, n0, n, ext, w)
@@ -938,5 +948,8 @@ if __name__ == "__main__":
     ap.add_argument("--subs", type=Path, help="the submissions beside it")
     ap.add_argument("--before", help="add this chamber's pre-redraw map (states.py BEFORE_REDRAW)")
     ap.add_argument("--plan", help="add this chamber's enacted map (states.py chambers)")
+    ap.add_argument("--other", help="add another U.S. House map of the decade (its id in states.py OTHER_MAPS)")
     a = ap.parse_args()
-    main(a.state, a.dir, a.archive, a.subs, a.before, a.plan)
+    if sum(map(bool, (a.before, a.plan, a.other))) > 1:
+        ap.error("one map at a time")
+    main(a.state, a.dir, a.archive, a.subs, a.before, a.plan, a.other)

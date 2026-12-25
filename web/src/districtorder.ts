@@ -1,7 +1,7 @@
 // Districts in order (user, 2026-12-15; replaced the winning-margin histogram on state pages): the shown map's districts
 // from most Republican to most Democratic, over the middle 90% of the random maps at each rank. After the ordered
 // box plots of Herschlag et al., "Quantifying Gerrymandering in North Carolina" (arXiv 1801.03783).
-import { DEM, REP, TIED, shareColor } from "./colors";
+import { DEM, DEM_LETTER, DEM_WORD, REP, TIED, shareColor } from "./colors";
 import { isTied } from "./metrics";
 import { type Ensemble, planAssignment } from "./ensemble";
 import { gerryBase } from "./gerryscore";
@@ -94,7 +94,7 @@ export function districtOrderSvg(shares: number[], ranges: RankRanges | null): s
     if (g < lo - 1e-9 || g > hi + 1e-9) continue;
     const half = Math.abs(g - 0.5) < 1e-9;
     out.push(`<line x1="${left}" x2="${W}" y1="${y(g)}" y2="${y(g)}" stroke="${half ? "var(--ink-2)" : "var(--line)"}"/>` +
-      `<text x="${left - 5}" y="${y(g) + 3.5}" text-anchor="end">${half ? "Even" : `${g > 0.5 ? "D" : "R"}+${Math.round(Math.abs(2 * g - 1) * 100)}`}</text>`);
+      `<text x="${left - 5}" y="${y(g) + 3.5}" text-anchor="end">${half ? "Even" : `${g > 0.5 ? DEM_LETTER : "R"}+${Math.round(Math.abs(2 * g - 1) * 100)}`}</text>`);
   }
   if (rg) {
     const w = step > 6 ? Math.min(16, step * 0.72) : step + 0.3; // (many districts: the bars join into a band)
@@ -107,7 +107,7 @@ export function districtOrderSvg(shares: number[], ranges: RankRanges | null): s
   ds.forEach((c, r) => out.push(`<rect class="hit" x="${left + r * step}" y="0" width="${step}" height="${H}" fill="transparent" data-d="${c.d}" data-r="${r}"/>`));
   const tied = ds.filter((c) => isTied(c.s)).length, dem = ds.filter((c) => c.s > 0.5 && !isTied(c.s)).length;
   return `<div class="do">
-    <svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Districts from most Republican to most Democratic: ${ds.length - dem - tied} Republican, ${dem} Democratic${tied ? `, ${tied} tied` : ""}">${out.join("")}</svg>
-    <div class="mh-axis"><span>Most Republican</span><span>Most Democratic</span></div>
+    <svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Districts from most Republican to most ${DEM_WORD}: ${ds.length - dem - tied} Republican, ${dem} ${DEM_WORD}${tied ? `, ${tied} tied` : ""}">${out.join("")}</svg>
+    <div class="mh-axis"><span>Most Republican</span><span>Most ${DEM_WORD}</span></div>
   </div>`;
 }

@@ -1,4 +1,4 @@
-// Who drew each enacted map (user, 2026-12-17; trial first): the side with the final say, not whoever sketched it.
+// Who drew each enacted map (user, 2026-12-17): the side with the final say, not whoever sketched it.
 // A map left out here shows no label: one-seat states.
 // Sources: Loyola Law School's All About Redistricting (each state's page), the Brennan Center (which party controlled the
 // 2021-22 U.S. House maps) and NCSL (party control of legislatures, February 2021).
@@ -21,10 +21,12 @@ const R = "Passed by the Republican legislature", D = "Passed by the Democratic 
 const RG = `${R} and signed by the Republican governor.`, DG = `${D} and signed by the Democratic governor.`;
 
 // "ST/chamber"; "ST/leg": every statehouse chamber without its own entry; "ST/before": the U.S. House map used in 2024
+// where the state has redrawn it since; "ST/<id>": the decade's other U.S. House maps (states.py OTHER_MAPS)
 const MAKERS: Record<string, MapMaker> = {
   "AK/leg": leg("I", "2022", "Redistricting Board", "2023-05-15", "Drawn by a five-member board of three Republicans and two members without a party."),
   "AL/congress": m("R", `${R} in 2023. A federal court replaced it for 2024; the Supreme Court let it be used in 2026 while the case continues.`,
     "2023 congressional plan (the legislature's map, back in use in 2026)", "2023"),
+  "AL/2021": m("R", `${RG} A federal court later replaced it under the Voting Rights Act.`),
   "AL/before": m("C", "Drawn by a federal court's special master after the court rejected the legislature's maps."),
   "AL/leg": leg("R", "2021", "SB 1 and HB 2", "2021-11-04", RG),
   "AR/congress": cong("R", "2021", "HB 1982 and SB 743", "2021-10-13", `${R}; it became law without the Republican governor's signature.`),
@@ -45,6 +47,7 @@ const MAKERS: Record<string, MapMaker> = {
     "2022 congressional plan (SB 2-C)", "2022-04-22"),
   "FL/leg": m("R", `${R} and approved by the state supreme court.`),
   "GA/congress": cong("R", "2023", "SB 3EX", "2023-12-08", `${RG} It replaced their 2021 map, which a federal court had struck down.`),
+  "GA/2021": m("R", `${RG} A federal court struck it down in 2023 under the Voting Rights Act.`),
   "GA/leg": leg("R", "2023", "SB 1EX and HB 1EX", "2023-12-08", `${RG} They replaced the 2021 maps, which a federal court had struck down.`),
   "HI/congress": m("B", "Adopted by a nine-member commission of political appointees."),
   "HI/leg": m("B", "Adopted by a nine-member commission of political appointees."),
@@ -55,6 +58,7 @@ const MAKERS: Record<string, MapMaker> = {
   "IL/congress": cong("D", "2021", "HB 1291", "2021-11-23", DG),
   "IL/leg": leg("D", "2021", "SB 927", "2021-09-24", DG),
   "IN/congress": cong("R", "2021", "HB 1581", "2021-10-04", RG),
+  "IN/2025": m("R", "Passed by the Republican state House; the Republican state Senate voted it down."),
   "IN/leg": leg("R", "2021", "HB 1581", "2021-10-04", RG),
   "KS/congress": cong("R", "2022", "SB 355", "2022-02-09", `${R} over the Democratic governor's veto.`),
   "KS/leg": leg("R", "2022", "SB 563", "2022-04-15", `${R}, signed by the Democratic governor and approved by the state supreme court.`),
@@ -62,11 +66,13 @@ const MAKERS: Record<string, MapMaker> = {
   "KY/senate": leg("R", "2022", "SB 2", "2022-01-21", `${R}; it became law without the Democratic governor's signature.`),
   "KY/house": leg("R", "2022", "HB 2", "2022-01-20", `${R} over the Democratic governor's veto.`),
   "LA/congress": m("R", `${RG} It replaced the 2024 map, which the Supreme Court had struck down.`, undefined, "2026-05-29"),
+  "LA/2022": m("R", `${R} over the Democratic governor's veto. A court struck it down under the Voting Rights Act.`),
   "LA/before": m("R", `${RG} A court had struck down their 2022 map under the Voting Rights Act.`, undefined, "2024-01-22"),
   "LA/leg": leg("R", "2022", "SB 1 and HB 14", "2022-03-09", `${R}; they became law without the Democratic governor's signature.`),
   "MA/congress": m("D", `${D}, which had enough votes to override a veto, and signed by the Republican governor.`),
   "MA/leg": m("D", `${D}, which had enough votes to override a veto, and signed by the Republican governor.`),
   "MD/congress": cong("D", "2022", "SB 1012", "2022-04-04", `${D} after a court struck down its first map as a partisan gerrymander, and signed by the Republican governor.`),
+  "MD/2021": m("D", `${D} over the Republican governor's veto. A state court struck it down as a partisan gerrymander.`),
   "MD/leg": leg("D", "2022", "SJR 2", "2022-02-01", `${D} in place of the Republican governor's proposal.`),
   "ME/congress": m("B", "Passed with votes from both parties; Maine requires two-thirds of each chamber."),
   "ME/leg": m("B", "Passed with votes from both parties; Maine requires two-thirds of each chamber."),
@@ -75,13 +81,17 @@ const MAKERS: Record<string, MapMaker> = {
   "MN/congress": cong("C", "2022", "state court panel", "2022-02-15", "Drawn by a panel of judges after the legislature missed its deadline; the legislature later made small changes."),
   "MN/leg": leg("C", "2022", "state court panel", "2022-02-15", "Drawn by a panel of judges after the legislature missed its deadline; the legislature later made small changes."),
   "MO/congress": cong("R", "2022", "HB 2909", "2022-05-18", `${RG} Voters rejected the map meant to replace it in November 2026.`),
+  "MO/2025": m("R", `${RG} Voters rejected it in a referendum.`),
   "MO/senate": leg("C", "2022", "Judicial Redistricting Commission", "2022-03-15", "Drawn by six state appeals judges after the commission of both parties missed its deadline."),
   "MO/house": leg("B", "2022", "House commission", "2022-01-19", "Adopted unanimously by a commission with equal numbers from both parties."),
   "MS/congress": cong("R", "2022", "HB 384", "2022-01-24", RG),
-  "MS/leg": leg("R", "2022", "JR 202 and JR 1", "2022-03-31", `${R}. The legislature has since redrawn it, in 2025 and again in December 2026; this is the 2022 map.`),
+  "MS/house": leg("R", "2026", "JR 1", "2026-12-11", `${R} in a special session, for the 2027 elections.`),
+  "MS/senate": leg("R", "2026", "JR 201", "2026-12-11", `${R} in a special session, for the 2027 elections.`),
   "MT/congress": cong("B", "2021", "Districting and Apportionment Commission", "2021-11-12", "Adopted by a commission of party leaders' appointees with a neutral chair."),
   "MT/leg": leg("B", "2023", "Districting and Apportionment Commission", "2023-02-22", "Adopted by a commission of party leaders' appointees with a neutral chair."),
   "NC/congress": m("R", `${R}. The governor can't veto maps in North Carolina.`),
+  "NC/2022": m("C", "Drawn by experts for a state court, for the 2022 election only."),
+  "NC/2021": m("R", `${R}. The state supreme court struck it down as a partisan gerrymander.`),
   "NC/before": m("R", `${R}. The governor can't veto maps in North Carolina.`, "2023 congressional plan (SB 757)", "2023-10-25"),
   "NC/leg": m("R", `${R}. The governor can't veto maps in North Carolina.`),
   "ND/leg": leg("C", "2024", "federal court order", "2024-01-08", "Ordered by a federal court, which had struck down the Republican legislature's map."),
@@ -97,6 +107,8 @@ const MAKERS: Record<string, MapMaker> = {
   "NV/congress": cong("D", "2021", "SB 1", "2021-11-16", DG),
   "NV/leg": leg("D", "2021", "SB 1", "2021-11-16", DG),
   "NY/congress": m("D", `${D} after it rejected the redistricting commission's map, and signed by the Democratic governor.`),
+  "NY/2022": m("C", "Drawn by a court's special master after the state's highest court struck down the Democratic legislature's map."),
+  "NY/2022-legislature": m("D", `${DG} The state's highest court struck it down.`),
   "NY/senate": m("C", "Drawn by a court's special master after the state's highest court struck down the Democratic legislature's map."),
   "NY/assembly": m("B", "Drawn by the state's redistricting commission and passed by the Democratic legislature."),
   "OH/congress": m("B", "Adopted unanimously by a commission of politicians from both parties.", undefined, "2025-10-31"),
@@ -126,6 +138,7 @@ const MAKERS: Record<string, MapMaker> = {
   "UT/before": m("R", `${RG} An advisory commission's proposals were ignored.`, "2021 congressional plan (HB 2004)", "2021-11-12"),
   "UT/leg": leg("R", "2021", "SB 2006 and HB 2005", "2021-11-16", `${RG} An advisory commission's proposals were ignored.`),
   "VA/congress": cong("C", "2021", "state supreme court", "2021-12-28", "Issued by the state supreme court after a commission of both parties failed to agree."),
+  "VA/2026": m("D", `${D} under an amendment voters approved. The state supreme court struck down both.`),
   "VA/leg": leg("C", "2021", "state supreme court", "2021-12-28", "Issued by the state supreme court after a commission of both parties failed to agree."),
   "WA/congress": m("B", "Drawn by a commission of both parties' appointees; the legislature made small changes by a two-thirds vote."),
   "WA/leg": m("C", "Ordered by a federal court after it struck down the commission's map under the Voting Rights Act."),
@@ -136,7 +149,7 @@ const MAKERS: Record<string, MapMaker> = {
   "WY/leg": leg("R", "2022", "HB 100", "2022-03-25", `${R}; it became law without the Republican governor's signature.`),
 };
 
-export function mapMaker(state: string, chamber: string, before: boolean): (MapMaker & { label: string }) | null {
-  const e = before ? MAKERS[`${state}/before`] : MAKERS[`${state}/${chamber}`] ?? (chamber === "congress" ? undefined : MAKERS[`${state}/leg`]);
+export function mapMaker(state: string, chamber: string, earlier: string): (MapMaker & { label: string }) | null {
+  const e = earlier ? MAKERS[`${state}/${earlier}`] : MAKERS[`${state}/${chamber}`] ?? (chamber === "congress" ? undefined : MAKERS[`${state}/leg`]);
   return e ? { ...e, label: MAKER_LABEL[e.who] + (e.short ? `, ${e.short}` : "") } : null;
 }

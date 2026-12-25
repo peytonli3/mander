@@ -100,6 +100,8 @@ def main(code, drop, dry=False):
             ch["district"] = [x for x, kp in zip(ch["district"], keep) if kp]
             if ch.get("before"):  # (the map before a mid-decade redraw)
                 ch["before"]["district"] = [x for x, kp in zip(ch["before"]["district"], keep) if kp]
+            for o in ch.get("others") or []:  # (the decade's other maps)
+                o["district"] = [x for x, kp in zip(o["district"], keep) if kp]
     (out / "enacted.json").write_text(json.dumps(E))
     # edge-indexed files
     def rekey(d):

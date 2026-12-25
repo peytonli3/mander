@@ -17,6 +17,11 @@ export interface FocusPrecincts {
   county_names?: Record<string, string>;
 }
 
+/** Every precinct of the state as a circle (user, 2026-12-25: the precinct view), as the county circles: its area the votes the
+ *  winner won it by, its color the winner's. The circles together cover DOT_COVER of the state's area at the zoom where the state fills DOT_FIT_PX2 square
+ *  pixels; zooming in, they grow by half as many steps as the map, so crowded city precincts come apart. */
+const DOT_COVER = 0.3, DOT_FIT_PX2 = 350_000;
+
 export interface CountyPart { name: string; dem: number; rep: number; total: number; county: string; ids: number[] }
 
 /** What the circles show (user, 2026-12-22: the view shown, not always the votes): net votes; the swing, as arrows
@@ -60,6 +65,7 @@ export class DistrictFocus {
   private p: FocusPrecincts | null = null;
   private edges: Edges | null = null;
   district = 0;
+  precincts = false; // showing every precinct (showPrecincts)
   parts: CountyPart[] = []; // circle feature id -> its county part
   private arrowSpec: { id: number; x: number; y: number; pts: number }[] = []; // swing arrows: base and shift (points)
   constructor(map: MLMap, src: string) { this.map = map; this.src = src; }
@@ -80,6 +86,9 @@ export class DistrictFocus {
     const edgeLine = (id: string, state: string, color: string, width: unknown) => this.map.addLayer({
       id, type: "line", source: this.src, "source-layer": "edges", layout: { "line-join": "round", "line-cap": "round" },
       paint: { "line-color": color, "line-width": width as never, "line-opacity": ["case", st(state), 1, 0] as never } });
+    // every precinct line, light and thin (the precinct circles; user, 2026-12-25): on with a plain opacity value
+    this.map.addLayer({ id: "focus-plines", type: "line", source: this.src, "source-layer": "edges", layout: { "line-join": "round", "line-cap": "round" },
+      paint: { "line-color": "#d2d2d2", "line-width": 0.5, "line-opacity": 0, "line-opacity-transition": { duration: 30, delay: 0 } } });
     // county lines a little bolder than precinct lines; the district border as bold as the usual district lines; the
     // hovered county part's outline bolder still
     edgeLine("focus-clines", "fcl", "#8c8c8c", 0.9);
@@ -89,7 +98,7 @@ export class DistrictFocus {
 
   uninstall() {
     this.hide();
-    for (const id of ["focus-hline", "focus-dline", "focus-clines", "focus-in", "focus-dim"]) if (this.map.getLayer(id)) this.map.removeLayer(id);
+    for (const id of ["focus-hline", "focus-dline", "focus-clines", "focus-plines", "focus-in", "focus-dim"]) if (this.map.getLayer(id)) this.map.removeLayer(id);
   }
 
   /** Show district d. edges: the drawn borders (precinct a, precinct b, tile feature id). */
@@ -226,8 +235,44 @@ export class DistrictFocus {
     return true;
   }
 
+  /** Every precinct as a circle: margin(i) its size in votes and its color. */
+  async showPrecincts(state: string, p: FocusPrecincts, edges: Edges, margin: (i: number) => { votes: number; color: string }) {
+    if (!centroids.has(state)) centroids.set(state, getJSON<([number, number] | null)[]>(dataUrl(state, "centroids.json")).catch(() => null));
+    const pts = await centroids.get(state)!, n = p.total.length;
+    if (!pts || pts.length !== n) return false;
+    this.hide();
+    this.district = 1; this.precincts = true;
+    this.p = p; this.edges = edges;
+    let area = 0, votes = 0, lat = 0, seen = 0;
+    const feats = [];
+    for (let i = 0; i < n; i++) {
+      area += p.area[i] || 0;
+      const m = margin(i);
+      votes += m.votes;
+      if (!pts[i]) continue;
+      lat += pts[i]![1]; seen++;
+      if (m.votes > 0) feats.push({ type: "Feature", id: i, geometry: { type: "Point", coordinates: pts[i] }, properties: { s: Math.sqrt(m.votes), c: m.color } });
+    }
+    feats.sort((a, b) => b.properties.s - a.properties.s); // (small circles on top)
+    // the zoom where the state covers DOT_FIT_PX2, and the radius there of a precinct with one vote
+    const mPerPx0 = (40_075_016 * Math.cos(((lat / Math.max(seen, 1)) * Math.PI) / 180)) / 512; // (at zoom 0)
+    const zFit = Math.log2(mPerPx0 / Math.sqrt(area / DOT_FIT_PX2)), k = Math.sqrt((DOT_COVER * DOT_FIT_PX2) / Math.PI / Math.max(votes, 1));
+    this.install();
+    this.map.setPaintProperty("focus-dim", "fill-opacity", 1);
+    this.map.setPaintProperty("focus-plines", "line-opacity", 1);
+    this.map.addSource("focus-circles", { type: "geojson", data: { type: "FeatureCollection", features: feats } as never });
+    const radius = (f: number) => ["interpolate", ["exponential", Math.SQRT2], ["zoom"],
+      zFit - 8, ["*", ["get", "s"], (k * f) / 16], zFit + 8, ["*", ["get", "s"], k * f * 16]] as never;
+    this.map.addLayer({ id: "focus-circles", type: "circle", source: "focus-circles",
+      paint: { "circle-color": ["get", "c"] as never, "circle-radius": radius(1), "circle-opacity": 0.35,
+        // (the rim a share of the radius: one px would hide the small circles)
+        "circle-stroke-color": ["get", "c"] as never, "circle-stroke-width": radius(0.12), "circle-stroke-opacity": 0.85 } });
+    return true;
+  }
+
   /** The county part (circle feature id) precinct i belongs to, if it is in the shown district; else null. */
   partOf(i: number): number | null {
+    if (this.precincts) return i;
     if (!this.assign || !this.p || this.assign[i] !== this.district) return null;
     const k = this.parts.findIndex((c) => c.county === this.p!.county[i]);
     return k >= 0 ? k : null;
@@ -237,6 +282,14 @@ export class DistrictFocus {
   hover(part: number | null) {
     for (const id of this.hl) this.map.setFeatureState({ source: this.src, sourceLayer: "edges", id }, { fhl: false });
     this.hl = [];
+    if (this.precincts && part !== null && this.edges) {
+      const e = this.edges;
+      for (let k = 0; k < e.a.length; k++) if (e.a[k] === part || e.b[k] === part) {
+        this.map.setFeatureState({ source: this.src, sourceLayer: "edges", id: e.id[k] }, { fhl: true });
+        this.hl.push(e.id[k]);
+      }
+      return;
+    }
     const c = part === null ? null : this.parts[part]?.county;
     if (c == null || !this.assign || !this.p || !this.edges) return;
     const d = this.district, as = this.assign, cty = this.p.county, e = this.edges;
@@ -284,9 +337,11 @@ export class DistrictFocus {
     if (this.map.getLayer("focus-dim")) {
       this.map.setPaintProperty("focus-dim", "fill-opacity", 0);
       this.map.setPaintProperty("focus-in", "fill-opacity", 0);
+      this.map.setPaintProperty("focus-plines", "line-opacity", 0);
     }
     this.hl = []; this.inIds = []; this.clIds = []; this.dlIds = [];
     this.district = 0;
+    this.precincts = false;
     this.parts = [];
     this.assign = null; this.p = null; this.edges = null;
     for (const id of ["focus-circles", "focus-heads", "focus-arrows"]) {

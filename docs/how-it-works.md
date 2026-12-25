@@ -3,7 +3,7 @@
 ## How it fits together
 
 - **One set of building blocks.** Each state is rebuilt from Census blocks into precincts with 2024 presidential
-  votes. Every map, enacted, random or optimized, is made of these precincts and judged on the same votes.
+  votes. Every map, enacted, random or optimized, is made of these precincts.
 - **Random maps are the baseline.** A thousand maps per chamber, drawn with no goal but equal population and
   contiguity, show what a state's geography produces on its own. Compactness, the gerrymander grade and "unusual"
   all mean relative to them.
@@ -25,7 +25,10 @@
   Trump). Margins are in points of margin: D+2 means a 51–49 two-party split. Every map is found and optimized based on 2024 Presidential results
   only
 - **Population:** 2020 Census, by block.
-- **Precincts:** each precinct is rebuilt from the Census blocks inside it. Discontiguous precincts are split into separate units, with votes approximated by population.
+- **Precincts:** each precinct is rebuilt from the Census blocks inside it. Connecticut, Hawaii, Maine, Montana, New
+  Hampshire, North Dakota, Rhode Island, South Dakota and Wyoming use Census block groups instead, because some of their
+  towns or precincts are too large to draw legislative districts from.
+  Discontiguous precincts are split into separate units, with votes approximated by population.
 - **Water** is divided among precincts as follow:
   - **Open water:**
     - water joined to the sea;
@@ -39,7 +42,8 @@
   - **Leftover water** completely surrounded by precincts is split among them by equal distance.
   - **Lakes left open:** the Great Lakes, Champlain, Pontchartrain, Winnebago, the Great Salt Lake, Okeechobee and
     St. Clair stay open on the map.
-- **Enacted maps:** the plans in force for the 2026 elections. A precinct with residents on both sides of an enacted
+- **Enacted maps:** the plans in force for the 2026 elections. For the U.S. House, states also offer the other maps
+  adopted since 2021, including ones struck down or rejected before they were used. A precinct with residents on both sides of an enacted
   line is split along it: exact populations, votes shared by population. Empty slivers across a line join a
   neighboring precinct in that district. Enacted districts are not adjusted. A part cut off under the contiguity
   rules below stays cut off.
@@ -48,7 +52,7 @@
   stay exact.
 - **Race and ethnicity:** each group's share of the voting-age population (2020 Census). People reporting a minority
   race and white count in that minority, as the Justice Department counts for Voting Rights Act work. Only the
-  proportional racial representation setting uses this data.
+  proportional racial representation setting uses this data; every other map ignores race.
 - Sources for each state are on the [sources page](./sources.html).
 
 ## Rules every map follows
@@ -75,7 +79,8 @@
 
 ## Seats
 
-A district is won by the candidate with more of the two-party vote.
+A district is won by the candidate with more of the two-party vote. An exact tie counts for neither party and is shown as
+tied.
 
 - **Any:** seats won, by any margin.
 - **+5, +10, +15, +20:** seats past a line that many margin points above a tie. For example, "+5" asks for 52.5% of
@@ -138,9 +143,9 @@ Each fair setting also has a version that keeps counties whole (see below).
   - **Credit:** 1 between 49.5% and 50.5%, falling linearly to 0.5 at 45% and 55%.
   - **Nearest outside district:** plus up to 0.25. It is 0.25 × (1 − the distance of the closest district outside
     45–55% from that range ÷ 50 points), and the full 0.25 if every district is inside the range.
-  - **Seat term:** minus 1 × |the map's Democratic seats − the Symmetric random map's target seats|. Both are
+  - **Seat term:** minus 1 × |the map's Democratic seats − the Symmetric map's target seats|. Both are
     counted at the 2024 vote on the 0.2-point seat curve.
-- **Symmetric random map:**
+- **Symmetric:**
   - **Target:** sort each random map's districts by Democratic share and average them to get μ₁ … μₙ, with m their
     mean.
     - The target for the k-th district is ½ × [μₖ + (2m − μₙ₊₁₋ₖ)].
@@ -162,13 +167,13 @@ Each fair setting also has a version that keeps counties whole (see below).
 - **Alternatives** (up to 5 per setting, best first). Each must be:
   - at least 15% of residents in a different district from every map already kept;
   - at least 85% of the best map's compactness;
-  - within a score gap of the best: 0.5 for Highly competitive, 0.1 for Proportional to votes, 0.25 for Symmetric
-    random map, 0.02 for Most compact.
+  - within a score gap of the best: 0.5 for Highly competitive, 0.1 for Proportional to votes, 0.25 for Symmetric,
+    0.02 for Most compact.
 
 ## Proportional racial representation
 
 Maps where each racial or ethnic group's share of the districts is as close as possible to its share of the state's
-adults. For the U.S. House, in every state with at least two seats.
+adults. For the U.S. House in every state with at least two seats, and for statehouses.
 
 - **Groups:** Hispanic, Black, Asian, Native American, Pacific Islander and white.
 - **How districts count:** every district is one seat, shared among the groups that live there, with most of it going
@@ -220,7 +225,10 @@ adults. For the U.S. House, in every state with at least two seats.
 - Any method may add maps: searches from random maps, the enacted map and earlier best maps; maps grown around
   centers; maps drawn by visitors. A map counts only if it follows the rules above.
 - Each setting shows the best map on file by its own ranking. Every map ever shown is kept and competes again, so
-  a setting's map only changes when a better one is found.
+  a setting's map changes only when a better one is found or its limit moves.
+- Limits can move: a more compact map raises the compactness levels, and a map with fewer county splits lowers the
+  county limit. A map that no longer fits is moved back inside the limit with small changes, and searched for again only
+  if that fails.
 - A visitor's map that becomes the best in any setting is credited to its author.
 
 ## Statehouse power maps
@@ -249,6 +257,7 @@ competitive districts it leaves.
   - Half is the 2024 result, half the average as the vote shifts either way (weighted as in Proportional to votes), so
     seats just short of flipping together count too.
 - **Points:** 100 = extra seats equal to the spread of the random maps' seats (5th to 95th percentile), at least 1
-  seat. Up to 10 more points when random maps rarely have as few competitive districts (45–55%).
+  seat. Up to 10 more points for having fewer competitive districts (45–55%) than a typical random map: the rarer and
+  the larger the shortfall, the more points.
 - **Letters:** A+ under 4 points, A 4, A− 7, B+ 10, B 13, B− 17, C+ 20, C 30, C− 40, F 50 or more. There is no D.
 - A map is said to favor a party when its extra seats alone reach 7 points.

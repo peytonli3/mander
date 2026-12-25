@@ -1,10 +1,25 @@
 # Mandle
 
-Every ten years, each US state redraws their congressional districts. The same voters, grouped differently, can elect very different delegations. To show how different, this site displays a variety of gerrymandered and fair maps for the US House and for state legislatures.
+Every ten years, each US state redraws their congressional districts. This site displays a variety of gerrymandered and fair maps for the US House and for state legislatures.
 
 [Open the maps](./map.html)
 
+[[chart: threemaps]]
+
+## What you can do here
+
+The maps page has the current districts for every state, 1,000 random maps for each legislative chamber covered, the strongest gerrymanders we could find for either party, and several kinds of fair maps. You can also draw your own map. Open a state, choose Draw, and paint precincts into districts.
+
+[[chart: cards]]
+
+- [Findings](./findings.html): what we learned from trying to gerrymander the whole country.
+- [Detecting gerrymanders](./detecting.html): how people test whether a map is rigged, and how to draw a fair one.
+- [Methodology](./methodology.html): the data, rules and scoring behind every map.
+- [Sources](./sources.html): credits and data sources.
+
 ## What gerrymandering is
+
+[[chart: cartoon]]
 
 Gerrymandering is drawing districts to help a party, a group or a particular politician. The term dates back to 1812, when a Boston newspaper called a salamander-shaped state senate district signed into law by Governor Elbridge Gerry [a Gerry-mander](https://blogs.loc.gov/loc/2024/07/gerrymandering-the-origin-story/).
 
@@ -26,7 +41,7 @@ As such, in many states where one political party has unilateral control over th
 
 Gerrymandering works by wasting the other side's votes through packing and cracking: You can "pack" their voters into a few districts they win by huge margins, or "crack" a group of them across several districts where they always fall a bit short. Most gerrymanders do both.
 
-Here are fifty voters, 30 blue and 20 red, divided into five districts of ten. No voter moves from one picture to the next.
+Here are fifty voters, 30 blue and 20 red, divided into five districts of ten.
 
 [[chart: packing]]
 
@@ -39,12 +54,3 @@ The most direct harm of gerrymandering is that it lets politicians strategically
 Nationally, the two parties' gerrymanders partly cancel out. A [2023 study](https://pubmed.ncbi.nlm.nih.gov/37310996/) of the maps drawn after the 2020 census put the net effect at about two extra Republican seats. However, the same study found that gerrymandering had made elections less competitive and the House slower to respond when voters change their minds. A Democrat in Texas isn't represented any better because Illinois is gerrymandered the other way.
 
 A lopsided result doesn't prove that someone rigged the map, though. Democrats cluster in cities, and that alone can cost them seats. On the other hand, although Massachusetts Republicans win about a third of the vote, it would be difficult to draw them even a single seat due to how spread out they are. [Telling whether a disproportional map is a gerrymander](./detecting.html) itself takes some work.
-
-## What you can do here
-
-The maps page has the current districts for every state, 1,000 random maps for each legislative chamber covered, the strongest gerrymanders we could find for either party, and several kinds of fair maps. You can also draw your own map. Open a state, choose Draw, and paint precincts into districts.
-
-- [Findings](./findings.html): what we learned from trying to gerrymander the whole country.
-- [Detecting gerrymanders](./detecting.html): how people test whether a map is rigged, and how to draw a fair one.
-- [Methodology](./methodology.html): the data, rules and scoring behind every map.
-- [Sources](./sources.html): credits and data sources.

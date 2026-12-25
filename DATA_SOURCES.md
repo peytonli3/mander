@@ -193,7 +193,7 @@ Configured in `pipeline/states.py`; each gets a full section here once built and
   downloads short). Until `data/raw/TX/baf_congress.zip` exists, Texas builds its legislature only (`states.py`).
 - **Connecticut:** results by town; counties replaced by the nine planning regions (Census 2022 county
   equivalents) for county-split counts; towns split by enacted plans as in Maine.
-- **Connecticut and Hawaii, rebuilt from block groups (trial, 2026-12-22, user):** towns (CT, 488 units) and NYT
+- **Connecticut and Hawaii, rebuilt from block groups (2026-12-22, user):** towns (CT, 488 units) and NYT
   precincts (HI, 250) were too coarse for the legislative chambers: even the enacted maps were 22-103% off their
   population limits on them, and no random maps could be drawn. Units are now the 2020 Census block groups (TIGER/Line
   `tl_2020_<fips>_bg.zip`; `pipeline/prep/prep_block_groups.py`), split along enacted district lines where a plan cuts
@@ -204,7 +204,7 @@ Configured in `pipeline/states.py`; each gets a full section here once built and
   Open-water block groups (Census tracts 9900 and up: no residents; 4 in Connecticut, 25 in Hawaii) are left out as units
   in every block-group state (2026-12-24): kept as units, they let districts connect across the sea.
 - **Maine, Rhode Island, New Hampshire, Montana, Wyoming, North Dakota and South Dakota, rebuilt from block groups
-  (trial, 2026-12-24, user):** the same sources and method as Connecticut and Hawaii (TIGER/Line 2020 block groups; RDH 2024
+  (2026-12-24, user):** the same sources and method as Connecticut and Hawaii (TIGER/Line 2020 block groups; RDH 2024
   results by block, summed), because their towns or precincts were too coarse for a legislative chamber. Water: USGS National
   Hydrography Dataset state files (`NHD_H_<State>_State_Shape.zip`, prd-tnm.s3.amazonaws.com), public domain. All are
   built. Mississippi was planned too, but keeps its precincts (user, 2026-12-24). Alaska's and Maine's House also get water links joining the parts of a few
@@ -392,7 +392,10 @@ contiguity follows the New York rule (open water within 2 km, plus every connect
   requires new maps before 2028), **Colorado** (ballot measures struck by the state supreme court), **Maryland**
   (ballot measure for 2028 maps): no change for 2026.
 
-### U.S. House: earlier and never-used maps of the 2020s (2026-12-23; downloaded, not yet on the site)
+### U.S. House: earlier and never-used maps of the 2020s (2026-12-23)
+In each state's map menu (`OTHER_MAPS` in pipeline/states.py; `finish_state.py --other`), as each state's queued
+runs finish. Precincts are split along each map's lines.
+
 Block files in `data/raw/<ST>/baf_congress_<tag>.txt` (`GEOID,CDFP`, as the Census files). Maps from district shapes
 only are turned into block files by `pipeline/plan_to_baf.py`: each 2020 block goes to the district holding its Census
 internal point (`INTPTLAT20`/`INTPTLON20` of the state's TIGER block file); no block fell outside every district.
@@ -405,16 +408,21 @@ internal point (`INTPTLAT20`/`INTPTLON20` of the state's TIGER block file); no b
 | NC | 2021 plan SL 2021-174, invalidated 2022-02-04 (*Harper v. Hall*) | RDH "2021 North Carolina Congressional Districts Plan - Invalidated on February 4, 2022" (shapes) | 0.000% |
 | MO | 2025 plan HB 1, rejected by voters 2026-11-03 | RDH "2025 Missouri Congressional Districts Plan" (shapes) | 0.000% |
 | VA | 2026 plan (HB 29, amended 2026-02-13), struck down with the amendment 2026-05-08 | RDH "2026 Virginia Congressional Districts Approved Plan - Overturned" (`VA cong VA Congressional Proposed - Amended.csv`) | 0.44% (Virginia counts prisoners at home; likely the cause) |
-| IN | 2025 plan HB 1032 (passed the House, rejected by the Senate 2025-12-11) | **not found**: not on RDH or All About Redistricting; iga.in.gov answers automated downloads with a script page | — |
+| IN | 2025 plan HB 1032 (passed the House, rejected by the Senate 2025-12-11) | Text of the bill, version of the Senate committee report (`HB1032.03.COMS.pdf`, downloaded from iga.in.gov by the user 2026-12-25): counties, townships, precincts and blocks per district, matched to the 2020 Census geography header by `pipeline/prep/prep_in_hb1032.py`. One block without residents isn't in the bill and takes its nearest neighbor's district | every district 753,947 or 753,948 |
 
-### Legislatures: changes since the Census 2024 files
-- **Alabama Senate:** the 2021 legislative plan, reinstated by the Eleventh Circuit (2026-05-28) after a court
-  remedial plan (Nov. 2025) had changed Districts 25 and 26 (Montgomery). Check which plan the Census 2024 file
-  holds (2021 plan expected).
-- **Mississippi:** court-ordered 2025 changes (two Senate, one House majority-Black district; DeSoto, Hattiesburg,
-  Chickasaw areas) used in the Nov. 2025 special elections; the Supreme Court later vacated the order (May 2026,
-  **verify**). No legislative election in 2026; show the plan currently in force (2025 remedial) and get its block
-  file from the Mississippi Standing Joint Legislative Committee on Reapportionment (**find**).
+### Legislatures: changes since the Census 2024 files (checked 2026-12-25)
+Every state's plan was compared block by block with the Census Bureau's 2026 legislative files (`data/raw/_shared/sldu26.zip`,
+`sldl26.zip`, from https://www2.census.gov/programs-surveys/decennial/rdo/mapping-files/2027/2026-state-legislative-bef/).
+Only Michigan (Senate), Minnesota (a few blocks) and Mississippi changed after 2024. Michigan's new Senate plan is on the site;
+Minnesota's change moves under 700 people. Our source plan matches the 2026 file everywhere but Mississippi.
+- **Alabama Senate:** the 2021 plan, reinstated by the Eleventh Circuit (2026-05-29), is the one shown (the 2026 file has the
+  same).
+- **Mississippi, replaced 2026-12-25:** the site showed the 2022 plans. New House (JR 1) and Senate (JR 201) plans were adopted
+  2026-12-11 for the 2027 elections. Block files: `data/raw/MS/dec2026/`, from MARIS (https://maris.mississippi.edu, Mississippi
+  Redistricting pages). The 2025 court-ordered plans are in the Census 2026 file.
+- **Precincts and legislative lines, corrected 2026-12-25:** NC Senate and House precincts are now split along the lines;
+  three whole precincts in the NY Assembly map and one in the PA House map (Lancaster ward 6), assigned to a neighboring
+  district, were moved to their own. Against the plans' block files, no more than 4 people a chamber are in the wrong district.
 - **North Dakota, Louisiana:** Voting Rights Act cases remanded after *Callais*; no changes found for 2026.
 - **Odd-year legislatures** (no 2026 legislative election; show the current plan): Louisiana, Mississippi,
   New Jersey, Virginia.
@@ -482,7 +490,7 @@ majority-minority row of the metrics table. Never used by the optimizer, the ran
 - **"Largest group" view (2026-12-21):** the one race view left; each area's color mixes the groups' colors by the
   square of each group's share, darker with the square root of the largest group's share (`web/src/demographics.ts`).
 
-## Age, density, education and income (display only, 2026-12-22; trial first)
+## Age, density, education and income (display only, 2026-12-22)
 
 Map views "Average age", "Population density", "Education" and "Income" (2026-12-22: renamed from "Bachelor's degree" and "Median household income") on state maps, with
 hover rows. Never used by the optimizer, the random plans or map selection. Built by `pipeline/dhc_extract.py` (per
@@ -504,7 +512,7 @@ block, from the state's DHC zip) and `pipeline/census_extra.py <STATE>`, which w
     Density, average age, education and income are also on the national screen (2026-12-22), by district, county or
     precinct; each state's file is read the first time one is picked. No number scale under the menu for density or
     income (user, 2026-12-22). Whole-state hovers and the statewide fill use each state's sums
-    (`pipeline/build_us.py --add-extra` → `US/states_extra.json`; trial only so far, in `data/trial/US`).
+    (`pipeline/build_us.py --add-extra` → `US/states_extra.json`).
 - **Education and income:** American Community Survey 2019–2023 5-year estimates, table-based summary file, national
   per-table files `acsdt5y2023-b15003.dat` (educational attainment, 25+) and `acsdt5y2023-b19001.dat` (household
   income in 16 brackets) from
@@ -527,7 +535,7 @@ block, from the state's DHC zip) and `pipeline/census_extra.py <STATE>`, which w
 - **Checks:** each state's blocks add up to the DHC state row exactly (population and each age bin); the build prints
   the share of the state's ACS totals that reached precincts.
 
-## Who drew each map (2026-12-17; trial first)
+## Who drew each map (2026-12-17)
 
 The "Drawn by" line on enacted maps and on the maps used in 2024 (`web/src/mapmakers.ts`). It names whoever had the final
 say: Republicans, Democrats, an independent commission, bipartisan (a commission of politicians or party appointees, or a
@@ -544,7 +552,7 @@ map passed by both parties) or a court. One-seat states have no label. Where the
   leaders choose the members. They are labeled bipartisan.
 - Cases the final-say rule didn't settle (user, 2026-12-17): Iowa "Nonpartisan staff, passed by Republicans"; Ohio's current
   maps, the Wisconsin legislature and the New York Assembly "Bipartisan"; Alaska "Independent commission".
-- Mississippi's legislative maps on file are from 2022; the state redrew them in 2025 and again on 2026-12-11.
+- Mississippi's legislative maps are the ones adopted 2026-12-11.
 
 ## Extra elections (data views only)
 
@@ -554,14 +562,13 @@ presidential results. Built by `pipeline/elections.py <STATE> <id>`, which write
 
 | state | race | source | method |
 |---|---|---|---|
-| NC | U.S. Senate 2026 (Cooper–Whatley) | NC State Board of Elections, `results_pct_20261103.zip` (https://s3.amazonaws.com/dl.ncsbe.gov/ENRS/2026_11_03/results_pct_20261103.zip; file dated 2026-11-13); precinct polygons `SBE_PRECINCTS_20260824.zip` (https://s3.amazonaws.com/dl.ncsbe.gov/ShapeFiles/Precinct/) | 34 counties report early votes (and some mail and provisional ballots) by early-voting site: 1,178,342 of 4,222,304 votes, allocated to their county's precincts (reported share plus a uniform shift, exact county totals). Votes then split over Census blocks by population and summed into the map's 2024 precincts. One precinct without a polygon (Henderson "CV", 440 votes) is shared over its county. Totals match the certified statewide counts (Cooper 2,480,640, Whatley 1,648,870). Replace with the precinct-sorted file (`results_precinct_sort`) when the Board publishes it. |
 | MA | U.S. Senate 2026 (Markey–Deaton) | Secretary of the Commonwealth, https://electionstats.state.ma.us/elections/view/173531/ (precinct CSV) | Massachusetts counts every ballot in its home precinct; precincts join the map's by town, ward and precinct. Sub-precincts ("13A", Chicopee "6AN") fold into their precinct; Boston 1-15 (new) is shared over Ward 1, Newburyport 1-P over its ward. Total excludes blanks (2,698,238). |
 | ME | U.S. Senate 2026 (Jackson–Collins) | Maine Secretary of State, "US Senate - FINAL.xlsx" (town tabulation, saved by hand to `data/raw/ME/2026/us_senate_2026.xlsx`; the site refuses automated downloads) | First-choice votes (the race ended in round one). The map's units are AP reporting units (towns with the townships that vote in them), so each row joins the unit of its lead town ("Ashland/T11 R4 WELS" → Ashland) by name within its county; 17 townships, plantations and tribal voting districts that AP files under another code are paired by hand (`me_sen2026`). Towns split by district lines share their votes over their parts by 2024 votes. Overseas ballots (4,823, statewide only) and two rows with no unit (T22 MD, Moxie Gore: 12 votes) are allocated statewide. Totals match the state's (Jackson 379,629, Collins 338,596). |
 
 
-### 2026 U.S. Senate and governor from RDH block files (trial, 2026-12-18)
+### 2026 U.S. Senate and governor from RDH block files (2026-12-18; Montana and North Carolina 2026-12-25)
 
-Built by `pipeline/elections.py <STATE> sen2026|gov2026` (`rdh2026`), on trial only. Source: the Redistricting Data Hub,
+Built by `pipeline/elections.py <STATE> sen2026|gov2026` (`rdh2026`). Source: the Redistricting Data Hub,
 "<State> 2026 General Election Results Disaggregated to the 2020 Block" (used with permission), saved as
 `data/raw/<STATE>/rdh/<st>_2026_gen_2020_blocks.zip` through `pipeline/rdh.py`. Blocks join the map's precincts by GEOID20, as
 for 2020. The Democrat against the Republican (the candidate with the most votes in each party's columns); names from
@@ -576,14 +583,21 @@ counts every candidate and write-ins.
 | LA | Davis 720,516 – Letlow 746,466 | — |
 | MD | — | Moore 1,477,881 – Cox 684,056 |
 | MS | Colom 480,153 – Hyde-Smith 472,121 | — |
+| MT | Bodnar (I) 184,574 – Alme 235,693; Bankhead (D) 59,984 | — |
+| NC | Cooper 2,480,649 – Whatley 1,648,868 | — |
 | NE | Osborn (I) 338,741 – Ricketts 382,401 | Walz 328,306 – Pillen 385,502 |
 | NM | Lujan 459,017 – Marker 266,499 | Haaland 416,400 – Hull 309,528 |
 | SC | Andrews 1,043,999 – Graham 952,193 | Johnson 960,532 – Wilson 1,051,335 |
 | VT | — | Janoo 141,631 – Scott 162,048 |
 | WY | Byrd 65,106 – Hageman 122,175 | Casner 27,472 – Barlow 128,498 |
 
-RDH also has 2026 precinct results without block files for AL, GA, NC and SD (not used yet); no other state's 2026
-results were on RDH on 2026-12-18. Not yet checked against the certified statewide counts.
+Montana: the independent finished ahead of the Democrat, so the race is Bodnar against Alme and the Democrat is a third candidate
+(her own row and color; `third` in election_sen2026.json). North Carolina: replaces our own allocation of the State Board's early
+votes (statewide 9 and 2 votes off the certified counts; about 1% of votes in another precinct; no enacted district changes
+winner).
+
+RDH also has 2026 precinct results without block files for AL, GA (with boundaries) and SD (not used yet); no other state's
+2026 results were on RDH on 2026-12-25. Not yet checked against the certified statewide counts.
 
 ### President 2020 (all states)
 
@@ -677,7 +691,7 @@ Not yet available (checked 2026-11-29):
 - **New York governor 2026 (Hochul–Blakeman):** New York has no 2026 U.S. Senate race. Election-district results
   come from the county boards (NYC Board of Elections after certification); no statewide file yet.
 
-## Veto override thresholds (power gerrymanders, trial; 2026-12-20)
+## Veto override thresholds (power gerrymanders, 2026-12-20)
 
 The share of a chamber needed to override the governor's veto, for the power gerrymanders' "supermajority": NCSL's table of
 state constitutional provisions (e.g. Ala. Const. Art. 5, § 125: 1/2 of elected members; N.C. Const. Art. 2, § 22: 3/5 of
@@ -689,3 +703,11 @@ present and voting members), copied by hand from ncsl.org (the site refuses auto
 - Counted as a share of the chamber's seats, whether the constitution counts members elected or present.
 - Alaska overrides in joint session (2/3; 3/4 for revenue and appropriations bills); applied as 2/3 of each chamber.
 - Virginia: 2/3 of members present, including a majority of members elected; applied as 2/3.
+
+## Main page pictures (2026-12-25)
+
+- 1812 "Gerry-mander" cartoon: Boston Gazette, March 26, 1812, credited to Elkanah Tisdale on Wikimedia Commons
+  (File:The Gerry-Mander.png, marked public domain). Original: `data/raw/home/gerry-mander-1812.png`; served, shrunk to 720 px:
+  `web/public/home/gerry-mander-1812.webp`.
+- North Carolina's three maps, precinct patch and random-map counts: the site's own data, drawn by
+  `pipeline/site_home.py` into `web/src/home-maps.json`. Run again when North Carolina's U.S. House maps change.

@@ -32,6 +32,8 @@ export interface Chamber {
   district: number[] | null; // pid -> district number (1-based); null: no enacted plan on file (random/optimized only)
   /** the map used in 2024, in states that redrew theirs mid-decade (pipeline/add_plan.py --before) */
   before?: { plan: string; enacted: string; source: string; district: number[] };
+  /** the decade's other maps: used in 2022 only, or adopted and never used (pipeline/finish_state.py --other) */
+  others?: { id: string; label: string; note: string; plan: string; enacted: string; source: string; district: number[] }[];
 }
 
 /** An extra election offered as a data view (elections.json); the optimizer and ensembles use 2024 only. */
@@ -41,6 +43,7 @@ export interface ElectionMeta {
   dem_name: string;
   rep_name: string;
   dem_party?: "I"; // an independent in the Democrat's place
+  third?: { name: string; party: "D" }; // the Democrat, where an independent beat them (Montana's 2026 Senate race)
   file: string;
 }
 
@@ -48,6 +51,7 @@ export interface ElectionVotes {
   dem: number[];
   rep: number[];
   total: number[];
+  third?: number[]; // the third candidate's votes (ElectionMeta.third)
   note?: string;
 }
 

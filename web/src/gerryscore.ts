@@ -5,7 +5,8 @@
 // statewide vote counts a quarter. Half the score is the 2024 result, half the average over shifts of the vote both ways (user, 2026-12-24:
 // was only against the party, which missed seats sitting just short of flipping together)
 // (the fair maps' swing curve: Student t, 4 degrees of freedom, 5 points of vote share wide). 100 = extra seats as many as the random maps' spread, 5th to 95th percentile, at least 1 seat (user, 2026-12-20; was a fifth of the seats).
-// Competitive districts: up to 10 points more when random maps rarely have as few (no bonus for many).
+// Competitive districts: up to 10 points more when random maps rarely have as few, times how far short of the random maps' median
+// the map falls (user, 2026-12-25; was the rarity alone, which hit large chambers for small shortfalls). No bonus for many.
 import { COMPETITIVE_HI, COMPETITIVE_LO, winProb } from "./metrics";
 
 const STEP = 0.005, SIDE = 40, SPREAD = 0.05; // shifts: half a point of vote share apart, up to 20 points each way
@@ -84,7 +85,8 @@ export function gerryScore(b: GerryBase, shares: ArrayLike<number>): GerryScore 
   const competitive = countCompetitive(shares);
   let few = 0;
   while (few < b.competitive.length && b.competitive[few] <= competitive) few++;
-  return { lean, competitive, points: Math.min(100, Math.abs(lean) + FEW_COMPETITIVE * clip(1 - (2 * few) / b.competitive.length)) };
+  const mid = b.competitive[b.competitive.length >> 1], short = mid ? clip(1 - competitive / mid) : 0;
+  return { lean, competitive, points: Math.min(100, Math.abs(lean) + FEW_COMPETITIVE * short * clip(1 - (2 * few) / b.competitive.length)) };
 }
 
 // letter grades on the rounded points (user, 2026-12-17): no D, which would read as "Democratic"

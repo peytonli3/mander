@@ -89,8 +89,8 @@ export interface OptChoice {
 export const OPT_KINDS: [OptKind | "gerry_rep" | "gerry_dem", string][] = [
   ["gerry_rep", "Gerrymander for Republicans"],
   ["gerry_dem", "Gerrymander for Democrats"],
-  ["proportional", "Proportional to votes"], // (same row as Symmetric random map)
-  ["symmetric", "Symmetric random map"],
+  ["proportional", "Proportional to votes"], // (same row as Symmetric)
+  ["symmetric", "Symmetric"],
   ["competitive", "Highly competitive"], // (the Average random map was dropped, 2026-12-12)
   ["compact", "Most compact"], // (the county toggle picks the county-following version)
   ["fewest_splits", "Fewest county splits"], // (user, 2026-12-18: its own map; it sets the county-split limit)
@@ -171,7 +171,7 @@ export function choiceLabel(c: OptChoice): string {
     case "compact_county":
     case "fewest_splits":
     case "minority": {
-      const name = { proportional: "proportional to votes", competitive: "competitive", typical: "average random map", symmetric: "symmetric random map", compact: "most compact", compact_county: "most compact, counties", fewest_splits: "fewest county splits", minority: "proportional racial representation" }[c.kind];
+      const name = { proportional: "proportional to votes", competitive: "competitive", typical: "average random map", symmetric: "symmetric", compact: "most compact", compact_county: "most compact, counties", fewest_splits: "fewest county splits", minority: "proportional racial representation" }[c.kind];
       const counties = COUNTY_KINDS.has(c.kind) && c.county ? ", counties" : "";
       return `${name}${counties}${c.alt ? ` (alternative ${c.alt + 1})` : ""}`;
     }

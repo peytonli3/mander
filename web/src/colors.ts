@@ -50,8 +50,17 @@ export function shareColorExpression(stateKey: string, stops: [number, string][]
     "case",
     ["<", v, 0],
     NO_DATA,
+    // (a third candidate's place, see thirdValue: Democratic blue beside an independent's yellow)
+    ...(stops === IND_STOPS ? [[">=", v, 2], ["interpolate", ["linear"], ["-", v, 2], ...DEM_STOPS.flatMap(([s, c]) => [s, c])]] : []),
     ["interpolate", ["linear"], v, ...stops.flatMap(([s, c]) => [s, c])],
   ];
+}
+
+/** The map value of a place where the third candidate came first (user, 2026-12-25): 2 + its share of the votes of the top two;
+ *  else the two main candidates' share v itself. tp: the two main candidates' votes. */
+export function thirdValue(v: number, tp: number, third: number): number {
+  const top = tp > 0 ? Math.max(v, 1 - v) * tp : 0;
+  return third > top ? 2 + third / (third + top) : v;
 }
 
 /** Always Democratic blue against Republican red (the other states' presidential vote while a state shows a race with an
@@ -71,20 +80,22 @@ export const REP = "#b8302d";
 export const TIED = "#6f6f6f"; // an exactly tied district's label and bar
 
 /** The map's color for a two-party Democratic share (the same diverging scale, linearly interpolated). */
-export function shareColor(v: number): string {
+export const shareColor = (v: number): string => (v >= 2 ? colorAt(v - 2, DEM_STOPS) : colorAt(v, STOPS));
+
+function colorAt(v: number, stops: [number, string][]): string {
   if (!(v >= 0)) return NO_DATA;
-  const s = Math.min(STOPS[STOPS.length - 1][0], Math.max(STOPS[0][0], v));
-  for (let i = 1; i < STOPS.length; i++) {
-    const [s1, c1] = STOPS[i];
+  const s = Math.min(stops[stops.length - 1][0], Math.max(stops[0][0], v));
+  for (let i = 1; i < stops.length; i++) {
+    const [s1, c1] = stops[i];
     if (s <= s1) {
-      const [s0, c0] = STOPS[i - 1];
+      const [s0, c0] = stops[i - 1];
       const t = (s - s0) / (s1 - s0 || 1);
       const h = (c: string, k: number) => parseInt(c.slice(1 + 2 * k, 3 + 2 * k), 16);
       const mix = [0, 1, 2].map((k) => Math.round(h(c0, k) + t * (h(c1, k) - h(c0, k))).toString(16).padStart(2, "0"));
       return `#${mix.join("")}`;
     }
   }
-  return STOPS[STOPS.length - 1][1];
+  return stops[stops.length - 1][1];
 }
 
 /** Swing maps (user, 2026-12-12): the shift in two-party margin from 2020 to 2024, in points; the scale's full red

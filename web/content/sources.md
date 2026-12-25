@@ -4,7 +4,7 @@
 
 - **2024 presidential results:** [Redistricting Data Hub](https://redistrictingdatahub.org/), 2024 General Election Results Disaggregated to the 2020 Block. Used with permission. California, Louisiana and Washington, D.C. use The New York Times' precinct results instead.
 - **2020 presidential results:** Redistricting Data Hub, 2020 General Election Results Disaggregated to the 2020 Block, built from the precinct data of the Voting and Election Science Team (VEST).
-- **North Carolina's 2026 U.S. Senate race:** [North Carolina State Board of Elections](https://www.ncsbe.gov/results-data).
+- **2026 U.S. Senate races in Montana and North Carolina:** Redistricting Data Hub, 2026 general election results on 2020 Census blocks.
 - **Statewide totals and electoral votes:** [Federal Election Commission](https://www.fec.gov/introduction-campaign-finance/election-results-and-voting-information/), official 2024 and 2020 results. We also check our own totals against these.
 
 ## Precinct boundaries
@@ -15,14 +15,14 @@ That data comes under the [NYT Computational Use of Data Agreement](https://gith
 
 New Jersey, Oklahoma and Vermont use precincts from the Redistricting Data Hub, and Alaska's come from the Alaska Division of Elections.
 
-Connecticut, Hawaii, Maine, Rhode Island, New Hampshire and Montana use 2020 Census block groups instead, because their towns or precincts are too large to draw some legislative districts. Votes inside each reported precinct are Redistricting Data Hub estimates.
+Connecticut, Hawaii, Maine, Montana, New Hampshire, North Dakota, Rhode Island, South Dakota and Wyoming use 2020 Census block groups instead, because their towns or precincts are too large to draw some legislative districts. Votes inside each reported precinct are Redistricting Data Hub estimates.
 
 ## Population
 
 Everything here is from the U.S. Census Bureau and is in the public domain.
 
 - **Population and blocks:** 2020 Census, TIGER/Line block files.
-- **Race and Hispanic origin:** [2020 Census Redistricting Data](https://www.census.gov/programs-surveys/decennial-census/about/rdo/summary-files.html) (P.L. 94-171), table P4, voting-age population. It's shown for information. None of the maps we made use it.
+- **Race and Hispanic origin:** [2020 Census Redistricting Data](https://www.census.gov/programs-surveys/decennial-census/about/rdo/summary-files.html) (P.L. 94-171), table P4, voting-age population. Only the proportional racial representation maps use it. Everywhere else it's shown for information.
 - **Age, urban and rural, and land area:** 2020 Census Demographic and Housing Characteristics File, table P12 (sex by age) and the Census urban areas. Shown for information only.
 - **Education and income:** American Community Survey 2019–2023 5-year estimates, tables B15003 (schooling of adults 25 and older) and B19001 (household income). These are estimates for areas of about 1,500 people, spread over their blocks by adult population, so small precincts are rough. Shown for information only.
 - **State outlines, coastline and county names:** Census boundary and reference files.
@@ -35,7 +35,7 @@ Everything here is from the U.S. Census Bureau and is in the public domain.
 
 ## Current district maps
 
-Most enacted plan maps come from the Census Bureau. Maps redrawn in 2025 and 2026 come from the states themselves or the Redistricting Data Hub.
+Most enacted plan maps come from the Census Bureau. Maps redrawn in 2025 and 2026 come from the states themselves or the Redistricting Data Hub. So do U.S. House maps that were struck down or rejected before they were ever used. Indiana's rejected 2025 map is drawn from the text of the bill, HB 1032.
 
 [[chart: plans]]
 
@@ -49,6 +49,7 @@ The compact maps by Brian Olson at [BDistricting](https://bdistricting.com/2020/
 - **Map display:** [MapLibre](https://maplibre.org/), [PMTiles](https://github.com/protomaps/PMTiles) and [Tippecanoe](https://github.com/felt/tippecanoe).
 - **Background map:** [OpenFreeMap](https://openfreemap.org), © [OpenMapTiles](https://openmaptiles.org), with data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
 - **Data processing:** Python, with GeoPandas, Shapely, NumPy, SciPy, pandas and NetworkX.
+- **1812 "Gerry-mander" cartoon:** Boston Gazette, March 26, 1812, public domain, from [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:The_Gerry-Mander.png).
 
 ## Research and court cases
 

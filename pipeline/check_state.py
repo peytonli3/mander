@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from states import BEFORE_REDRAW, STATES  # noqa: E402  (first: the memory cap)
+from states import STATES, earlier_maps  # noqa: E402  (first: the memory cap)
 
 import networkx as nx  # noqa: E402
 import numpy as np  # noqa: E402
@@ -32,9 +32,9 @@ from build_state import MIN_SHARED, SNAP_TOL, read_baf  # noqa: E402
 def maps_of(d, n):
     out = {}
     for ch, v in json.loads((d / "enacted.json").read_text()).items():
-        for nm, e in (("enacted", v), ("earlier", v.get("before") or {})):
+        for nm, e in ((f"enacted {ch}", v), *(x[:2] for x in earlier_maps(d.name, ch, v))):
             if e.get("district"):
-                out[f"{nm} {ch}"] = np.array([e["district"]])
+                out[nm] = np.array([e["district"]])
     for f in sorted(d.glob("*.bin.gz")):
         out[f.name[:-7].replace("ensemble_", "random ").replace("optimized_", "optimized ")] = \
             np.frombuffer(gzip.open(f).read(), np.uint8).reshape(-1, n)
@@ -56,7 +56,7 @@ def in_pieces(M, d, n):
     return bad
 
 
-def main(new, old=None, arch=None, old_arch=None, out=None):
+def main(new, old=None, arch=None, old_arch=None, out=None, replaced=()):
     code = new.name
     S = fs.State(code, new)
     P, n, geom, bad = S.P, S.n0, S.geom, []
@@ -119,7 +119,7 @@ def main(new, old=None, arch=None, old_arch=None, out=None):
             was[k] = len(in_pieces(A, old, n0))
             if k not in M or (not k.startswith("optimized") and len(M[k]) != len(A)):
                 bad.append(f"{k}: maps missing")
-            elif len(M[k]) == len(A) and not k.startswith("optimized"):
+            elif len(M[k]) == len(A) and not k.startswith("optimized") and k not in {f"enacted {c}" for c in replaced}:
                 for r, (x, y) in enumerate(zip(A, M[k])):
                     if any(not np.allclose(np.bincount(x, W[q]), np.bincount(y, V[q])) for q in V):
                         bad.append(f"{k} map {r}: district totals changed")
@@ -138,17 +138,18 @@ def main(new, old=None, arch=None, old_arch=None, out=None):
                     bad.append(f"archive {f.name}: district totals changed")
                     break
             checked += x.size // n0
-    b4 = S.E.get("congress", {}).get("before")
-    if b4 and code in BEFORE_REDRAW:  # the earlier plan: its populations by Census block, to the person
+    for nm, b4, src in earlier_maps(code, "congress", S.E.get("congress", {})):  # each other plan: its populations by Census block, to the person
+        if not src.get("baf"):
+            continue
         d = np.array(b4["district"])
         got = np.bincount(d, V["pop"])[1:]
-        baf = read_baf(fs.ROOT / BEFORE_REDRAW[code]["baf"]).set_index("block")["district"]
+        baf = read_baf(fs.ROOT / src["baf"]).set_index("block")["district"]
         want = S.bl.groupby(S.bl.GEOID20.map(baf).astype("Int64"))["POP20"].sum()
         # (allowed: people in blocks on a precinct line, counted with the precinct on the other side)
         line = np.bincount(d, V["pop"] - np.bincount(S.unit, S.pop, minlength=n), minlength=len(got) + 1)[1:]
         off = max(abs(got[int(k) - 1] - v - line[int(k) - 1]) for k, v in want.items())
         if off > 0:
-            bad.append(f"earlier plan's district populations off by up to {off:.0f} people")
+            bad.append(f"{nm}: district populations off by up to {off:.0f} people")
     cut = {k: (len(in_pieces(A, new, n)), len(A)) for k, A in M.items()}
     split = {k: [b, was.get(k), m] for k, (b, m) in cut.items() if b}
     print(f"[{code}] {n} units, {len(G)} links and borders; open water: {len(open_)}; {checked} maps checked; problems: {'; '.join(map(str, bad[:8])) or 'none'}")
@@ -167,5 +168,6 @@ if __name__ == "__main__":
     ap.add_argument("--archive", type=Path)
     ap.add_argument("--old-archive", type=Path)
     ap.add_argument("--json", type=Path)
+    ap.add_argument("--replaced", nargs="*", default=[], help="chambers whose enacted map was replaced (finish_state.py --plan)")
     a = ap.parse_args()
-    sys.exit(main(a.dir.resolve(), a.old, a.archive, a.old_archive, a.json))
+    sys.exit(main(a.dir.resolve(), a.old, a.archive, a.old_archive, a.json, a.replaced))

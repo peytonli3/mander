@@ -24,7 +24,7 @@ def main():
         for key, c in json.loads(f.read_text()).items():
             if not isinstance(c, dict) or not c.get("plan"):
                 continue
-            for e, old in ((c, ""), (c.get("before"), ", before the redraw")):
+            for e, old in ((c, ""), (c.get("before"), ", before the redraw"), *((o, f", {o['note']}") for o in c.get("others") or [])):
                 if not e:
                     continue
                 src = re.sub(r" \((NationalCD119|plans as submitted|as submitted|blocks by|district shapes)[^()]*(\([^()]*\)[^()]*)*\)", "", e.get("source") or "")

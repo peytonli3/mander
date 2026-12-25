@@ -636,9 +636,47 @@ BEFORE_REDRAW = {ab: {"plan": plan, "enacted": year, "source": _B119, "baf": f"d
     ("TX", "2021 congressional plan", "2021"),
     ("UT", "2021 congressional plan", "2021"))}
 
+# ---------------------------------------------------------------- the decade's other U.S. House maps
+# 2026-12-23/25 (user): maps used in 2022 only, and maps adopted but never used. Stored in the chamber's entry in enacted.json
+# ("others", a list; id: the name in this table), added by `pipeline/finish_state.py <ST> --other ID`. label: the menu's words;
+# note: after the plan's name. Sources and checks: DATA_SOURCES.md.
+_B118 = "Census Bureau block equivalency file, 118th Congress (plans as submitted by the state)"
+
+
+def _other(ab, id_, label, note, plan, date, src, tag):
+    return {"id": id_, "label": label, "note": note, "plan": plan, "enacted": date, "source": src,
+            "baf": f"data/raw/{ab}/baf_congress_{tag}.txt"}
+
+
+OTHER_MAPS = {ab: [_other(ab, *x) for x in rows] for ab, rows in {
+    "IN": [("2025", "2025, rejected", "passed by the state House, rejected by the state Senate in December 2025, never used", "2025 congressional plan (HB 1032)",
+            "2025-12-05", "text of House Bill 1032, Indiana General Assembly", "2025_hb1032")],
+    "AL": [("2021", "2021–2023", "used in 2022", "2021 congressional plan (HB 1)", "2021-11-04", _B118, "cd118")],
+    "GA": [("2021", "2021–2023", "used in 2022", "2021 congressional plan (SB 2EX)", "2021-12-30", _B118, "cd118")],
+    "LA": [("2022", "2022–2024", "used in 2022", "2022 congressional plan (HB 1)", "2022-03-30", _B118, "cd118")],
+    "NY": [("2022", "2022–2024", "used in 2022", "2022 congressional plan (special master)", "2022-05-20", _B118, "cd118"),
+           ("2022-legislature", "2022, struck down", "struck down in April 2022, never used", "2022 congressional plan (legislature)", "2022-02-03",
+            _RDH + "2022 New York Congressional Districts Plan (invalidated April 27, 2022)", "2022_invalidated")],
+    "NC": [("2022", "2022–2023", "used in 2022", "2022 congressional plan (court-drawn)", "2022-02-23", _B118, "cd118"),
+           ("2021", "2021, struck down", "struck down in February 2022, never used", "2021 congressional plan (SL 2021-174)", "2021-11-04",
+            _RDH + "2021 North Carolina Congressional Districts Plan (invalidated February 4, 2022; district shapes)", "2021_invalidated")],
+    "MD": [("2021", "2021, struck down", "struck down in March 2022, never used", "2021 congressional plan (HB 1)", "2021-12-09",
+            _RDH + "2021 Maryland Congressional Districts Plan (invalidated March 25, 2022; district shapes)", "2021_invalidated")],
+    "MO": [("2025", "2025, rejected by voters", "rejected by voters in November 2026, never used", "2025 congressional plan (HB 1)", "2025-09-28",
+            _RDH + "2025 Missouri Congressional Districts Plan (district shapes)", "2025_hb1")],
+    "VA": [("2026", "2026, struck down", "struck down in May 2026, never used", "2026 congressional plan (HB 29)", "2026-04-21",
+            _RDH + "2026 Virginia Congressional Districts Approved Plan (overturned)", "2026_overturned")]}.items()}
+
+
+def earlier_maps(code, chamber, entry):
+    """Every other map of a chamber's entry in enacted.json: (name, its record, the states.py record with its block file)."""
+    out = [(f"earlier {chamber}", entry["before"], BEFORE_REDRAW.get(code, {}))] if entry.get("before") else []
+    known = {x["id"]: x for x in OTHER_MAPS.get(code, [])}
+    return out + [(f"other {chamber} {o['id']}", o, known.get(o["id"], {})) for o in entry.get("others") or []]
+
 # ---------------------------------------------------------------- statehouses for the remaining states (trial only)
 # 2026-12-12 (user: "setup enacted maps too in all states with not weird state legislatures"; "skip the coarse ones
-# for now"): with MANDER_TRIAL=1 only, each remaining state gets its legislative chambers from the Census Bureau's
+# for now"): each remaining state gets its legislative chambers from the Census Bureau's
 # national block equivalency files (2024 file where the state is in it, else 2022), added to the built state by
 # pipeline/finish_state.py --plan (precincts split along the lines, no rebuild). Chambers of two-member districts that share one
 # map (Arizona, Idaho, New Jersey: each Senate district also elects two House members) are one "legislature" chamber,
@@ -668,29 +706,34 @@ _LEG_TRIAL = {
     "VA": [("senate", 40), ("house", 100)], "WV": [("senate", 17), ("house", 100)],
     "WY": [("senate", 31), ("house", 62)],
 }
-if __import__("os").environ.get("MANDER_TRIAL") == "1":
-    # (user, 2026-12-17; trial first) going from 0% to 100% compact is worth the same in every state (0.2 seats)
-    for _st in STATES.values():
-        if "optimize" in _st:
-            _st["optimize"] = {**_st["optimize"], "tidy_weights": {**_st["optimize"]["tidy_weights"], "pp_worth": 0.2}}
-    for _ab, _chs in _LEG_TRIAL.items():
-        _st = STATES[_ab]
-        _ens_leg = _ens(1, 300 + 10 * list(_LEG_TRIAL).index(_ab), **{k: n for k, n in _chs})
-        for _key, _n in _chs:
-            _kind = "sldl" if _key in ("house", "assembly") else "sldu"
-            _y24 = _ab in _IN24[_kind]
-            _file = {("sldu", False): _SLDU22_LOCAL, ("sldl", False): _SLDL22_LOCAL,
-                     ("sldu", True): _SLDU24_LOCAL, ("sldl", True): _SLDL24_LOCAL}[(_kind, _y24)]
-            _member = rf"{_st['fips']}_{_ab}_{_kind.upper()}{'24' if _y24 else '22'}\.txt$"
-            _label = {"senate": "Senate", "house": _LOWER.get(_ab, "House"), "assembly": "Assembly",
-                      "legislature": "Legislature"}[_key]
-            _plan = (f"Legislative districts ({'2024' if _y24 else '2022'} elections)" +
-                     (", two members each" if _key == "legislature" and _ab != "NE" or (_ab, _key) == ("WV", "senate")
-                      else ""))
-            _st["chambers"][_key] = _chamber(f"{_ab} {_label}", _n, _plan, None,
-                                             _BEF24 if _y24 else _BEF22, _file, _member, 0.05)
-            _st["ensemble"][_key] = _ens_leg[_key]
-            _st["optimize"]["steps"][_key] = 200_000
+# (on trial until 2026-12-25; the site's since then)
+# (user, 2026-12-17; trial first) going from 0% to 100% compact is worth the same in every state (0.2 seats)
+for _st in STATES.values():
+    if "optimize" in _st:
+        _st["optimize"] = {**_st["optimize"], "tidy_weights": {**_st["optimize"]["tidy_weights"], "pp_worth": 0.2}}
+for _ab, _chs in _LEG_TRIAL.items():
+    _st = STATES[_ab]
+    _ens_leg = _ens(1, 300 + 10 * list(_LEG_TRIAL).index(_ab), **{k: n for k, n in _chs})
+    for _key, _n in _chs:
+        _kind = "sldl" if _key in ("house", "assembly") else "sldu"
+        _y24 = _ab in _IN24[_kind]
+        _file = {("sldu", False): _SLDU22_LOCAL, ("sldl", False): _SLDL22_LOCAL,
+                 ("sldu", True): _SLDU24_LOCAL, ("sldl", True): _SLDL24_LOCAL}[(_kind, _y24)]
+        _member = rf"{_st['fips']}_{_ab}_{_kind.upper()}{'24' if _y24 else '22'}\.txt$"
+        _label = {"senate": "Senate", "house": _LOWER.get(_ab, "House"), "assembly": "Assembly",
+                  "legislature": "Legislature"}[_key]
+        _plan = (f"Legislative districts ({'2024' if _y24 else '2022'} elections)" +
+                 (", two members each" if _key == "legislature" and _ab != "NE" or (_ab, _key) == ("WV", "senate")
+                  else ""))
+        _st["chambers"][_key] = _chamber(f"{_ab} {_label}", _n, _plan, None,
+                                         _BEF24 if _y24 else _BEF22, _file, _member, 0.05)
+        _st["ensemble"][_key] = _ens_leg[_key]
+        _st["optimize"]["steps"][_key] = 200_000
+# (user, 2026-12-25) Mississippi redrew both chambers in a special session, for the 2027 elections
+for _key, _res in (("house", "JR 1"), ("senate", "JR 201")):
+    STATES["MS"]["chambers"][_key].update(plan=f"2026 {_key.title()} plan ({_res})", enacted="2026-12-11", baf_member=None,
+                                          baf=f"local:data/raw/MS/baf_{_key}_dec2026.txt",
+                                          source="Mississippi Automated Resource Information System (MARIS), official block equivalency files (adopted plans)")
 
 # Veto override (power gerrymanders, trial; user, 2026-12-20): the share of a chamber needed to override the governor, from
 # NCSL's table of state constitutions (pasted by the user; ncsl.org refuses automated access). Counted as a share of seats
@@ -709,7 +752,7 @@ for _ab, _st in STATES.items():
         if _key != "congress" and _ab in VETO_OVERRIDE:
             _ch.setdefault("supermajority", VETO_OVERRIDE[_ab])
 
-# (user, 2026-12-21; every state since 2026-12-24) Proportional minority representation (optimize.py minority kinds), U.S. House
+# (user, 2026-12-21; every state since 2026-12-24) Proportional minority representation (optimize.py minority kinds), U.S. House;
+# since 2026-12-25 (user) every statehouse chamber too
 for _st in STATES.values():
-    if _st["chambers"].get("congress", {}).get("seats", 0) > 1:
-        _st["minority"] = True
+    _st["minority"] = True

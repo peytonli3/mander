@@ -5,7 +5,7 @@ import { dataUrl, getJSON, swingShares } from "./data";
 import { encodeShift, marginShift, shareColorExpression, swingColorExpression } from "./colors";
 import { type Demographics, type Group, EXTRAS, LARGEST_ORDER, demoRow, loadExtra, groupColorExpression, groupCount, groupShare, largestCode, loadDemographics } from "./demographics";
 import { findPlans, floorLevels, forgetOptimized, loadOptimized, optAssignment } from "./optimized";
-import { isTied, winProb } from "./metrics";
+import { isTied } from "./metrics";
 import type { Optimized } from "./optimized";
 
 export interface NatSetting {
@@ -508,8 +508,8 @@ export class National {
   }
 
   /** Democratic and total seats of the shown plans after the swing, and states shown with a fallback. */
-  seats(swing: number): { dem: number; tied: number; total: number; notes: string[]; expDem: number; shares: number[]; rows: SeatRow[] } {
-    let dem = 0, tied = 0, total = 0, expDem = 0;
+  seats(swing: number): { dem: number; tied: number; total: number; notes: string[]; shares: number[]; rows: SeatRow[] } {
+    let dem = 0, tied = 0, total = 0;
     const shares: number[] = [];
     const rows: SeatRow[] = [];
     const notes: string[] = [];
@@ -528,12 +528,11 @@ export class National {
         const v = d[k] / t[k];
         if (isTied(v)) tied++;
         else if (v > 0.5) dem++;
-        expDem += winProb(v);
         shares.push(v);
         rows.push({ abbr: st.abbr, d: st.seats < 2 ? 0 : k, share: v });
       }
     }
-    return { dem, tied, total, notes, expDem, shares, rows };
+    return { dem, tied, total, notes, shares, rows };
   }
 
   /** What a precinct belongs to in the current view: its votes (the shown year) and its two-party share after the swing. */

@@ -3,11 +3,9 @@
 Personal, non-commercial redistricting simulator. Fully static site: all data is built offline per
 state, and the browser does the rest (metrics, swing, drawing, optimizing drawn maps).
 
-**States built:**
-- **Live site** (`web/public/data/`): 35 states with precincts and enacted maps. Optimized U.S. House maps for CT,
-  FL, MA, ME, MI, NC, NY, PA, WA and WI, and all three of North Carolina's chambers.
-- **Trial build** (`data/trial/`, opened with `?trial`): every state and DC, rebuilt with the newer pipeline. It has
-  optimized U.S. House maps for all 44 states with more than one district. It is meant to replace the live data.
+**States built:** every state and DC, in `web/public/data/` (since 2026-12-25, when the trial build became the site's data):
+U.S. House maps for all 44 states with more than one district and 89 state legislative chambers. A new trial build goes in
+`data/trial/` and opens with `?trial`.
 
 **Pages:** the home page (`web/index.html`), the maps (`web/map.html`), findings, detecting gerrymanders, methodology, and sources.
 The text is in [web/content/](web/content/) (`home.md`, `findings.md`, `detecting.md`, `sources.md`); the methodology page shows
