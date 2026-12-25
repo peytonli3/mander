@@ -148,4 +148,6 @@ Gerrymanders at Any may also list up to 2 safer maps: the same seats, won more s
 - **Balance & polish** evens out population first, then improves compactness, detached pieces and county splits.
   - **Protect D or R seats** keeps every seat that party holds past the margin you pick. It gives up one only if population can't be balanced otherwise.
   - **Unbiased** ignores votes.
-  - **Light** only adjusts borders, **Medium** also redraws pairs of districts, and **Heavy** also fills in bays and trims arms.
+  - **Balance only** evens out population and stops there. **Light** only adjusts borders, **Medium** also redraws pairs of districts, and **Heavy** also fills in bays and trims arms.
+  - Districts left empty are filled in at random first.
+- **Custom** maps can have up to 500 districts per state, with a population limit from ±0.1% to ±25%. A House size is divided among the states with the formula used after each census (equal proportions, 2020 populations).

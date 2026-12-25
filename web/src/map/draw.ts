@@ -25,16 +25,18 @@ export function adjacency(d: StateData): Adjacency {
 }
 
 type Change = [pid: number, from: number, to: number];
+/** One undo step: the precincts changed, and the number of districts if that changed too (custom maps). */
+interface Step { c: Change[]; seats?: [from: number, to: number] }
 
 export class Drawing {
-  readonly seats: number;
+  seats: number;
   readonly assign: Uint16Array; // 0 = unassigned, else 1..seats
-  readonly pop: Float64Array; // per district (index 0 = unassigned)
-  readonly dem: Float64Array;
-  readonly rep: Float64Array;
-  readonly count: Int32Array;
-  private undoStack: Change[][] = [];
-  private redoStack: Change[][] = [];
+  pop: Float64Array; // per district (index 0 = unassigned)
+  dem: Float64Array;
+  rep: Float64Array;
+  count: Int32Array;
+  private undoStack: Step[] = [];
+  private redoStack: Step[] = [];
   private stroke: Map<number, number> | null = null; // pid -> district before this stroke
   constructor(private d: StateData, seats: number, init?: ArrayLike<number>) {
     this.seats = seats;
@@ -81,8 +83,36 @@ export class Drawing {
     if (!s) return [];
     const changes: Change[] = [];
     for (const [i, from] of s) if (this.assign[i] !== from) changes.push([i, from, this.assign[i]]);
-    if (changes.length) { this.undoStack.push(changes); this.redoStack = []; }
+    if (changes.length) { this.undoStack.push({ c: changes }); this.redoStack = []; }
     return changes.map((c) => c[0]);
+  }
+
+  /** Room for another number of districts (their precincts are the caller's business). */
+  private setSeats(k: number) {
+    const fit = <T extends Float64Array | Int32Array>(old: T, fresh: T) => { fresh.set(old.subarray(0, Math.min(old.length, k + 1))); return fresh; };
+    this.pop = fit(this.pop, new Float64Array(k + 1));
+    this.dem = fit(this.dem, new Float64Array(k + 1));
+    this.rep = fit(this.rep, new Float64Array(k + 1));
+    this.count = fit(this.count, new Int32Array(k + 1));
+    this.seats = k;
+  }
+
+  /** Change the number of districts, and the plan too if one is given, as one undo step. Without a plan: added districts
+   *  are empty, and removed ones (the highest numbers) leave their precincts undrawn. */
+  resize(k: number, plan?: ArrayLike<number>) {
+    const from = this.seats;
+    if (k > from) this.setSeats(k);
+    this.beginStroke();
+    for (let i = 0; i < this.assign.length; i++) {
+      const v = plan ? plan[i] : this.assign[i];
+      this.paint(i, v >= 0 && v <= k ? v : 0);
+    }
+    const before = this.undoStack.length;
+    this.endStroke();
+    if (k < from) this.setSeats(k);
+    if (k === from) return;
+    if (this.undoStack.length === before) { this.undoStack.push({ c: [] }); this.redoStack = []; }
+    this.undoStack[this.undoStack.length - 1].seats = [from, k];
   }
 
   /** Replace the whole plan (one undo step unless record = false). */
@@ -101,20 +131,18 @@ export class Drawing {
   get canUndo() { return this.undoStack.length > 0; }
   get canRedo() { return this.redoStack.length > 0; }
 
-  undo(): number[] {
-    const c = this.undoStack.pop();
-    if (!c) return [];
-    for (let k = c.length - 1; k >= 0; k--) this.setRaw(c[k][0], c[k][1]);
-    this.redoStack.push(c);
-    return c.map((x) => x[0]);
-  }
-
-  redo(): number[] {
-    const c = this.redoStack.pop();
-    if (!c) return [];
-    for (const [i, , to] of c) this.setRaw(i, to);
-    this.undoStack.push(c);
-    return c.map((x) => x[0]);
+  /** Undo or redo one step; false if there is none. */
+  undo(): boolean { return this.replay(this.undoStack, this.redoStack, 1, 0); }
+  redo(): boolean { return this.replay(this.redoStack, this.undoStack, 2, 1); }
+  private replay(from: Step[], to: Step[], side: 1 | 2, end: 0 | 1): boolean {
+    const step = from.pop();
+    if (!step) return false;
+    const k = step.seats?.[end];
+    if (k !== undefined && k > this.seats) this.setSeats(k);
+    for (const c of side === 1 ? [...step.c].reverse() : step.c) this.setRaw(c[0], c[side]);
+    if (k !== undefined && k < this.seats) this.setSeats(k);
+    to.push(step);
+    return true;
   }
 
   /** Auto-clean (within the current stroke, so one undo reverts both): every detached piece of a district of at most
@@ -255,4 +283,5 @@ export interface PlanFile {
   seats: number;
   n_precincts: number;
   assignment: number[]; // per precinct, in precincts.json order; 0 = unassigned
+  tol?: number; // custom maps: the population limit
 }

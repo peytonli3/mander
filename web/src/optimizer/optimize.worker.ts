@@ -2,8 +2,8 @@
 // keeps the best, ranked like the site).
 //
 // 1. Prepare: assign unassigned precincts to a neighboring district and reattach stray pieces to the neighbor they
-//    touch most. Population is not fixed here: the search balances it gradually, as the pipeline's staged
-//    population tolerance does.
+//    touch most. Districts with no precincts get land first (balance.ts fillEmpty). A drawing outside the population
+//    limit is then evened out (balance.ts evenOut), and only if that fails by the staged search below.
 // 2. Seats (about 3/4 of the time): ReCom short bursts (merge two neighboring districts, draw a random spanning
 //    tree, cut it into two halves; bursts of 10 steps from the best plan so far) with the pipeline's seat score
 //    (RustReCom `mander`): seats won by the margin, then total seats won (In reach: win chances), then
@@ -40,6 +40,8 @@ export interface OptInput {
    *  equalizing; medium = also ReCom bursts (seats, then the tie-breakers), peninsula swaps and the county cleanup;
    *  heavy = also the pipeline's hull polish (bays, arms, corner counties; hullpolish.ts), which needs `xy` */
   effort?: "light" | "medium" | "heavy";
+  /** (2026-12-25) stop once the population is even: no polishing ("Balance only", and the Random start) */
+  balanceOnly?: boolean;
   xy?: Float64Array; // precinct centroids (x scaled by cos(latitude)): x0, y0, x1, y1, ...
   usable: Uint8Array; // per CSR entry: 1 = a connection districts may rely on (the pipeline's water rules)
   land: Uint8Array; // per CSR entry: 1 = a shared boundary over land (border moves stay on these)
@@ -57,6 +59,7 @@ export type OptMessage =
   | { type: "done"; assign: Int32Array; steps: number; feasible: boolean; note: string; climbFailed?: { reached: number; wins: number } }
   | { type: "error"; message: string };
 
+import { evenOut, fillEmpty, winBack, type Keep, type Units } from "./balance";
 import { hullPolish } from "./hullpolish";
 
 let stopFlag = false;
@@ -131,7 +134,8 @@ function run(I: OptInput) {
   // ---------------------------------------------------------------- prepare
   const dPop = new Float64Array(seats + 1);
   const recount = () => { dPop.fill(0); for (let i = 0; i < n; i++) dPop[a[i]] += pop[i]; };
-  if (!a.some((x) => x > 0)) throw new Error("the drawing is empty: paint at least one precinct for every district");
+  const units: Units = { n, start, nbr, elen, usable, land: landE, pop, county: I.county, xy: I.xy };
+  const filled = fillEmpty(units, a, seats, rand); // (districts not drawn yet)
   // unassigned -> the neighboring district with the least population (breadth-first from assigned land)
   let pending = true;
   while (pending) {
@@ -150,7 +154,7 @@ function run(I: OptInput) {
     if (pending && !progressed) break;
   }
   for (let d = 1; d <= seats; d++) {
-    if (!a.some((x) => x === d)) throw new Error(`district ${d} is empty: draw at least one precinct for every district`);
+    if (!a.some((x) => x === d)) throw new Error(`district ${d} is empty and there is nothing left to split for it`);
   }
   // stray pieces: keep each district's largest piece; reattach the others to the neighbor they touch most
   const comp = new Int32Array(n);
@@ -529,6 +533,7 @@ function run(I: OptInput) {
   // ---------------------------------------------------------------- search
   const notes: string[] = [];
   let steps = 0, lastPost = 0;
+  if (filled) notes.push(`${filled} empty district${filled > 1 ? "s" : ""} filled in`);
   let best = Int32Array.from(a);
   tally(best);
   let [bestScore, bestWins, bestOk] = score();
@@ -611,16 +616,47 @@ function run(I: OptInput) {
         bursts(b0 + ((i + 1) / bTargets.length) * (until - b0), "balance");
       }
     };
+    // first the direct way (balance.ts, 2026-12-25): seconds even for a drawing far from balance. Up to a third of the
+    // time for tries that keep every seat; what it can't do is left to the staged search
+    // (a precinct with more people than a district may have: no map is within the limit -- a few seconds, as close as it gets)
+    const hopeless = pop.some((x) => x > ideal * (1 + I.tol));
+    const direct = (wins: number, until: number) => {
+      if (hopeless) until = Math.min(until, performance.now() + 5000);
+      const keep: Keep | null = wins > 0 && !I.unbiased ? { own: I.target === "dem" ? I.dem : I.rep, other: I.target === "dem" ? I.rep : I.dem, thr, wins } : null;
+      let top: { assign: Int32Array; dev: number } | null = null;
+      const from = Int32Array.from(best);
+      for (let t = 0; t < 40 && performance.now() < until && !stopFlag && !bestOk; t++) {
+        // (keeping seats: a try that refuses every loss, then ones that even out first and win back what they lost)
+        const strict = t === 0;
+        let o = evenOut(units, from, seats, I.tol, rand, keep && strict ? performance.now() + (until - performance.now()) / 6 : until, keep, strict, () => stopFlag, (asg) => {
+          if (performance.now() - lastPost < 300) return;
+          lastPost = performance.now();
+          post({ type: "progress", phase: "balance", steps, wins, score: bestScore, feasible: false, assign: Int32Array.from(asg) });
+        });
+        steps++;
+        if (keep && !strict) {
+          const back = o.ok ? winBack(units, o.assign, seats, I.tol, rand, Math.min(until, performance.now() + Math.max(2500, (until - performance.now()) / 3)), keep, () => stopFlag) : null;
+          if (!back) continue;
+          o = { ...o, assign: back };
+        }
+        if (!top || o.dev < top.dev) top = o;
+        if (o.ok) { best = Int32Array.from(o.assign); rescoreBest(); break; }
+      }
+      // (closer than it was, but not there: the staged search goes on from it)
+      if (!bestOk && top) { best = Int32Array.from(top.assign); rescoreBest(); }
+    };
     balWins = keepWins;
     rescoreBest();
-    runStages(I.unbiased ? tAt + allot : tAt + (2 / 3) * allot);
+    direct(keepWins, tAt + allot / 3);
+    if (!bestOk && !hopeless) runStages(I.unbiased ? tAt + allot : tAt + (2 / 3) * allot);
     let lostOne = false;
     if (!bestOk && !I.unbiased && keepWins > 0 && !stopFlag) {
       // could not balance keeping every seat: the last third may give up one
       balWins = keepWins - 1;
       seatFloor = Math.min(seatFloor, keepWins - 1); // (the rest of the run keeps the one fewer)
       rescoreBest();
-      runStages(tAt + allot);
+      direct(balWins, tAt + 0.8 * allot);
+      if (!bestOk && !hopeless) runStages(tAt + allot);
       lostOne = bestOk;
     }
     const okBal = bestOk;
@@ -630,13 +666,22 @@ function run(I: OptInput) {
     if (!okBal) {
       let dv = 0;
       for (let d = 1; d <= seats; d++) dv = Math.max(dv, Math.abs(dPop[d] / ideal - 1));
-      post({ type: "error", message: `could not bring population within ±${(I.tol * 100).toFixed(0)}% in the time for balancing` +
+      if (I.unbiased) { // (nothing to protect: the closest it got is better than the drawing as it was)
+        post({ type: "done", assign: Int32Array.from(best), steps, feasible: false, note: "closest:" });
+        return;
+      }
+      post({ type: "error", message: `could not bring population within ±${+(I.tol * 100).toFixed(2)}% in the time for balancing` +
         `${I.unbiased ? "" : ", even giving up one seat"} (best: up to ${(dv * 100).toFixed(1)}% off, from ${(dev0 * 100).toFixed(1)}%)` });
       return;
     }
     balancedFirst = true;
     notes.push(`population balanced first from ${(dev0 * 100).toFixed(1)}% off` +
-      (I.unbiased ? "" : lostOne ? `, giving up one seat (${keepWins} -> ${keepWins - 1}): it could not be done keeping every seat` : ", keeping every seat"));
+      (I.unbiased || filled === seats ? "" : lostOne ? `, giving up one seat (${keepWins} -> ${keepWins - 1}): it could not be done keeping every seat` : ", keeping every seat"));
+  }
+  if (I.balanceOnly) {
+    if (fixedPieces) notes.push(`${fixedPieces} stray piece${fixedPieces > 1 ? "s" : ""} reattached`);
+    post({ type: "done", assign: best, steps, feasible: bestOk, note: notes.join("; ") });
+    return;
   }
   // below the compactness floor: climb to it first, keeping every seat
   if (I.ppFloor > 0) {

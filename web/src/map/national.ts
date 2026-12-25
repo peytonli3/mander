@@ -9,14 +9,17 @@ import { isTied } from "../shared/metrics";
 import type { Optimized } from "./optimized";
 
 export interface NatSetting {
-  plan: "enacted" | "before" | "random" | "optimized"; // before: the 2024 map where a state redrew mid-decade, else the
+  plan: "enacted" | "before" | "random" | "optimized" | "mine"; // mine: one of the visitor's own national maps (`mine`: its id); before: the 2024 map where a state redrew mid-decade, else the
   // enacted one; random: each state's 50th percentile random map (pipeline/ensembles/representative.py)
   kind: "gerrymander" | "proportional" | "competitive" | "typical" | "symmetric" | "compact" | "fewest_splits" | "minority";
   target: "dem" | "rep";
   margin: number;
   county: boolean;
   level: number; // compactness level index (0 = no limit)
+  mine?: string;
 }
+/** A state's part of the visitor's national map: its number of districts, and the drawing if there is one. */
+export type OwnPart = { seats: number; assign: ArrayLike<number> | null };
 export const DEFAULT_NAT: NatSetting = { plan: "enacted", kind: "gerrymander", target: "rep", margin: 0, county: false, level: 1 }; // (≥ 40% compact by default, user 2026-12-19)
 
 export type NatView = "house" | "precincts" | "counties";
@@ -56,7 +59,9 @@ interface StateNat {
   opt: Optimized | null | undefined; // (undefined: not read yet)
   assign: ArrayLike<number> | null; // the shown plan
   note: string; // what was shown, if not the setting itself
-  seats: number;
+  seats: number; // districts in the shown map
+  house: number; // its U.S. House seats
+  undrawn?: boolean; // the visitor's national map has nothing here yet: gray
   cut: Uint8Array;
   coarseIndex: Record<string, string> | null; // plan key -> whole-district shapes file (coarse/<hash>.json)
   fresh?: number; // the show() call that last read its saved maps (they change as the optimizer runs)
@@ -83,7 +88,7 @@ async function load(abbr: string): Promise<StateNat | null> {
   const ch: NatChamber = enacted.congress ?? { seats: abbr === "DC" ? 0 : 1, district: null };
   return { abbr, n: p.n, dem: p.dem, rep: p.rep, v24: { dem: p.dem, rep: p.rep }, county: p.county, countyNames: p.county_names ?? {}, geoid: p.geoid ?? null,
     unit: p.unit_label ?? "precinct", nTile: p.n_tile_edges, pairs: [], ids: [], enacted: ch.district, before: ch.before?.district ?? null, opt: undefined, assign: null, note: "",
-    seats: ch.seats, cut: new Uint8Array(0),
+    seats: ch.seats, house: ch.seats, cut: new Uint8Array(0),
     coarseIndex: await getJSON<Record<string, string>>(dataUrl(abbr, "coarse/index.json")).catch(() => null),
     countyIds: new Map(), demo: undefined };
 }
@@ -167,6 +172,8 @@ export class National {
   private map: MLMap;
   private shown = false;
   private boxOf: (abbr: string) => [number, number, number, number]; // a state's bounds: west, south, east, north
+  /** The visitor's national map in one state (main.ts); null: the state has no part in it. */
+  own: (setting: NatSetting, abbr: string, n: number) => Promise<OwnPart | null> = async () => null;
   constructor(map: MLMap, boxOf: (abbr: string) => [number, number, number, number]) {
     this.map = map;
     this.boxOf = boxOf;
@@ -259,6 +266,7 @@ export class National {
     this.shown = true;
     this.view = view;
     const token = ++this.token;
+    this.ready = "";
     this.highlight(null);
     this.visible.clear();
     // each state on its own: its data, then its layers and colors, then it appears once its tiles are in; the bar
@@ -280,6 +288,9 @@ export class National {
         if (token !== this.token) return;
       }
       if (st) st.fresh = token;
+      const mine = s.plan === "mine" && view === "house", own = st && mine ? await this.own(s, a, st.n) : null;
+      if (token !== this.token) return;
+      if (st) { st.seats = own ? own.seats : st.house; st.undrawn = mine && !own?.assign; }
       if (st && s.plan === "optimized" && st.seats > 1 && st.opt === undefined) st.opt = await loadOptimized(a, "congress").catch(() => null);
       if (st) await useYear(st);
       if (st) await needExtra(st);
@@ -290,12 +301,12 @@ export class National {
       if (token !== this.token) return;
       // (D.C.: precincts only -- in the House and Counties views it keeps its statewide fill; a year without precinct
       // results for the state: statewide fill too)
-      if (!st || (view !== "precincts" && st.seats === 0) || st.noYear) { tick(); return; }
+      if (!st || (view !== "precincts" && st.seats === 0 && !mine) || st.noYear) { tick(); return; }
       this.addLayers(a);
       for (const id of [`nat-${a}-fill`, `nat-${a}-plines`, `nat-${a}-lines`, `nat-${a}-outline`]) this.map.setLayoutProperty(id, "visibility", "visible");
       this.visible.add(a);
       this.map.setPaintProperty(`nat-${a}-lines`, "line-width", this.lineWidth("hl") as never);
-      const p = st.seats < 2 ? { assign: new Uint8Array(st.n).fill(1), note: "", key: "atlarge" } : pick(st, s);
+      const p = mine ? { assign: own?.assign ?? null, note: "", key: own?.seats === 1 && own.assign && Array.from(own.assign).every((d) => d === 1) ? "atlarge" : undefined } : st.seats < 2 ? { assign: new Uint8Array(st.n).fill(1), note: "", key: "atlarge" } : pick(st, s);
       st.assign = p.assign;
       st.note = p.note;
       st.coarse = await this.setCoarse(st, p.key);
@@ -313,12 +324,15 @@ export class National {
       tick();
     }));
     if (token !== this.token) return;
+    this.ready = `${s.plan}:${s.mine ?? ""}`;
     this.stateLines();
     progress(-1, 100, "");
     onReady();
   }
 
   private token = 0;
+  /** The plan whose states are all in ("" while they load). */
+  ready = "";
 
   /** Zoomed out (below COARSE_ZOOM), the House and Counties views draw whole districts / counties from ready-made
    *  shapes; the precinct tiles take over from COARSE_ZOOM. Falls back to precincts when no shapes exist. */
@@ -502,7 +516,7 @@ export class National {
     for (let i = 0; i < st.n; i++) {
       const g = this.group(st, i);
       const t = T.get(g);
-      const v = this.view === "house" && !st.assign ? whole : t ? D.get(g)! / t : -1;
+      const v = this.view === "house" && (st.undrawn || (st.assign && g === 0)) ? -1 : this.view === "house" && !st.assign ? whole : t ? D.get(g)! / t : -1;
       this.map.setFeatureState({ source: src, sourceLayer: "precincts", id: i }, { v });
     }
     if (st.coarse && this.map.getSource(`natc-${st.abbr}`)) {  // the whole-district / county shapes
@@ -535,7 +549,8 @@ export class National {
     for (const [g, a] of sums) { val.set(g, encodeShift(sh(a))); a.forEach((x, k) => { all[k] += x; }); }
     const whole = encodeShift(sh(all));
     for (let i = 0; i < st.n; i++) {
-      const v = this.view === "house" && !st.assign ? whole : val.get(this.group(st, i)) ?? -1;
+      const g = this.group(st, i);
+      const v = this.view === "house" && (st.undrawn || (st.assign && g === 0)) ? -1 : this.view === "house" && !st.assign ? whole : val.get(g) ?? -1;
       this.map.setFeatureState({ source: src, sourceLayer: "precincts", id: i }, { v });
     }
     if (st.coarse && this.map.getSource(`natc-${st.abbr}`)) {
@@ -561,6 +576,7 @@ export class National {
     const rows: SeatRow[] = [];
     const notes: string[] = [];
     for (const st of states.values()) {
+      if (st.undrawn) continue;
       if (st.note) notes.push(`${st.abbr}: ${st.note}`);
       if (!st.assign || st.noYear) continue;
       const sh = this.swung(st, swing);
@@ -587,6 +603,7 @@ export class National {
     const st = states.get(abbr);
     if (!st || pid >= st.n || (this.view === "house" && !st.assign)) return null;
     const g = this.group(st, pid);
+    if (this.view === "house" && g === 0) return null; // (not drawn)
     let dem = 0, rep = 0;
     for (let i = 0; i < st.n; i++) if (this.group(st, i) === g) { dem += st.dem[i]; rep += st.rep[i]; }
     const { D, T } = this.sums(st, swing);

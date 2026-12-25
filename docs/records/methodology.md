@@ -635,6 +635,14 @@ setting and compactness level.
   opening. Links made before this still open.
 - 2026-12-25: exported shapes no longer carry zero-size holes or outlines that touch themselves, and the shapefile sits at
   the top of its .zip.
+- 2026-12-25 (user): custom maps in Draw mode (any number of districts up to 500 per state, by districts, people per
+  district or U.S. House size; limit ±0.1% to ±25%) and national maps made of one custom map per state. House sizes are
+  apportioned by equal proportions on the 2020 resident counts; the formula gives today's 435 seats in all 50 states.
+  "My maps" is one list for every state. Custom maps have no random maps, so no percentiles, % compact or grade.
+- 2026-12-25 (user): Balance & polish balances population directly first (web/src/optimizer/balance.ts): population flows
+  between neighboring districts, moved as border precincts, then single moves and swaps. A protected party's seats are kept,
+  or won back while balanced. The staged search runs only when this fails. Tested on 28 drawings (up to 348% off) and on
+  gerrymanders of PA, NC and TX for either party: all balanced, no seat lost.
 - 2026-12-25 (user): the trial build, with every state legislature, became the main site.
 - 2026-12-25 (user): national numbers on the text pages count all 435 U.S. House seats, one-district states included (429 before).
 - 2026-12-25 (user): in Precincts view, a click shows a circle per precinct sized by its margin in votes, over thin precinct lines.

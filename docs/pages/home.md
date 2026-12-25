@@ -8,7 +8,7 @@ Every ten years, each US state redraws their congressional districts. This site 
 
 ## What you can do here
 
-The maps page has the current districts for every state, 1,000 random maps for each legislative chamber covered, the strongest gerrymanders we could find for either party, and several kinds of fair maps. You can also draw your own map: open a state, choose Draw, and paint precincts into districts. Save your maps in your browser, share them with a link, or export them to other mapping apps.
+The maps page has the current districts for every state, 1,000 random maps for each legislative chamber covered, the strongest gerrymanders we could find for either party, and several kinds of fair maps. You can also draw your own map: open a state, choose Draw, and paint precincts into districts, with any number of districts you like. You can also redraw the whole country, such as for a 650-seat House. Save your maps in your browser, share them with a link, or export them to other mapping apps.
 
 [[chart: cards]]
 

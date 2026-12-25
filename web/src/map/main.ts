@@ -30,6 +30,9 @@ import { DISTRICT_PALETTE, Drawing, UNASSIGNED_COLOR, adjacency, b64url, colorDi
 import { packPlan, unpackPlan, type CodeData } from "./plancode";
 import type { Adjacency, PlanFile } from "./draw";
 import type { OptInput, OptMessage } from "../optimizer/optimize.worker";
+import { graphArrays } from "../optimizer/units";
+import { STATE_POP, apportion } from "../shared/apportion";
+import { CUSTOM, MAX_SEATS, MAX_TOL, MIN_TOL, type MyMap, type NatMap, deleteNatMap, myMaps, natEntry, natMap, natMaps, natSeats, natTotal, newId, seatsFor, writeMyMaps, writeNatMaps } from "./mymaps";
 
 // MapLibre 6 loads its worker from a separate module; let Vite serve/bundle it.
 setWorkerUrl(workerUrl);
@@ -82,7 +85,7 @@ const ordinal = (x: number) => {
 type View = "precincts" | "counties" | string; // "precincts", "counties" or a chamber key
 /** Views that show results, not a plan: precincts, or the same precincts colored by their county. */
 const isRaw = (v: View) => v === "precincts" || v === "counties";
-type PlanMode = "enacted" | "ensemble" | "optimized";
+type PlanMode = "enacted" | "ensemble" | "optimized" | "mine"; // mine: the visitor's own drawing or saved map
 
 /** Per chamber: which of the decade's other maps is shown in the enacted plan's place (user, 2026-12-25): "" the current
  *  one, "before" the one before the state's mid-decade redraw (2026-12-15), else the id of one of `others`. */
@@ -190,14 +193,14 @@ let pieceFocus: { d: number; kind: "pieces" | "detached" } | null = null;
 const PIECE_PALETTE = ["#d62728", "#1f77b4", "#2ca02c", "#ff7f0e", "#9467bd", "#17becf", "#e377c2", "#8c564b", "#bcbd22", "#000000"];
 let pieceIds: number[] = []; // precincts holding a piece number (feature state "pc") while focused
 let pieces: Int32Array = new Int32Array(0);
-let pendingPlan: { state: string; chamber: string; code: string; old: boolean } | null = null; // from a shared link: #m= (plancode.ts), or the older #plan=
+let pendingPlan: { state: string; chamber: string; code: string; old: boolean; seats: number; tol: number } | null = null; // from a shared link: #m= (plancode.ts), or the older #plan=
 // optimizing a drawn plan (Web Worker)
 // target: whose seats to protect ("none" = Unbiased: population and compactness only); margin: which seats count, as the
 // site's settings (buttons removed 2026-12-09, back 2026-12-23: drawing a map for +5..+20 or In reach needs them)
 const optSettings = { target: "dem" as "dem" | "rep" | "none", margin: 0, floor: 0, effort: "light" as Effort }; // floor: index into the site's levels
 // (user, 2026-12-22) effort levels in place of run times: each stops when it stalls, at the latest at its ceiling
-type Effort = "light" | "medium" | "heavy";
-const EFFORT_CEILING: Record<Effort, number> = { light: 60, medium: 120, heavy: 600 };
+type Effort = "balance" | "light" | "medium" | "heavy"; // (balance: population only, 2026-12-25)
+const EFFORT_CEILING: Record<Effort, number> = { balance: 60, light: 60, medium: 120, heavy: 600 };
 /** Precinct centroids for the Heavy polish (x scaled by cos of the mean latitude; a missing one takes its neighbors'
  *  mean), per state; null if the file is missing. */
 const xyCache = new Map<string, Float64Array | null>();
@@ -311,11 +314,11 @@ async function main() {
   wireDistrictOrder();
   wireDraw();
   wireEval();
-  const m = location.hash.match(/^#(m|plan)=([A-Za-z0-9_]+)\.([A-Za-z0-9_-]+)$/);
+  const m = location.hash.match(/^#(m|plan)=([A-Za-z0-9_]+)\.(?:(\d+)\.(\d+)\.)?([A-Za-z0-9_-]+)$/);
   const qs = new URLSearchParams(location.search).get("state")?.toUpperCase();
   const sq = new URLSearchParams(location.search).get("swing")?.split(","); // (a shared swing map: its pair)
   if (qs && sq?.length === 2 && sq[0] && sq[1] && sq[0] !== sq[1]) { swingPair = { from: sq[0], to: sq[1] }; linkSwing = true; }
-  if (m && qs) pendingPlan = { state: qs, chamber: m[2], code: m[3], old: m[1] === "plan" };
+  if (m && qs) pendingPlan = { state: qs, chamber: m[2], code: m[5], old: m[1] === "plan", seats: Number(m[3] ?? 0), tol: Number(m[4] ?? 0) / 1e4 };
   $("back").addEventListener("click", () => showUS());
   const brand = $("brand") as HTMLAnchorElement; // (user, 2026-12-25: an easy way back to the main page)
   brand.innerHTML = `<span>${LOGO}${SITE}</span><span class="go">Home</span>`;
@@ -523,6 +526,7 @@ function addUsLayers() {
   ];
   for (const l of layers) map.addLayer(l, firstSymbol);
   nat = new National(map, bboxOf);
+  nat.own = ownPart;
   focus = new DistrictFocus(map, SRC);
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") focus.hide(); });
   // the circles view: hovering anywhere in the district shows its county part (the circle under the cursor first,
@@ -584,7 +588,7 @@ function addUsLayers() {
       return;
     }
     const r = nat.info(abbr, pid, swing);
-    if (!r || !st) { showTooltip(`<div class="tt-title">${esc(st?.name ?? abbr)}</div><div class="muted tt-note">Click to open</div>`, e.originalEvent.clientX, e.originalEvent.clientY); return; }
+    if (!r || !st) { showTooltip(`<div class="tt-title">${esc(st?.name ?? abbr)}</div><div class="muted tt-note">${natSetting.plan === "mine" ? "Not drawn yet. Click to draw" : "Click to open"}</div>`, e.originalEvent.clientX, e.originalEvent.clientY); return; }
     const sh = r.share;
     nat.highlightState(null);
     nat.highlight(abbr, pid);
@@ -714,7 +718,11 @@ function natControls(): string {
       ${opt("minority", "Proportional racial representation", kindVal === "minority")}
       ${opt("compact", "Most compact", kindVal === "compact")}
       ${opt("fewest_splits", "Fewest county splits", kindVal === "fewest_splits")}
+      <optgroup label="Your national maps">${natMaps().map((m) => opt(`mine:${m.id}`, esc(m.name), s.plan === "mine" && s.mine === m.id)).join("")}
+      ${opt("new", "New national map…", false)}</optgroup>
     </select>
+    <button type="button" class="linkish" data-nat-maps>My maps</button>
+    ${natMineNote()}
     ${gerry ? `<select data-nat="margin" aria-label="Seat safety">
       ${[[-0.05, "In reach"], [0, "Any"], [0.025, "+5"], [0.05, "+10"], [0.075, "+15"], [0.1, "+20"]]
         .map(([m, l]) => opt(String(m), String(l), s.margin === m)).join("")}</select>
@@ -747,6 +755,7 @@ function wireNatControls() {
     const b = (e.target as HTMLElement).closest<HTMLElement>(".close-row");
     if (b?.dataset.state && mode === "us") void enterState(b.dataset.state);
   });
+  $("plan-note").addEventListener("click", (e) => { if ((e.target as HTMLElement).closest("[data-nat-maps]")) showMyMaps(); });
   $("plan-note").addEventListener("change", (e) => {
     const t = e.target as HTMLInputElement | HTMLSelectElement;
     const key = t.dataset.nat;
@@ -754,7 +763,9 @@ function wireNatControls() {
     const s = natSetting;
     if (key === "kind") {
       const v = t.value;
-      if (v === "enacted" || v === "before" || v === "random") s.plan = v;
+      if (v === "new") { newNatMap(); renderUsPanel(); return; }
+      if (v.startsWith("mine:")) { s.plan = "mine"; s.mine = v.slice(5); }
+      else if (v === "enacted" || v === "before" || v === "random") s.plan = v;
       else {
         s.plan = "optimized";
         if (v.startsWith("gerry_")) { s.kind = "gerrymander"; s.target = v.slice(6) as "dem" | "rep"; }
@@ -822,7 +833,7 @@ function renderUsPanel() {
     // statewide vote (D.C. has no voting seat)
     const drawn = new Set(nat ? nat.shownStates() : []);
     for (const { properties: p } of usStates.features) {
-      if (houseSeats(p) !== 1 || p.abbr === "DC" || drawn.has(p.abbr)) continue;
+      if ((natSetting.plan === "mine" && usView === "house") || houseSeats(p) !== 1 || p.abbr === "DC" || drawn.has(p.abbr)) continue;
       const s = swungShare(p.dem, p.rep);
       ns.total++;
       if (isTied(s)) ns.tied++;
@@ -846,6 +857,7 @@ function renderUsPanel() {
         </div>` +
         marginHistogram(ns.shares) + closestRaces(ns.rows);
     }
+    if (natSetting.plan === "mine" && !ns.total && usView === "house") html = "";
     setSummary(html);
     $("plan-note").innerHTML = usView === "house"
       ? natControls()
@@ -959,6 +971,8 @@ function showUS(animate = true) {
   history.replaceState(null, "", location.pathname + (TRIAL ? "?trial" : ""));
   clearUsHover();
   if (STATE) keepShown = { election: shownId(), group: colorGroup, view }; // (the state's settings, before they are cleared)
+  void flushSave();
+  if (drawing && view === CUSTOM && customNat && natMap(customNat)) { natSetting = { ...natSetting, plan: "mine", mine: customNat }; keepShown.view = "congress"; }
   if (keepShown.view && usViewFor(keepShown.view)) usView = usViewFor(keepShown.view)!;
   removeStateLayers();
   setUsFilter(null, false);
@@ -987,6 +1001,8 @@ async function enterState(abbr: string, animate = true) {
   if (fromUs) keepShown = { election: usSwing || linkSwing ? SWING_ID : usYear === 2020 ? "pres2020" : BASE_ELECTION, group: colorGroup, view: stateViewFor(usView) };
   else if (STATE) keepShown = { election: shownId(), group: colorGroup, view };
   linkSwing = false;
+  const wasNat = drawing && view === CUSTOM ? customNat : null;
+  void flushSave();
   mode = "state";
   current = st;
   history.replaceState(null, "", `?${DATA_QS}state=${abbr}${pendingPlan?.state === abbr ? location.hash : ""}`);
@@ -1013,7 +1029,10 @@ async function enterState(abbr: string, animate = true) {
   setSummary("");
   $("statewide").innerHTML = "";
   $("plan-note").textContent = "";
-  carryNat = fromUs && usView === "house" && natSetting.plan !== "enacted";
+  // (a state of the visitor's national map: straight to drawing it, from the national screen or from another state of it)
+  const natId = fromUs ? (usView === "house" && natSetting.plan === "mine" ? natSetting.mine : null) : wasNat;
+  if (natId && !pendingOpen && !pendingPlan) pendingOpen = { nat: natId };
+  carryNat = fromUs && usView === "house" && natSetting.plan !== "enacted" && natSetting.plan !== "mine";
   // (planMode / optChoice still hold the previous state's setting here: they are reset in setupState below)
   carryState = !fromUs && planMode.congress && optChoice.congress ? { mode: planMode.congress, choice: { ...optChoice.congress } } : null;
   loadBar(0, 2, `Loading ${st.name}`);
@@ -1073,8 +1092,12 @@ function setupState(d: StateData) {
   candNames = { dem: "Harris", rep: "Trump" };
   setOpponent(false);
   void loadElectionList(d.code);
+  minePick = {};
+  customNat = null;
+  customTol = customPref().tol;
+  data.enacted[CUSTOM] = { label: "Custom", seats: defaultCustomSeats(), plan: null, enacted: null, source: null, district: null };
   for (const k of Object.keys(data.enacted)) {
-    planMode[k] = data.enacted[k].district ? "enacted" : "optimized"; // (no enacted plan on file: the site's maps)
+    planMode[k] = k === CUSTOM ? "mine" : data.enacted[k].district ? "enacted" : "optimized"; // (no enacted plan on file: the site's maps)
     planPct[k] = 50;
     earlierPick[k] = "";
     optChoice[k] = { kind: "gerrymander", target: "rep", margin: 0, county: false, floorIndex: 1, alt: 0 }; // (≥ 40% compact by default, user 2026-12-19)
@@ -1082,13 +1105,13 @@ function setupState(d: StateData) {
   // opened from the national House view: the same setting (the controls fall back as usual where it isn't available)
   if (carryNat && data.enacted.congress) {
     const s = natSetting;
-    planMode.congress = s.plan === "random" ? "ensemble" : s.plan !== "optimized" && data.enacted.congress.district ? "enacted" : "optimized";
+    if (s.plan !== "mine") planMode.congress = s.plan === "random" ? "ensemble" : s.plan !== "optimized" && data.enacted.congress.district ? "enacted" : "optimized";
     earlierPick.congress = s.plan === "before" ? "before" : "";
     optChoice.congress = { kind: s.kind, target: s.target, margin: s.margin, county: s.county, floorIndex: s.level, alt: 0 };
     carryFallback = true;
   } else if (carryState && data.enacted.congress) {
     // from another state: its plan type and setting (enacted stays enacted where there is one)
-    const m = carryState.mode;
+    const m = carryState.mode === "mine" ? "enacted" : carryState.mode;
     planMode.congress = m === "enacted" && !data.enacted.congress.district ? "optimized" : m;
     optChoice.congress = { ...carryState.choice, alt: 0 };
     carryFallback = true;
@@ -1110,11 +1133,11 @@ function setupState(d: StateData) {
   // open on the map view shown before (the national view's House districts, counties or precincts; the previous state's
   // chamber, counties or precincts), where this state has it
   const kv = keepShown.view;
-  setView(kv && (isRaw(kv) || data.enacted[kv]) ? kv : kv === "congress" || !kv ? (data.enacted.congress ? "congress" : "precincts") : "precincts");
+  setView(kv && kv !== CUSTOM && (isRaw(kv) || data.enacted[kv]) ? kv : kv === "congress" || !kv ? (data.enacted.congress ? "congress" : "precincts") : "precincts");
   for (const b of document.querySelectorAll<HTMLButtonElement>("#mode-tabs button")) {
     b.setAttribute("aria-selected", String(b.dataset.mode === "view"));
   }
-  void restoreDrawings().then(() => applyPendingPlan());
+  void restoreDrawings().then(() => applyPendingPlan()).then(() => openPending());
 }
 
 async function loadElectionList(code: string) {
@@ -1358,9 +1381,14 @@ function wireControls() {
   for (const b of document.querySelectorAll<HTMLButtonElement>("#plan-buttons button, #plan-buttons-opt button")) {
     b.addEventListener("click", () => {
       planMode[view] = b.dataset.plan as PlanMode;
+      if (planMode[view] === "mine" && !mineChoices(view).some(([id]) => id === (minePick[view] ?? ""))) minePick[view] = mineChoices(view)[0]?.[0] ?? "";
       refreshPlan();
     });
   }
+  $<HTMLSelectElement>("mine-menu").addEventListener("change", (ev) => {
+    minePick[view] = (ev.target as HTMLSelectElement).value;
+    setView(view);
+  });
   $<HTMLSelectElement>("before-menu").addEventListener("change", (ev) => {
     earlierPick[view] = (ev.target as HTMLSelectElement).value;
     refreshPlan();
@@ -1629,19 +1657,23 @@ function setView(v: View) {
   }
   if (!map?.getSource(SRC)) return; // map not ready; the load handler calls setView again
   if (drawing && isRaw(v)) { setView(Object.keys(data.enacted)[0]); return; }
+  if (v === CUSTOM) syncCustom();
   if (drawing) { // (this chamber's own district colors, before the table's swatches are drawn)
     ensureDrawing(v);
     distColors = new Int32Array(0);
     applyDrawColors();
   }
   // single-district chambers (e.g. Alaska's at-large U.S. House seat) have no plans to choose
-  $("plan-section").hidden = isRaw(v) || drawing || (data.enacted[v]?.seats ?? 2) < 2;
+  $("plan-section").hidden = isRaw(v) || drawing || (v !== CUSTOM && (data.enacted[v]?.seats ?? 2) < 2);
+  $("custom-box").hidden = !drawing || v !== CUSTOM;
+  $("opt-floor").hidden = v === CUSTOM;
+  if (drawing && v === CUSTOM) { renderCustomBox(); if (!customSeen) { customSeen = true; optSettings.target = "none"; renderOptControls(); } }
   applyPrecinctLines();
   $("metrics-section").hidden = isRaw(v);
   ensemble = null;
   optimized = null;
   refreshPlan();
-  if (!isRaw(v)) {
+  if (!isRaw(v) && v !== CUSTOM) { // (custom maps have no random or optimized maps)
     // results still being computed are missing for now: check again every minute, so the Random plans
     // and Optimized buttons switch on as each stage finishes (no reload needed)
     const gen = ++viewGen;
@@ -1685,10 +1717,15 @@ function staleData() {
   $("plan-note").textContent = "This state's data was rebuilt since the page loaded. Reload the page to see the new plans.";
 }
 
+/** How far a district's population may be off in the chamber shown. */
+const popTol = () => view === CUSTOM ? (drawing ? customTol : shownTol) : ensemble?.stats.pop_tolerance ?? (view === "congress" ? 0.01 : 0.05);
+const pctTol = (t: number) => `±${+(t * 100).toFixed(2)}%`;
+
 /** The assignment currently on the map (null in precinct view). */
 function currentAssignment(): ArrayLike<number> | null {
   if (isRaw(view)) return null;
   if (drawing && drawings.has(view)) return drawings.get(view)!.assign;
+  if (planMode[view] === "mine") return mineAssignment(view);
   if (planMode[view] === "ensemble" && ensemble && ensembleIndex >= 0) return planAssignment(ensemble, ensembleIndex);
   if (planMode[view] === "optimized" && optimized && optIndex >= 0) return optAssignment(optimized, optIndex);
   return enactedShown(view);  // (null when there is no enacted plan: no districts shown)
@@ -1936,7 +1973,13 @@ function renderPlanNote() {
   }
   const ch = data.enacted[view];
   if (drawing) {
-    note.textContent = `Drawing a ${ch.label} plan (${ch.seats} districts).`;
+    const nm = view === CUSTOM ? natMap(customNat) : null;
+    note.textContent = nm ? `Drawing ${data.precincts.name}'s part of "${nm.name}" (${ch.seats} district${ch.seats === 1 ? "" : "s"}).`
+      : view === CUSTOM ? `Drawing a custom map (${ch.seats} district${ch.seats === 1 ? "" : "s"}).` : `Drawing a ${ch.label} plan (${ch.seats} districts).`;
+    return;
+  }
+  if (planMode[view] === "mine") {
+    note.textContent = view === CUSTOM ? `${ch.seats} district${ch.seats === 1 ? "" : "s"}, population limit ${pctTol(popTol())}.` : `Your map of the ${ch.label} (${ch.seats} districts).`;
     return;
   }
   const labels = "Districts are numbered after the enacted district they overlap most (matching districts one-to-one).";
@@ -2045,6 +2088,7 @@ function renderPlanSection() {
     b.setAttribute("aria-checked", String(b.dataset.plan === mode));
     b.disabled = (b.dataset.plan === "ensemble" && !ensemble) || (b.dataset.plan === "optimized" && !optimized) ||
       (b.dataset.plan === "enacted" && !data.enacted[view]?.district);
+    b.hidden = b.dataset.plan === "mine" ? !mineChoices(view).length : view === CUSTOM;
     if (b.dataset.plan === "enacted") b.title = data.enacted[view]?.district ? "" : "No enacted plan on file for this chamber yet";
   }
   const olds = earlierMaps(view), menu = $<HTMLSelectElement>("before-menu"), oldShown = earlierShown(view);
@@ -2052,6 +2096,12 @@ function renderPlanSection() {
   if (!menu.hidden) {
     menu.innerHTML = `<option value="">Current map</option>` + olds.map((x) => `<option value="${esc(x.id)}">${esc(earlierName(x))}</option>`).join("");
     menu.value = oldShown?.id ?? "";
+  }
+  const mineMenu = $<HTMLSelectElement>("mine-menu");
+  mineMenu.hidden = mode !== "mine";
+  if (mode === "mine") {
+    mineMenu.innerHTML = mineChoices(view).map(([id, l]) => `<option value="${esc(id)}">${esc(l)}</option>`).join("");
+    mineMenu.value = minePick[view] ?? "";
   }
   $("ensemble-controls").hidden = mode !== "ensemble";
   renderOptimizedControls(mode === "optimized");
@@ -2083,6 +2133,10 @@ function renderPlanSection() {
       const bad = METRICS.filter((m) => e[m.stat] !== undefined && Math.abs(m.value(shown) - (e[m.stat] as number)) > 1e-4).map((m) => m.label);
       console[bad.length ? "error" : "info"](`metric parity optimized ${optIndex}: ${bad.length ? "MISMATCH " + bad.join("; ") : "OK"}`);
     }
+  }
+  if (mode === "mine") {
+    const a = mineAssignment(view);
+    if (a && !Array.prototype.includes.call(a, 0)) plans.push(["Your map", evaluatePlan(ctx, a, ch.seats, shares0), a]);
   }
   renderSeatHero(ch.seats);
   renderGroupLine(ch.seats);
@@ -2828,6 +2882,7 @@ function districtPieces(assign: ArrayLike<number>, d: number, landOnly: boolean)
 function viewAssignment(v: string): ArrayLike<number> {
   if (v === view && planMode[v] === "ensemble" && ensemble && ensembleIndex >= 0) return planAssignment(ensemble, ensembleIndex);
   if (v === view && planMode[v] === "optimized" && optimized && optIndex >= 0) return optAssignment(optimized, optIndex);
+  if (planMode[v] === "mine") return mineAssignment(v) ?? new Uint16Array(data.precincts.n);
   return enactedShown(v) ?? new Uint16Array(data.precincts.n);
 }
 
@@ -2862,8 +2917,11 @@ function setDrawMode(on: boolean) {
   $("draw-section").hidden = !on;
   if (on) renderOptControls();
   if (!on) $("draw-chip").hidden = true;
+  buildViewButtons(); // (Custom: always offered in Draw mode)
   if (on) {
     const v = isRaw(view) ? Object.keys(data.enacted)[0] : view;
+    // (a custom map picked in View: that one is opened)
+    if (v === CUSTOM && minePick[CUSTOM]) { const x = myMaps().find((y) => y.id === minePick[CUSTOM]); if (x) void (x.nat ? openCustom(x.nat) : openMyMap(x)); }
     ensureDrawing(v, startFrom);
     shownColor = new Int32Array(data.precincts.n).fill(-2);
     distColors = new Int32Array(0);
@@ -2871,6 +2929,7 @@ function setDrawMode(on: boolean) {
   } else {
     painting = false;
     pieceFocus = null;
+    minePick[view] = "";
     setView(view);
   }
   applyDrawStyle();
@@ -2968,7 +3027,7 @@ function renderDrawPanel() {
   }
   const total = dr.pop.reduce((a, b) => a + b, 0);
   const ideal = total / n;
-  const tol = ensemble?.stats.pop_tolerance ?? (view === "congress" ? 0.01 : 0.05);
+  const tol = popTol();
   const swatch = (k: number) => k === 0 ? UNASSIGNED_COLOR : DISTRICT_PALETTE[distColors[k] ?? 0] ?? "#999";
   const rows: string[] = [];
   const pp = evaluatePlan(ctx, dr.assign, n, shares0).pp; // Polsby–Popper per district
@@ -2992,20 +3051,20 @@ function renderDrawPanel() {
       <td class="${empty ? "empty" : split ? "warn" : "detached"}${pieceFocus?.d === k ? " focused" : ""}"${split || detached[k] ? ` data-focus="${split ? "pieces" : "detached"}" role="button" tabindex="0"` : ""} title="${split ? "Not contiguous. Click to show its pieces, each in its own color" : crosses ? `Relies on a water connection that crosses one district ${crosses} relies on: two districts can't both depend on crossing water connections` : detached[k] ? "Parts not connected over land (joined only across water, by a bridge or a ferry). Click to show them, each in its own color" : ""}">${warn}</td></tr>`);
   }
   rows.push(`<tr class="row${selDistrict === 0 ? " sel" : ""}" data-d="0">
-    <td><span class="sw" style="background:${UNASSIGNED_COLOR}"></span>Unassigned</td>
-    <td>${int(dr.pop[0])}</td><td></td><td></td><td></td><td class="muted">${dr.count[0] ? int(dr.count[0]) + " precincts" : "eraser"}</td></tr>`);
+    <td colspan="2"><span class="end">${int(dr.pop[0])}</span><span class="sw" style="background:${UNASSIGNED_COLOR}"></span>Unassigned</td>
+    <td colspan="4" class="muted">${dr.count[0] ? int(dr.count[0]) + " precincts" : "eraser"}</td></tr>`);
   const overall = filled ? filled / invSum : NaN; // harmonic mean, as the site's compactness score
   const overallNote = !Number.isNaN(overall) && optimized ? ` <span class="muted" title="0% = the average of the least compact 5% of random maps, 100% = the most compact map known">(${compactPct(overall)}% compact)</span>` : "";
   $("draw-table").innerHTML = `<table>
     <thead><tr><th>District</th><th>Population</th><th>Deviation</th><th>Margin</th><th title="Polsby–Popper: 4π·area ÷ perimeter² (1 = circle)">PP</th><th></th></tr></thead>
     <tbody>${rows.join("")}</tbody>
-    <tfoot><tr><td colspan="4">Compactness${filled < n ? " (drawn districts)" : ""}</td>
-      <td colspan="2" class="overall">${Number.isNaN(overall) ? "" : overall.toFixed(3) + overallNote}</td></tr></tfoot></table>`;
+    <tfoot><tr><td colspan="3">Compactness${filled < n ? " (drawn districts)" : ""}</td>
+      <td colspan="3" class="overall">${Number.isNaN(overall) ? "" : overall.toFixed(3) + overallNote}</td></tr></tfoot></table>`;
   $("draw-status").innerHTML =
     (dr.count[0] ? `${int(dr.count[0])} precincts (${int(dr.pop[0])} people) unassigned. ` : "Every precinct is assigned. ") +
     (bad ? `${bad} district${bad > 1 ? "s" : ""} need${bad > 1 ? "" : "s"} attention.` : "All districts are contiguous and within " +
-      `±${pct(tol, 0)} of the ideal population (${int(ideal)}).`) + " " +
-    info(`Ideal population: ${int(ideal)} (state population ÷ ${n}); limit ±${pct(tol, 0)}. "Detached": parts joined ` +
+      `${pctTol(tol)} of the ideal population (${int(ideal)}).`) + " " +
+    info(`Ideal population: ${int(ideal)} (state population ÷ ${n}); limit ${pctTol(tol)}. "Detached": parts joined ` +
       `only across open water. Your drawing is saved in this browser.`,
       "About the district table");
   renderDrawChip();
@@ -3057,7 +3116,7 @@ function renderDrawChip() {
     return;
   }
   const s = drawStats(selDistrict);
-  const tol = ensemble?.stats.pop_tolerance ?? (view === "congress" ? 0.01 : 0.05);
+  const tol = popTol();
   chip.innerHTML = `<span><span class="sw" style="background:${DISTRICT_PALETTE[distColors[selDistrict] ?? 0]}"></span><b>District ${selDistrict}</b></span>` +
     `<span>${int(s.pop)} <span class="${Math.abs(s.dev) > tol ? "warn" : "muted"}">${s.count ? signedPct(s.dev) : "empty"}</span></span>` +
     (Number.isNaN(s.share) ? "" : `<span style="color:${winnerColor(s.share)}"><b>${marginLabel(s.share)}</b></span>`) +
@@ -3082,19 +3141,37 @@ function pickDistrictAt(x: number, y: number) {
 // ---- autosave: each chamber's drawing is kept in this browser (localStorage), restored on the next visit
 const saveKey = (code: string, chamber: string) => `mander:draw:${code}:${chamber}`;
 let saveTimer = 0;
+let savePending: (() => Promise<void>) | null = null;
 
 function scheduleSave() {
-  const code = STATE, chamber = view, dr = drawings.get(chamber);
+  const code = STATE, chamber = view, dr = drawings.get(chamber), nat = chamber === CUSTOM ? customNat : null, tol = customTol;
   if (!dr || !code) return;
   clearTimeout(saveTimer);
-  saveTimer = window.setTimeout(async () => {
+  savePending = async () => {
     try {
       const plan = await encodePlan(dr.assign, dr.seats);
-      localStorage.setItem(saveKey(code, chamber), JSON.stringify({ n: dr.assign.length, seats: dr.seats, plan, saved: Date.now() }));
+      const mine = { n: dr.assign.length, seats: dr.seats, plan, saved: Date.now(), ...(chamber === CUSTOM ? { tol } : {}) };
+      if (nat) { // (part of a national map: its entry in My maps)
+        const nm = natMap(nat), list = myMaps(), old = list.find((x) => x.nat === nat && x.state === code);
+        if (!nm) return;
+        const entry: MyMap = { id: old?.id ?? newId(), name: nm.name, state: code, chamber: CUSTOM, nat, ...mine };
+        if (!writeMyMaps([...list.filter((x) => x !== old), entry])) $("draw-status").textContent = "This browser has no room left: this drawing isn't saved. Delete a saved map, or use Save file.";
+      } else localStorage.setItem(saveKey(code, chamber), JSON.stringify(mine));
     } catch (err) {
       console.warn("could not save the drawing in this browser", err);
     }
-  }, 400);
+  };
+  saveTimer = window.setTimeout(() => void flushSave(), 400);
+}
+
+/** Save a change that is still waiting, now. */
+let saving: Promise<void> = Promise.resolve();
+function flushSave(): Promise<void> {
+  clearTimeout(saveTimer);
+  const f = savePending;
+  savePending = null;
+  if (f) saving = saving.then(f);
+  return saving;
 }
 
 /** A drawing saved in this browser as an assignment of the open state's precincts; null if the precincts changed since. */
@@ -3114,7 +3191,9 @@ async function savedPlan(j: { n: number; seats: number; plan: string }, seats: n
 /** Load saved drawings for the open state (chambers without one start from the enacted plan as before). */
 async function restoreDrawings() {
   const code = STATE;
+  if (!pendingOpen) await openCustom(null);
   for (const [chamber, ch] of Object.entries(data.enacted)) {
+    if (chamber === CUSTOM) continue;
     const raw = localStorage.getItem(saveKey(code, chamber));
     if (!raw || drawings.has(chamber)) continue;
     try {
@@ -3200,19 +3279,26 @@ function endStroke() {
 function undoRedo(redo: boolean) {
   const dr = drawings.get(view);
   if (!dr || painting || optWorkers) return;
-  const changed = redo ? dr.redo() : dr.undo();
-  if (changed.length) afterDrawChange();
+  if (!(redo ? dr.redo() : dr.undo())) return;
+  if (view === CUSTOM) { syncCustom(); renderCustomBox(); }
+  selDistrict = Math.min(selDistrict, dr.seats);
+  afterDrawChange();
 }
 
 function startDrawing(kind: string) {
   const dr = drawings.get(view);
   if (!dr) return;
+  if (kind === "random") { toggleOptimize(true); return; }
   let plan: ArrayLike<number>;
   if (kind === "blank") plan = new Uint16Array(dr.assign.length);
   else {
     // the plan on the View tab for this chamber
     const m = planMode[view];
-    plan = m === "ensemble" && ensemble ? planAssignment(ensemble, planAtPercentile(ensemble, planPct[view]))
+    if (m === "mine") {
+      const a = mineAssignment(view);
+      if (!a) return;
+      plan = a;
+    } else plan = m === "ensemble" && ensemble ? planAssignment(ensemble, planAtPercentile(ensemble, planPct[view]))
       : m === "optimized" && optimized && findPlan(optimized, optChoice[view]) >= 0
         ? optAssignment(optimized, findPlan(optimized, optChoice[view]))
         : enactedShown(view) ?? new Uint16Array(dr.assign.length);
@@ -3223,7 +3309,7 @@ function startDrawing(kind: string) {
 function planFile(): PlanFile {
   const dr = drawings.get(view)!;
   return { format: "mander-plan", version: 1, state: STATE, chamber: view, election: data.precincts.election,
-    seats: dr.seats, n_precincts: dr.assign.length, assignment: Array.from(dr.assign) };
+    seats: dr.seats, n_precincts: dr.assign.length, assignment: Array.from(dr.assign), ...(view === CUSTOM ? { tol: customTol } : {}) };
 }
 
 /** What the link coder (plancode.ts) guesses from: the drawn borders, population, counties and the enacted map. */
@@ -3237,7 +3323,8 @@ async function shareLink() {
   const dr = drawings.get(view);
   if (!dr) return;
   const code = b64url(packPlan(codeData(view), dr.assign));
-  const url = `${location.origin}${location.pathname}?${DATA_QS}state=${STATE}#m=${view}.${code}`;
+  const size = view === CUSTOM ? `${dr.seats}.${Math.round(customTol * 1e4)}.` : ""; // (a custom map: districts and population limit)
+  const url = `${location.origin}${location.pathname}?${DATA_QS}state=${STATE}#m=${view}.${size}${code}`;
   history.replaceState(null, "", url);
   try {
     await navigator.clipboard.writeText(url);
@@ -3247,70 +3334,329 @@ async function shareLink() {
   }
 }
 
-// ---- My maps (user, 2026-12-25): named maps kept in this browser, a list per state; no account and no server
-interface MyMap { id: string; name: string; chamber: string; n: number; seats: number; plan: string; saved: number }
-const myMapsKey = (code: string) => `mander:maps:${code}`;
-function readMyMaps(code: string): MyMap[] {
-  try { return JSON.parse(localStorage.getItem(myMapsKey(code)) ?? "[]") as MyMap[]; } catch { return []; }
+// ---- Custom maps (user, 2026-12-25): any number of districts with a population limit of the visitor's own. They are a
+// chamber of their own (CUSTOM) in every state, without enacted, random or optimized maps.
+let customTol = 0.05; // the population limit of the custom map open now
+let shownTol = 0.05; // of the custom map shown in View
+let customNat: string | null = null; // the national map it is part of
+let customSeen = false; // (the first time: Unbiased, which is what evening out a new map needs)
+/** The last size asked for: a state without a custom drawing starts from it. */
+interface CustomPref { tol: number; house?: number; people?: number }
+const PREF_KEY = "mander:custom";
+function customPref(): CustomPref {
+  try { return { tol: 0.05, ...(JSON.parse(localStorage.getItem(PREF_KEY) ?? "{}") as Partial<CustomPref>) }; } catch { return { tol: 0.05 }; }
 }
-/** False if the browser refused (storage full or blocked). */
-function writeMyMaps(code: string, list: MyMap[]): boolean {
-  try { localStorage.setItem(myMapsKey(code), JSON.stringify(list)); return true; } catch { return false; }
+function setCustomPref(p: CustomPref) { try { localStorage.setItem(PREF_KEY, JSON.stringify(p)); } catch { /* (storage blocked) */ } }
+const statePop = () => STATE_POP[STATE] ?? data.precincts.pop.reduce((a, b) => a + b, 0);
+const houseShare = (size: number) => apportion(size, STATE === "DC")[STATE] ?? 1;
+function defaultCustomSeats(): number {
+  const p = customPref();
+  return Math.min(MAX_SEATS, p.house ? houseShare(p.house) : p.people ? seatsFor(STATE, p.people) : data.enacted.congress?.seats ?? 2);
+}
+
+/** The Custom chamber's number of districts and limit follow the map shown: the drawing, or the saved map picked in View. */
+function syncCustom() {
+  const dr = drawings.get(CUSTOM), pick = drawing ? null : myMaps().find((x) => x.id === minePick[CUSTOM]);
+  if (pick) { data.enacted[CUSTOM].seats = pick.seats; shownTol = pick.tol ?? customTol; }
+  else if (dr) { data.enacted[CUSTOM].seats = dr.seats; shownTol = customTol; }
+}
+
+/** Open the state's custom drawing: its own, or its part of a national map. */
+async function openCustom(natId: string | null) {
+  const code = STATE;
+  await flushSave();
+  const nm = natMap(natId), share = nm ? natSeats(nm)[code] : 0;
+  let j: { n: number; seats: number; plan: string; tol?: number } | null = null;
+  if (nm && share) j = natEntry(nm.id, code);
+  else try { j = JSON.parse(localStorage.getItem(saveKey(code, CUSTOM)) ?? "null"); } catch { /* (storage blocked) */ }
+  const seats = nm && share ? share : j?.seats ?? defaultCustomSeats();
+  const plan = j ? await savedPlan(j, j.seats).catch(() => null) : null;
+  if (STATE !== code) return;
+  customNat = nm && share ? nm.id : null;
+  minePick[CUSTOM] = "";
+  customTol = customNat ? nm!.tol : j?.tol ?? customPref().tol;
+  data.enacted[CUSTOM].seats = seats;
+  drawings.set(CUSTOM, new Drawing(data, seats, plan ?? new Uint16Array(data.precincts.n)));
+  if (drawing) buildViewButtons();
+  if (view === CUSTOM && drawing) setView(CUSTOM);
+}
+
+/** Change the custom drawing's number of districts and limit (and plan), as one undo step. */
+function setCustomSize(seats: number, tol: number, plan?: ArrayLike<number>) {
+  const dr = drawings.get(CUSTOM);
+  if (!dr) return;
+  customTol = tol;
+  if (seats !== dr.seats || plan) dr.resize(seats, plan);
+  data.enacted[CUSTOM].seats = seats;
+  selDistrict = Math.min(selDistrict, seats);
+  distColors = new Int32Array(0);
+  afterDrawChange();
+  renderCustomBox();
+}
+
+function renderCustomBox() {
+  const dr = drawings.get(CUSTOM);
+  if (!dr) return;
+  const maps = natMaps().filter((m) => natSeats(m)[STATE]), sel = $<HTMLSelectElement>("custom-nat"), pop = statePop();
+  sel.hidden = !maps.length;
+  sel.innerHTML = `<option value="">A map of its own</option>` + maps.map((m) => `<option value="${esc(m.id)}">Part of "${esc(m.name)}"</option>`).join("");
+  sel.value = customNat ?? "";
+  const set = (id: string, v: string, off: boolean) => { const el = $<HTMLInputElement>(id); if (document.activeElement !== el || off) el.value = v; el.disabled = off; };
+  const nm = natMap(customNat), pref = customPref();
+  set("custom-seats", String(dr.seats), !!nm);
+  set("custom-people", String(Math.round(pop / dr.seats)), !!nm);
+  set("custom-house", nm ? String(nm.house ?? "") : pref.house && houseShare(pref.house) === dr.seats ? String(pref.house) : "", !!nm);
+  set("custom-tol", String(+(customTol * 100).toFixed(2)), !!nm);
+  let big = 0;
+  data.precincts.pop.forEach((x, i) => { if (x > data.precincts.pop[big]) big = i; });
+  const most = data.precincts.pop[big], unit = data.precincts.unit_label ?? "precinct";
+  $("custom-note").textContent = most > (pop / dr.seats) * (1 + customTol)
+    ? `One ${unit} has ${int(most)} people, more than a district may have here, so not every district can be within the limit.` : "";
+}
+
+function wireCustomBox() {
+  const on = (id: string, f: (v: number) => void) => $<HTMLInputElement>(id).addEventListener("change", (e) => {
+    const el = e.target as HTMLInputElement, v = Number(el.value);
+    if (optWorkers || !(v > 0)) { el.blur(); renderCustomBox(); return; }
+    f(v);
+    el.blur();
+    renderCustomBox();
+  });
+  const seats = (k: number) => Math.min(MAX_SEATS, Math.max(1, Math.round(k)));
+  on("custom-seats", (v) => { setCustomPref({ tol: customTol, people: Math.round(statePop() / seats(v)) }); setCustomSize(seats(v), customTol); });
+  on("custom-people", (v) => { setCustomPref({ tol: customTol, people: v }); setCustomSize(seats(seatsFor(STATE, v)), customTol); });
+  on("custom-house", (v) => { const h = Math.max(51, Math.round(Math.min(v, 1e5))); setCustomPref({ tol: customTol, house: h }); setCustomSize(seats(houseShare(h)), customTol); });
+  on("custom-tol", (v) => { const t = Math.min(MAX_TOL, Math.max(MIN_TOL, v / 100)); setCustomPref({ ...customPref(), tol: t }); setCustomSize(drawings.get(CUSTOM)!.seats, t); });
+  $<HTMLSelectElement>("custom-nat").addEventListener("change", (e) => { if (optWorkers) finishOptimizing(null); void openCustom((e.target as HTMLSelectElement).value || null); });
+}
+
+// ---- the visitor's own maps in View mode: the drawing of the chamber shown, and the saved maps for it
+let minePick: Record<string, string> = {}; // per chamber: a saved map's id, "" the current drawing
+const minePlans = new Map<string, { saved: number; plan: Uint16Array | null }>();
+function mineChoices(v: View): [string, string][] {
+  if (!STATE || isRaw(v)) return [];
+  const dr = drawings.get(v), out: [string, string][] = [];
+  const nat = v === CUSTOM ? natMap(customNat) : null; // (its part of the national map is the drawing itself)
+  if (dr && dr.count[0] < dr.assign.length) out.push(["", nat ? `${nat.name} (${dr.seats} district${dr.seats === 1 ? "" : "s"})` : "Current drawing"]);
+  for (const x of myMaps().filter((y) => y.state === STATE && y.chamber === v && !(nat && y.nat === nat.id)).sort((a, b) => b.saved - a.saved)) {
+    out.push([x.id, `${x.name}${v === CUSTOM ? ` (${x.seats} district${x.seats === 1 ? "" : "s"})` : ""}`]);
+  }
+  return out;
+}
+/** The visitor's map picked for a chamber; null while it is being read (the view is drawn again then). */
+function mineAssignment(v: View): ArrayLike<number> | null {
+  const id = minePick[v] ?? "", x = id ? myMaps().find((y) => y.id === id) : null;
+  if (!x) return drawings.get(v)?.assign ?? null;
+  const got = minePlans.get(x.id);
+  if (got && got.saved === x.saved) return got.plan;
+  minePlans.set(x.id, { saved: x.saved, plan: null });
+  const code = STATE;
+  void savedPlan(x, x.seats).catch(() => null).then((plan) => {
+    minePlans.set(x.id, { saved: x.saved, plan });
+    if (code !== STATE || view !== v || drawing) return;
+    if (plan) refreshPlan();
+    else $("plan-note").textContent = `"${x.name}" can't be shown: this state's precincts have changed since it was saved.`;
+  });
+  return null;
+}
+
+// ---- national maps (user, 2026-12-25): one custom map per state
+/** A state's part of the national map shown (national.ts). */
+async function ownPart(s: NatSetting, abbr: string, n: number): Promise<{ seats: number; assign: ArrayLike<number> | null } | null> {
+  await flushSave();
+  const nm = natMap(s.mine), seats = nm ? natSeats(nm)[abbr] : 0;
+  if (!nm || !seats) return null;
+  const x = natEntry(nm.id, abbr);
+  if (!x || x.n !== n || x.seats !== seats) return { seats, assign: null };
+  const assign = await decodePlan(x.plan, x.n, x.seats).catch(() => null);
+  return { seats, assign: assign?.some((d) => d > 0) ? assign : null };
+}
+
+function natMineNote(): string {
+  const nm = natSetting.plan === "mine" ? natMap(natSetting.mine) : null;
+  if (!nm) return "";
+  const total = natTotal(nm), drawn = nat?.ready === `mine:${nm.id}` ? `${int(nat.seats(0).total)} of ${int(total)} districts drawn. ` : "";
+  return `<div class="muted nat-basis">${drawn}Click a state to draw it.</div>`;
+}
+
+function newNatMap() {
+  $("notice-title").textContent = "New national map";
+  $("notice-body").innerHTML = `<form class="nat-form">
+    <input type="text" name="name" maxlength="60" placeholder="Name, e.g. 650-seat House" aria-label="Name" />
+    <label><input type="radio" name="by" value="house" checked /> Seats in the House <input type="number" name="house" min="51" value="650" aria-label="Seats in the House" /></label>
+    <label><input type="radio" name="by" value="people" /> People per district <input type="number" name="people" min="1" value="500000" aria-label="People per district" /></label>
+    <label>Population limit ± <input type="number" name="tol" min="0.1" max="25" step="0.1" value="1" aria-label="Population limit in percent" /> %</label>
+    <label><input type="checkbox" name="dc" /> Give D.C. seats</label>
+    <p class="mymaps-msg" role="status"></p>
+    <div class="mymaps-tools"><button type="submit">Create</button></div></form>`;
+  const f = $("notice-body").querySelector("form")!, el = (k: string) => f.elements.namedItem(k) as HTMLInputElement;
+  for (const k of ["house", "people"]) el(k).addEventListener("focus", () => { f.querySelector<HTMLInputElement>(`[name="by"][value="${k}"]`)!.checked = true; });
+  f.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const say = (t: string) => { f.querySelector(".mymaps-msg")!.textContent = t; };
+    const byHouse = (new FormData(f).get("by") ?? "house") === "house", v = Math.round(Number(el(byHouse ? "house" : "people").value));
+    const tol = Number(el("tol").value) / 100;
+    if (!(v > 0) || (byHouse && v < 51)) { say(byHouse ? "The House needs at least 51 seats." : "Enter how many people a district has."); return; }
+    if (!(tol >= MIN_TOL - 1e-9 && tol <= MAX_TOL + 1e-9)) { say("The population limit can be 0.1% to 25%."); return; }
+    const size = byHouse ? { house: Math.min(v, 1e5) } : { people: v }, most = Math.max(...Object.values(natSeats({ ...size, dc: false })));
+    if (most > MAX_SEATS) { say(`That gives California ${int(most)} districts; the most per state is ${MAX_SEATS}.`); return; }
+    const m: NatMap = { id: newId(), name: el("name").value.trim() || (byHouse ? `${v}-seat House` : `${int(v)} people per district`), ...size, dc: el("dc").checked, tol, saved: Date.now() };
+    if (!writeNatMaps([...natMaps(), m])) { say("This browser has no room left. Delete a saved map first."); return; }
+    showNatMap(m.id);
+  });
+  $("notice").hidden = false;
+  el("name").focus();
+}
+
+function showNatMap(id: string) {
+  closeNotice();
+  natSetting = { ...natSetting, plan: "mine", mine: id };
+  usView = "house";
+  if (mode === "us") { setUsView("house"); return; }
+  keepShown.view = "congress";
+  const was = drawing && view === CUSTOM ? customNat : null;
+  showUS();
+  if (was && was !== id) { natSetting = { ...natSetting, plan: "mine", mine: id }; setUsView("house"); }
+}
+
+const NAT_FORMAT = "mander-national";
+interface NatFile { format: string; version: 1; map: Omit<NatMap, "id" | "saved">; states: { state: string; n: number; seats: number; plan: string }[] }
+function saveNatFile(m: NatMap) {
+  const { name, house, people, dc, tol } = m;
+  const file: NatFile = { format: NAT_FORMAT, version: 1, map: { name, house, people, dc, tol },
+    states: myMaps().filter((x) => x.nat === m.id).map(({ state, n, seats, plan }) => ({ state, n, seats, plan })) };
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(file)], { type: "application/json" }));
+  a.download = `${m.name.replace(/[^\w-]+/g, "-") || "national-map"}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+function loadNatFile(f: NatFile) {
+  const { name, house, people, dc, tol } = f.map ?? {};
+  const size = Number(house) >= 51 ? { house: Math.round(Number(house)) } : Number(people) > 0 ? { people: Number(people) } : null;
+  if (!size || !Array.isArray(f.states)) throw new Error("the file is incomplete");
+  if (Math.max(...Object.values(natSeats({ ...size, dc: !!dc }))) > MAX_SEATS) throw new Error(`it has more than ${MAX_SEATS} districts in a state`);
+  const m: NatMap = { id: newId(), name: String(name ?? "National map").slice(0, 60), ...size, dc: !!dc, tol: Math.min(MAX_TOL, Math.max(MIN_TOL, Number(tol) || 0.01)), saved: Date.now() };
+  const share = natSeats(m), list = myMaps();
+  for (const x of f.states) if (share[x.state] === x.seats && typeof x.plan === "string") list.push({ id: newId(), name: m.name, state: x.state, chamber: CUSTOM, n: Number(x.n), seats: x.seats, tol: m.tol, plan: x.plan, saved: Date.now(), nat: m.id });
+  if (!writeMyMaps(list) || !writeNatMaps([...natMaps(), m])) { deleteNatMap(m.id); throw new Error("this browser has no room left"); }
+  showNatMap(m.id);
+}
+
+// ---- My maps (user, 2026-12-25): named maps kept in this browser, one list for every state; no account and no server
+/** What to open once the state's data is in: a saved map, or the state's part of a national map. */
+let pendingOpen: { map?: MyMap; nat?: string } | null = null;
+async function openPending() {
+  const p = pendingOpen;
+  pendingOpen = null;
+  if (!p || !STATE) return;
+  const code = STATE;
+  if (p.map) {
+    await openCustom(null); // (the state's own custom drawing, not read yet)
+    if (code === STATE) await openMyMap(p.map);
+    return;
+  }
+  await openCustom(p.nat ?? null);
+  if (code !== STATE || !customNat) return;
+  view = CUSTOM;
+  if (drawing) setView(CUSTOM); else setDrawMode(true);
 }
 
 function showMyMaps(message = "") {
-  const code = STATE, chamber = view;
-  if (!drawings.get(chamber)) return;
-  const list = readMyMaps(code).sort((a, b) => b.saved - a.saved);
+  const chamber = view, dr0 = mode === "state" && drawing ? drawings.get(chamber) : undefined;
+  const natName = chamber === CUSTOM && dr0 ? natMap(customNat)?.name : undefined;
+  const all = myMaps(), nats = natMaps().sort((a, b) => b.saved - a.saved);
+  const date = (t: number) => esc(new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }));
+  const nameOf = (c: string) => stateByAbbr(c)?.name ?? c;
+  const states = [...new Set(all.filter((x) => !x.nat).map((x) => x.state))].sort((a, b) => Number(b === STATE) - Number(a === STATE) || nameOf(a).localeCompare(nameOf(b)));
+  const CH: Record<string, string> = { congress: "U.S. House", senate: "Senate", house: "House" };
+  const row = (id: string, name: string, about: string, nat: boolean) => `<li data-id="${esc(id)}"${nat ? " data-nat" : ""}><div><button type="button" class="open" data-act="open">${esc(name)}</button><span>${about}</span></div>` +
+    (nat ? `<button type="button" data-act="file">Save file</button>` : "") + `<button type="button" data-act="rename">Rename</button><button type="button" data-act="delete">Delete</button></li>`;
   $("notice-title").textContent = "My maps";
   $("notice-body").innerHTML =
-    `<form class="mymaps-save"><input type="text" id="mymap-name" maxlength="60" placeholder="Name this map" aria-label="Map name" required />` +
-    `<button type="submit">Save</button></form><p class="mymaps-msg" role="status">${esc(message)}</p>` +
-    (list.length ? `<ul class="mymaps">${list.map((x, i) => `<li><div><button type="button" class="open" data-act="open" data-i="${i}">${esc(x.name)}</button>` +
-      `<span>${esc(data.enacted[x.chamber]?.label ?? x.chamber)} · ${esc(new Date(x.saved).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }))}</span></div>` +
-      `<button type="button" data-act="rename" data-i="${i}">Rename</button><button type="button" data-act="delete" data-i="${i}">Delete</button></li>`).join("")}</ul>` : "") +
+    (dr0 && !natName ? `<form class="mymaps-save"><input type="text" id="mymap-name" maxlength="60" placeholder="Name this map" aria-label="Map name" required />` +
+      `<button type="submit">Save</button></form>` : natName ? `<p class="planline">This drawing is saved in "${esc(natName)}" as you draw.</p>` : "") +
+    `<p class="mymaps-msg" role="status">${esc(message)}</p>` +
+    (nats.length ? `<h3 class="mymaps-h">National maps</h3><ul class="mymaps">${nats.map((m) => row(m.id, m.name,
+      `${int(natTotal(m))} districts · ${all.filter((x) => x.nat === m.id).length} of ${Object.keys(natSeats(m)).length} states started`, true)).join("")}</ul>` : "") +
+    states.map((c) => `<h3 class="mymaps-h">${esc(nameOf(c))}</h3><ul class="mymaps">${all.filter((x) => !x.nat && x.state === c).sort((a, b) => b.saved - a.saved).map((x) => row(x.id, x.name,
+      `${esc(x.chamber === CUSTOM ? `${x.seats} district${x.seats === 1 ? "" : "s"}` : c === STATE && data.enacted[x.chamber]?.label || CH[x.chamber] || x.chamber)} · ${date(x.saved)}`, false)).join("")}</ul>`).join("") +
+    `<div class="mymaps-tools"><button type="button" data-act="new">New national map</button><button type="button" data-act="load">Load file</button></div>` +
     `<p class="muted">Saved in this browser only. Use Save file for a copy that lasts.</p>`;
-  const body = $("notice-body"), name = $<HTMLInputElement>("mymap-name");
-  body.querySelector("form")!.addEventListener("submit", (e) => {
+  const body = $("notice-body"), form = body.querySelector("form");
+  form?.addEventListener("submit", (e) => {
     e.preventDefault();
-    const dr = drawings.get(chamber), title = name.value.trim();
+    const code = STATE, dr = drawings.get(chamber), title = $<HTMLInputElement>("mymap-name").value.trim();
     if (!dr || !title) return;
     void encodePlan(dr.assign, dr.seats).then((plan) => {
-      const now = readMyMaps(code), same = now.find((x) => x.name === title && x.chamber === chamber);
+      const now = myMaps(), same = now.find((x) => !x.nat && x.state === code && x.name === title && x.chamber === chamber);
       if (same && !window.confirm(`Replace your saved map "${title}"?`)) return;
-      const entry: MyMap = { id: same?.id ?? `${Date.now().toString(36)}`, name: title, chamber, n: dr.assign.length, seats: dr.seats, plan, saved: Date.now() };
-      const ok = writeMyMaps(code, [...now.filter((x) => x !== same), entry]);
+      const entry: MyMap = { id: same?.id ?? newId(), name: title, state: code, chamber, n: dr.assign.length, seats: dr.seats, plan, saved: Date.now(), ...(chamber === CUSTOM ? { tol: customTol } : {}) };
+      const ok = writeMyMaps([...now.filter((x) => x !== same), entry]);
       showMyMaps(ok ? `Saved "${title}".` : "This browser has no room left. Delete a saved map, or use Save file.");
     });
   });
   for (const b of body.querySelectorAll<HTMLButtonElement>("button[data-act]")) {
     b.addEventListener("click", () => {
-      const x = list[Number(b.dataset.i)];
-      if (b.dataset.act === "open") { void openMyMap(x); return; }
-      if (b.dataset.act === "rename") {
+      const act = b.dataset.act!, li = b.closest("li"), id = li?.dataset.id;
+      if (act === "new") { newNatMap(); return; }
+      if (act === "load") { $<HTMLInputElement>("load-file").click(); return; }
+      if (li?.hasAttribute("data-nat")) {
+        const m = natMap(id);
+        if (!m) return;
+        if (act === "open") { showNatMap(m.id); return; }
+        if (act === "file") { void flushSave().then(() => saveNatFile(m)); return; }
+        if (act === "rename") {
+          const to = window.prompt("New name:", m.name)?.trim().slice(0, 60);
+          if (!to) return;
+          writeNatMaps(natMaps().map((y) => (y.id === m.id ? { ...y, name: to } : y)));
+          writeMyMaps(myMaps().map((y) => (y.nat === m.id ? { ...y, name: to } : y)));
+        } else {
+          if (!window.confirm(`Delete "${m.name}" and its drawings in every state?`)) return;
+          deleteNatMap(m.id);
+          if (customNat === m.id && STATE) { savePending = null; void openCustom(null); }
+          if (natSetting.mine === m.id) { natSetting = { ...natSetting, plan: "enacted", mine: undefined }; if (mode === "us") setUsView(usView); }
+        }
+        if (mode === "us") renderUsPanel(); else if (drawing && view === CUSTOM) renderCustomBox();
+        showMyMaps();
+        return;
+      }
+      const x = all.find((y) => y.id === id);
+      if (!x) return;
+      if (act === "open") {
+        if (x.state === STATE) void openMyMap(x);
+        else { closeNotice(); pendingOpen = { map: x }; void enterState(x.state); }
+        return;
+      }
+      if (act === "rename") {
         const to = window.prompt("New name:", x.name)?.trim().slice(0, 60);
         if (!to || to === x.name) return;
-        if (readMyMaps(code).some((y) => y.id !== x.id && y.name === to && y.chamber === x.chamber)) { showMyMaps(`You already have a map named "${to}".`); return; }
-        writeMyMaps(code, readMyMaps(code).map((y) => (y.id === x.id ? { ...y, name: to } : y)));
+        if (myMaps().some((y) => y.id !== x.id && !y.nat && y.state === x.state && y.name === to && y.chamber === x.chamber)) { showMyMaps(`You already have a map named "${to}".`); return; }
+        writeMyMaps(myMaps().map((y) => (y.id === x.id ? { ...y, name: to } : y)));
       } else {
         if (!window.confirm(`Delete "${x.name}"?`)) return;
-        writeMyMaps(code, readMyMaps(code).filter((y) => y.id !== x.id));
+        writeMyMaps(myMaps().filter((y) => y.id !== x.id));
       }
       showMyMaps();
     });
   }
   $("notice").hidden = false;
-  name.focus();
+  (form ? $("mymap-name") : $("notice-close")).focus();
 }
 
+/** Open a saved map of this state in Draw mode. */
 async function openMyMap(x: MyMap) {
   const code = STATE;
-  const plan = data.enacted[x.chamber] ? await savedPlan(x, data.enacted[x.chamber].seats).catch(() => null) : null;
+  const plan = data.enacted[x.chamber] ? await savedPlan(x, x.chamber === CUSTOM ? x.seats : data.enacted[x.chamber].seats).catch(() => null) : null;
   if (code !== STATE) return;
   if (!plan) { showMyMaps(`"${x.name}" can't be opened: this state's precincts have changed since it was saved.`); return; }
   closeNotice();
-  if (x.chamber !== view) setView(x.chamber);
-  if (drawings.get(view)!.load(plan).length) afterDrawChange();
+  if (x.chamber === CUSTOM && (customNat || !drawings.has(CUSTOM))) await openCustom(null);
+  if (code !== STATE) return;
+  minePick[x.chamber] = "";
+  if (!drawing) { view = x.chamber; setDrawMode(true); } else if (x.chamber !== view) setView(x.chamber);
+  if (x.chamber === CUSTOM) setCustomSize(x.seats, x.tol ?? customTol, plan);
+  else if (drawings.get(view)!.load(plan).length) afterDrawChange();
   $("draw-status").textContent = `Opened "${x.name}". Undo returns to your drawing.`;
 }
 
@@ -3343,18 +3689,27 @@ function saveFile() {
 }
 
 async function loadFile(file: File) {
+  // (from the My maps list: said there, as the national view has no drawing status)
+  const say = (msg: string, ok: boolean) => {
+    if (mode === "us" || (!ok && !$("notice").hidden)) showMyMaps(msg); else { closeNotice(); $("draw-status").textContent = msg; }
+  };
   try {
     const j = JSON.parse(await file.text()) as PlanFile;
+    if ((j.format as string) === NAT_FORMAT) { loadNatFile(j as unknown as NatFile); return; }
     if (j.format !== "mander-plan") throw new Error("not a plan file saved by this site");
-    if (j.state !== STATE) throw new Error(`this plan is for ${j.state}; open that state first`);
+    if (mode === "us" || j.state !== STATE) throw new Error(`this plan is for ${j.state}; open that state first`);
     if (!data.enacted[j.chamber]) throw new Error(`unknown chamber ${j.chamber}`);
     if (j.n_precincts !== data.precincts.n || j.assignment.length !== data.precincts.n)
       throw new Error("the precinct list has changed since this plan was saved");
     if (j.chamber !== view) setView(j.chamber);
-    if (drawings.get(view)!.load(j.assignment).length) afterDrawChange();
-    $("draw-status").textContent = `Loaded ${file.name}.`;
+    if (view === CUSTOM) {
+      if (!(j.seats >= 1 && j.seats <= MAX_SEATS)) throw new Error(`it has ${j.seats} districts; the most is ${MAX_SEATS}`);
+      if (customNat) await openCustom(null);
+      setCustomSize(j.seats, j.tol ?? customTol, j.assignment);
+    } else if (drawings.get(view)!.load(j.assignment).length) afterDrawChange();
+    say(`Loaded ${file.name}.`, true);
   } catch (err) {
-    $("draw-status").textContent = `Could not load ${file.name}: ${err instanceof Error ? err.message : err}`;
+    say(`Could not load ${file.name}: ${err instanceof Error ? err.message : err}.`, false);
   }
 }
 
@@ -3364,6 +3719,12 @@ async function applyPendingPlan() {
   if (!pp || pp.state !== STATE || !data.enacted[pp.chamber]) return;
   pendingPlan = null;
   try {
+    if (pp.chamber === CUSTOM) {
+      if (!(pp.seats >= 1 && pp.seats <= MAX_SEATS)) throw new Error("this link is incomplete");
+      customNat = null;
+      customTol = Math.min(MAX_TOL, Math.max(MIN_TOL, pp.tol || 0.05));
+      data.enacted[CUSTOM].seats = pp.seats;
+    }
     const plan = pp.old ? await decodePlan(pp.code, data.precincts.n, data.enacted[pp.chamber].seats)
       : unpackPlan(codeData(pp.chamber), unb64url(pp.code));
     drawings.set(pp.chamber, new Drawing(data, data.enacted[pp.chamber].seats, plan));
@@ -3423,6 +3784,7 @@ function wireDraw() {
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !dlg.hidden) showDlg(false); });
   $("notice-close").addEventListener("click", closeNotice);
   $("my-maps").addEventListener("click", () => showMyMaps());
+  wireCustomBox();
   $("notice").addEventListener("click", (e) => { if (e.target === $("notice")) closeNotice(); });
   window.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("notice").hidden) closeNotice(); });
   $("load-json").addEventListener("click", () => $<HTMLInputElement>("load-file").click());
@@ -3525,6 +3887,8 @@ function finishOptimizing(final: ArrayLike<number> | null) {
 
 /** The served tie-breaker weights (the pipeline's tidy_weights). */
 function tidyWeights(): TidyWeights {
+  // (custom maps have no weights of their own: typical ones for a U.S. House map)
+  if (view === CUSTOM) return { safety: 1.6, pp_mean: 2.7, pp_cap: 0.18, pp_zero: 0.13, water: 0.2, water_cap: 2, water_cap_min: 30 };
   return { ...DEFAULT_TIDY, ...((optimized?.meta as unknown as { tidy_weights?: Partial<TidyWeights> })?.tidy_weights ?? {}) };
 }
 
@@ -3572,7 +3936,7 @@ function standings(assign: ArrayLike<number>, seats: number): Standing[] {
   if (!optimized) return [];
   const o = optimized, out: Standing[] = [];
   const mineBy = new Map<string, GerryKey>();
-  const tol = ensemble?.stats.pop_tolerance ?? (view === "congress" ? 0.01 : 0.05);
+  const tol = popTol();
   o.meta.plans.forEach((e, i) => {
     if (e.kind !== "gerrymander" || e.rank) return;
     const key = `${e.target}|${e.margin}`;
@@ -3587,7 +3951,7 @@ function standings(assign: ArrayLike<number>, seats: number): Standing[] {
     const past = (e.margin ?? 0) !== 0
       ? ` (seats past the line ${mine.expected.toFixed(2)} vs ${site.expected.toFixed(2)})` : "";
     const short: string[] = [];
-    if (mine.maxDev > tol + 1e-9) short.push(`population ${(mine.maxDev * 100).toFixed(1)}% off (limit ±${(tol * 100).toFixed(0)}%)`);
+    if (mine.maxDev > tol + 1e-9) short.push(`population ${(mine.maxDev * 100).toFixed(1)}% off (limit ${pctTol(tol)})`);
     if ((e.pp_floor ?? 0) > mine.ppMean + 1e-9) short.push(`compactness ${mine.ppMean.toFixed(3)}, needs ${(e.pp_floor ?? 0).toFixed(3)}`);
     if (e.county && mine.countySplits > o.meta.county_split_cap) short.push(`${mine.countySplits} county splits, at most ${o.meta.county_split_cap} allowed`);
     const near = mine.maxDev <= tol + 1e-9 && mine.ppMean >= 0.85 * (e.pp_floor ?? 0) &&
@@ -3780,7 +4144,7 @@ function fairKey(kind: string, assign: ArrayLike<number>, seats: number): FairKe
 /** A fair option: the site's best map of the kind (counties kept when the drawn map is within the split limit and
  *  the kind has a county version). */
 function evalFair(base: string, mine: ArrayLike<number>, seats: number): EvalResult | string {
-  const o = optimized!, cap = o.meta.county_split_cap, tol = ensemble?.stats.pop_tolerance ?? (view === "congress" ? 0.01 : 0.05);
+  const o = optimized!, cap = o.meta.county_split_cap, tol = popTol();
   const r0 = evaluatePlan(ctx, mine, seats, shares0);
   const hasCounty = o.meta.plans.some((e) => e.kind === `${base}_county`);
   const county = hasCounty && r0.countySplits <= cap, kind = county ? `${base}_county` : base;
@@ -3797,7 +4161,7 @@ function evalFair(base: string, mine: ArrayLike<number>, seats: number): EvalRes
   let dev = 0;
   for (let d = 1; d <= seats; d++) dev = Math.max(dev, Math.abs(r0.pop[d] / r0.ideal - 1));
   const why: string[] = [];
-  if (dev > tol + 1e-9) why.push(`population ${(dev * 100).toFixed(1)}% off (limit ±${(tol * 100).toFixed(0)}%)`);
+  if (dev > tol + 1e-9) why.push(`population ${(dev * 100).toFixed(1)}% off (limit ${pctTol(tol)})`);
   if (r0.ppMean + 1e-9 < floor) why.push(`compactness ${compactPct(r0.ppMean, county)}%, needs ${floorPercent(floor, county)}%`);
   const verdict = why.length ? `Not eligible: ${why.join("; ")}.` : "";
   const rows: EvalRow[] = [];
@@ -3890,7 +4254,7 @@ function updateEvalButton() {
   const dr = drawings.get(view), b = $<HTMLButtonElement>("draw-eval");
   const ready = !!dr && dr.count[0] === 0 && !!optimized;
   b.disabled = !ready || !!optWorkers;
-  b.title = !optimized ? "The site's maps for this chamber aren't available yet" : !ready ? "Assign every precinct to evaluate" : "";
+  b.title = view === CUSTOM ? "The site has no maps of this size to compare with" : !optimized ? "The site's maps for this chamber aren't available yet" : !ready ? "Assign every precinct to evaluate" : "";
 }
 
 function wireEval() {
@@ -3901,43 +4265,29 @@ function wireEval() {
   $<HTMLSelectElement>("eval-margin").addEventListener("change", (ev) => { evalSel.margin = Number((ev.target as HTMLSelectElement).value); renderEval(); });
 }
 
-function toggleOptimize() {
+function toggleOptimize(random = false) {
   // Stop: a worker can't read messages while its search runs (it is one long call), so stopping terminates the
   // workers and keeps the best map each one last reported
   if (optWorkers) { stopOptimizing?.(); return; }
   const dr = drawings.get(view);
   if (!dr) return;
-  if (optSettings.effort === "heavy" && !xyCache.has(data.code)) { // (Heavy: the centroids first)
+  if (!xyCache.has(data.code)) { // (the centroids first)
     const code = data.code;
     $("opt-status").textContent = "Loading precinct positions…";
-    void loadXY(code, adj).then(() => { if (data.code === code) toggleOptimize(); });
+    void loadXY(code, adj).then(() => { if (data.code === code) toggleOptimize(random); });
     return;
   }
   const p = data.precincts;
   const n = p.n;
-  const elen = new Float64Array(adj.nbr.length);
-  const lenOf = new Map<number, number>();
-  for (const [a, b, l] of data.graph) lenOf.set(a * n + b, l), lenOf.set(b * n + a, l);
-  for (let u = 0; u < n; u++) for (let k = adj.start[u]; k < adj.start[u + 1]; k++) elen[k] = lenOf.get(u * n + adj.nbr[k]) ?? 0;
-  // the pipeline's water rules (2026-12-05): a connection no district may rely on (a precinct's separate land piece) or
-  // a link over other precincts doesn't count for contiguity in the search; `land`: a shared boundary not through water
-  // (border moves stay on these, so they never add a detached piece)
-  const kOf = new Map<number, number>();
-  data.graph.forEach(([ga, gb], k) => { kOf.set(ga * n + gb, k); kOf.set(gb * n + ga, k); });
-  const usable = new Uint8Array(adj.nbr.length), landE = new Uint8Array(adj.nbr.length);
-  for (let u = 0; u < n; u++) for (let k = adj.start[u]; k < adj.start[u + 1]; k++) {
-    const g = kOf.get(u * n + adj.nbr[k]);
-    if (g === undefined) continue;
-    const l = data.links[String(g)];
-    usable[k] = data.noRely.has(g) || (l && l.over.length) ? 0 : 1;
-    landE[k] = ctx.land[g] && usable[k] ? 1 : 0;
-  }
+  const { elen, usable, land: landE } = graphArrays(data, ctx, adj);
+  // Balance only: stops at even population; the Random start: the same from an empty drawing
+  const effort: Effort = random ? "balance" : optSettings.effort, balanceOnly = effort === "balance";
   const levels = optimized ? floorLevels(optimized, false) : [0];
-  const ppFloor = levels[Math.min(optSettings.floor, levels.length - 1)] ?? 0;
+  const ppFloor = balanceOnly ? 0 : levels[Math.min(optSettings.floor, levels.length - 1)] ?? 0;
   const tw = tidyWeights();
-  const tol = ensemble?.stats.pop_tolerance ?? (view === "congress" ? 0.01 : 0.05);
+  const tol = popTol();
   // whose seats to protect: Unbiased runs as "dem" internally but scores no seats (worker unbiased)
-  const unbiased = optSettings.target === "none";
+  const unbiased = random || optSettings.target === "none";
   const target: "dem" | "rep" = unbiased ? "dem" : (optSettings.target as "dem" | "rep");
   const margin = unbiased ? 0 : optSettings.margin;
   // county index per precinct (county splits: polish penalty, end-of-run cleanup -- 2026-12-09)
@@ -3952,10 +4302,10 @@ function toggleOptimize() {
     n, seats: dr.seats, start: adj.start, nbr: adj.nbr, elen,
     pop: Float64Array.from(p.pop), dem: Float64Array.from(p.dem), rep: Float64Array.from(p.rep),
     area: Float64Array.from(p.area), outer: Float64Array.from(p.outer_len),
-    assign: Int32Array.from(dr.assign), tol, target, margin, ppFloor,
+    assign: random ? new Int32Array(n) : Int32Array.from(dr.assign), tol, target, margin, ppFloor,
     tidy: { safety: unbiased ? 0 : tw.safety, pp_mean: tw.pp_mean, pp_cap: tw.pp_cap ?? 0, pp_zero: tw.pp_zero ?? 0 },
-    seconds: EFFORT_CEILING[optSettings.effort], seed: 0, effort: optSettings.effort,
-    xy: optSettings.effort === "heavy" ? xyCache.get(data.code) ?? undefined : undefined,
+    seconds: EFFORT_CEILING[effort], seed: 0, effort: effort === "balance" ? "light" : effort, balanceOnly,
+    xy: xyCache.get(data.code) ?? undefined,
     usable, land: landE,
     // the water term (fewer detached pieces): the pipeline's search weight, the site's ranking weight in the tidy phase
     water: { search: 0.25, tidy: tw.water, cap: Math.max(1, Math.round(tw.water_cap * dr.seats), tw.water_cap_min) },
@@ -3966,22 +4316,26 @@ function toggleOptimize() {
   const startKey = dr.count[0] === 0 ? gerryKey(ctx, dr.assign, dr.seats, target, margin, tw) : null;
   optOriginal = Uint16Array.from(dr.assign);
   // parallel searches from different seeds; the best is kept, ranked like the site
-  const nW = Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
+  const nW = random ? 1 : Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
   const party = target === "dem" ? "D" : "R", by = byMargin(margin);
+  const movedIn = (asg: ArrayLike<number>) => { let t = 0; for (let i = 0; i < n; i++) if (optOriginal![i] && optOriginal![i] !== asg[i]) t += p.pop[i]; return t; };
   const better = (x: GerryKey, y: GerryKey) => (unbiased ? y.ppMean - x.ppMean : compareKeys(y, x));
   // before -> after: population deviation, compactness, seats, residents moved (2026-12-09)
   const totalPop = p.pop.reduce((t, x) => t + x, 0);
   const summary = (before: ArrayLike<number>, after: ArrayLike<number>) => {
     const k0 = gerryKey(ctx, before, dr.seats, "dem", 0, tw), k1 = gerryKey(ctx, after, dr.seats, "dem", 0, tw);
     let moved = 0;
-    for (let i = 0; i < n; i++) if (before[i] !== after[i]) moved += p.pop[i];
+    for (let i = 0; i < n; i++) if (before[i] && before[i] !== after[i]) moved += p.pop[i];
     const atMargin = (asg: ArrayLike<number>) => gerryKey(ctx, asg, dr.seats, target, margin, tw).winsCount;
     const seatsTxt = (k: GerryKey) => `D ${k.winsAny} – R ${dr.seats - k.winsAny}`;
-    return `population off by up to ${(k0.maxDev * 100).toFixed(2)}% → ${(k1.maxDev * 100).toFixed(2)}%; ` +
-      `compactness ${k0.ppMean.toFixed(3)} → ${k1.ppMean.toFixed(3)}; seats ${seatsTxt(k0)} → ${seatsTxt(k1)}; ` +
-      (margin !== 0 ? `${party} seats${by} ${atMargin(before)} → ${atMargin(after)}; ` : "") +
-      `county splits ${splitsOf(before)} → ${splitsOf(after)}; ` +
-      `${(100 * moved / totalPop).toFixed(1)}% of residents in a different district`;
+    // a drawing with empty districts has no seat count or compactness of its own to compare with
+    const have = new Set(Array.from(before)), whole = Array.from({ length: dr.seats }, (_, i) => i + 1).every((d) => have.has(d));
+    const was = (x: string | number) => (whole ? `${x} → ` : "");
+    return `population off by up to ${was(`${(k0.maxDev * 100).toFixed(2)}%`)}${(k1.maxDev * 100).toFixed(2)}%; ` +
+      `compactness ${was(k0.ppMean.toFixed(3))}${k1.ppMean.toFixed(3)}; seats ${was(seatsTxt(k0))}${seatsTxt(k1)}; ` +
+      (margin !== 0 ? `${party} seats${by} ${was(atMargin(before))}${atMargin(after)}; ` : "") +
+      `county splits ${was(splitsOf(before))}${splitsOf(after)}` +
+      (have.size > 1 || !have.has(0) ? `; ${(100 * moved / totalPop).toFixed(1)}% of residents in a different district` : "");
   };
   const fmtW = (x: number) => (Number.isInteger(x) ? String(x) : x.toFixed(2));
   const latest: { score: number; wins: number; steps: number; phase: string }[] = Array.from({ length: nW }, () => ({ score: -Infinity, wins: 0, steps: 0, phase: "" }));
@@ -4030,17 +4384,27 @@ function toggleOptimize() {
         return;
       }
     }
+    const near = results.filter((r) => r.note === "closest:").map((r) => ({ r, k: gerryKey(ctx, r.assign, dr.seats, target, margin, tw) })).sort((x, y) => x.k.maxDev - y.k.maxDev)[0];
+    if (!ranked.length && near) { // (Unbiased: the closest it got)
+      const big = p.pop.reduce((t, x) => Math.max(t, x), 0), ideal = totalPop / dr.seats;
+      finishOptimizing(near.r.assign);
+      $("opt-status").textContent = `The closest it got: up to ${(near.k.maxDev * 100).toFixed(1)}% off (limit ${pctTol(tol)}). ` +
+        (big > ideal * (1 + tol) ? `One ${p.unit_label ?? "precinct"} has ${int(big)} people, more than a district may have. ` : "Try again, or a looser limit. ") + "Undo to go back.";
+      return;
+    }
     if (!ranked.length) {
       finishOptimizing(null);
       $("opt-status").textContent = `Could not optimize: ${errors[0] ?? (results.length
-        ? `no search reached ±${(tol * 100).toFixed(0)}% population balance${ppFloor ? " at this compactness level" : ""} in the time given; try a longer run or a lower compactness level`
+        ? `no search reached ${pctTol(tol)} population balance${ppFloor ? " at this compactness level" : ""} in the time given; try a longer run or a lower compactness level`
         : "stopped before any result")}.`;
       return;
     }
-    const b = ranked[0];
+    // (Balance only: the map closest to the drawing)
+    const b = balanceOnly && !random ? ranked.map((x) => ({ x, m: movedIn(x.r.assign) })).sort((x, y) => x.m - y.m)[0].x : ranked[0];
     const report = summary(optOriginal ?? dr.assign, b.r.assign); // (before finishOptimizing, which clears optOriginal)
     finishOptimizing(b.r.assign);
     void startKey;
+    if (random) { $("opt-status").textContent = `Random map with ${dr.seats} districts, all within ${pctTol(tol)}. Undo to go back.`; return; }
     $("opt-status").textContent = `Done: ${report}. ` +
       `Best of ${results.length} parallel searches, ${int(steps)} steps.${b.r.note ? ` Preparation: ${b.r.note}.` : ""} Undo to go back.`;
   };
@@ -4078,7 +4442,7 @@ function toggleOptimize() {
     for (const sn of snapshots) if (sn) results.push({ ...sn, note: "" });
     finalize();
   };
-  $("opt-status").textContent = `Preparing the drawing (${nW} parallel searches)…`;
+  $("opt-status").textContent = random ? "Drawing a random map…" : `Preparing the drawing (${nW} parallel searches)…`;
   renderOptControls();
 }
 
@@ -4115,7 +4479,8 @@ function buildViewButtons() {
   const box = $("view-buttons");
   box.innerHTML = "";
   // results (precincts, counties) on the top row; the chambers side by side below
-  const chambers = Object.entries(data.enacted).map(([k, c]) => [k, c.label] as [View, string]);
+  const chambers = Object.entries(data.enacted).filter(([k]) => k !== CUSTOM || drawing || view === CUSTOM || mineChoices(CUSTOM).length)
+    .map(([k, c]) => [k, c.label] as [View, string]);
   const unit = data.precincts.unit_label ?? "precinct";
   const views: [View, string][] = [["precincts", `${unit[0].toUpperCase()}${unit.slice(1)}s`], ["counties", "Counties"], ...chambers];
   for (const [key, label] of views) {
@@ -4125,6 +4490,7 @@ function buildViewButtons() {
     b.setAttribute("role", "radio");
     b.dataset.view = key;
     b.textContent = label;
+    b.setAttribute("aria-checked", String(key === view));
     b.addEventListener("click", () => setView(key));
     box.appendChild(b);
   }

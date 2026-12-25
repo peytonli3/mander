@@ -30,10 +30,12 @@
           <div id="plan-buttons" class="seg" role="radiogroup" aria-label="Plan shown">
             <button type="button" role="radio" data-plan="enacted">Enacted</button>
             <button type="button" role="radio" data-plan="ensemble">Random plans</button>
+            <button type="button" role="radio" data-plan="mine" hidden>My maps</button>
           </div>
           <div id="plan-buttons-opt" class="seg" role="radiogroup" aria-label="Optimized plans">
             <button type="button" role="radio" data-plan="optimized">Drawn based on 2024 Presidential results</button>
           </div>
+          <select id="mine-menu" aria-label="Your map shown" hidden></select>
           <select id="before-menu" aria-label="Enacted map shown" hidden></select>
           <div id="optimized-box" hidden>
             <div id="opt-kinds" class="seg opt-kinds" role="radiogroup" aria-label="Optimized map type"></div>
@@ -78,10 +80,22 @@
         </section>
 
         <section id="draw-section" hidden>
+          <div id="custom-box" hidden>
+            <h2>Size</h2>
+            <select id="custom-nat" aria-label="National map this drawing belongs to" hidden></select>
+            <div class="custom-grid">
+              <label>Districts<input type="number" id="custom-seats" min="1" max="500" step="1" /></label>
+              <label>People per district<input type="number" id="custom-people" min="1" step="1" /></label>
+              <label>Seats in the U.S. House<input type="number" id="custom-house" min="50" step="1" placeholder="any" /></label>
+              <label>Population limit, ±%<input type="number" id="custom-tol" min="0.1" max="25" step="0.1" /></label>
+            </div>
+            <p class="planline" id="custom-note"></p>
+          </div>
           <h2>Start from</h2>
           <div class="seg small" id="draw-start">
             <button type="button" data-start="current">Plan on View tab</button>
             <button type="button" data-start="blank">Blank</button>
+            <button type="button" data-start="random" title="Fill the state with random districts of equal population">Random</button>
           </div>
           <h2 class="sub-h"><span>Brush <span class="info" tabindex="0" role="button" aria-label="About the brush"
             data-tip="Paint with the selected district; right-click a precinct to pick its district. Brush size and whole-county painting change how much one stroke covers."></span></span>
@@ -114,7 +128,7 @@
           <p class="planline" id="draw-status"></p>
           <div id="draw-table"></div>
           <h2 class="sub-h"><span>Balance &amp; polish this map <span class="info" tabindex="0" role="button" aria-label="About optimizing"
-            data-tip="Balances population, then polishes your drawing (compactness, fewer detached pieces, fewer county splits), on every processor core of your computer. Protect D / R seats: keeps every seat that party wins in your drawing; only if population can&#39;t be balanced that way may it give up one, and if even that fails it reports an error and keeps your drawing. In reach to +20 set which seats count: +10 keeps, and looks for, seats won by 10 points or more, even if a closer seat is lost. Unbiased: protects no seats, only balances population and improves compactness. Light keeps your districts&#39; shapes, moving single precincts along the borders and swapping protrusions; Medium also redraws pairs of districts (looking for more seats); Heavy also fills in bays and trims arms, as the site&#39;s own maps are polished. Each stops when it stops improving (at most 1, 2 and 10 minutes). The result is one undoable step."></span></span></h2>
+            data-tip="Balances population, then polishes your drawing (compactness, fewer detached pieces, fewer county splits), on every processor core of your computer. Protect D / R seats: keeps every seat that party wins in your drawing; only if population can&#39;t be balanced that way may it give up one, and if even that fails it reports an error and keeps your drawing. In reach to +20 set which seats count: +10 keeps, and looks for, seats won by 10 points or more, even if a closer seat is lost. Unbiased: protects no seats, only balances population and improves compactness. Empty districts are filled in first. Balance only stops once population is even. Light keeps your districts&#39; shapes, moving single precincts along the borders and swapping protrusions; Medium also redraws pairs of districts (looking for more seats); Heavy also fills in bays and trims arms, as the site&#39;s own maps are polished. Each stops when it stops improving (at most 1, 2 and 10 minutes). The result is one undoable step."></span></span></h2>
           <div class="seg small" id="opt-target">
             <button type="button" role="radio" data-target="dem">Protect D seats</button>
             <button type="button" role="radio" data-target="rep">Protect R seats</button>
@@ -135,6 +149,7 @@
             <button type="button" role="radio" data-floor="3">Level 3</button>
           </div>
           <div class="seg small" id="opt-time">
+            <button type="button" role="radio" data-effort="balance" title="Evens out population and stops">Balance only</button>
             <button type="button" role="radio" data-effort="light">Light</button>
             <button type="button" role="radio" data-effort="medium">Medium</button>
             <button type="button" role="radio" data-effort="heavy">Heavy</button>
