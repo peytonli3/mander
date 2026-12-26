@@ -82,13 +82,15 @@
         <section id="draw-section" hidden>
           <div id="custom-box" hidden>
             <h2>Size</h2>
-            <select id="custom-nat" aria-label="National map this drawing belongs to" hidden></select>
+            <p class="planline" id="custom-nat" hidden></p>
             <div class="custom-grid">
               <label>Districts<input type="number" id="custom-seats" min="1" max="500" step="1" /></label>
-              <label>People per district<input type="number" id="custom-people" min="1" step="1" /></label>
+              <label hidden>Reps<input type="number" id="custom-reps" min="1" max="500" step="1" /></label>
+              <label><span id="custom-people-label">People per district</span><input type="number" id="custom-people" min="1" step="1" /></label>
               <label>Seats in the U.S. House<input type="number" id="custom-house" min="50" step="1" placeholder="any" /></label>
               <label>Population limit, ±%<input type="number" id="custom-tol" min="0.1" max="25" step="0.1" /></label>
             </div>
+            <label class="check"><input type="checkbox" id="custom-multi" /> Multi-member districts</label>
             <p class="planline" id="custom-note"></p>
           </div>
           <h2>Start from</h2>
@@ -127,8 +129,9 @@
           </div>
           <p class="planline" id="draw-status"></p>
           <div id="draw-table"></div>
+          <p class="planline"><button type="button" id="add-district" hidden>Add district</button></p>
           <h2 class="sub-h"><span>Balance &amp; polish this map <span class="info" tabindex="0" role="button" aria-label="About optimizing"
-            data-tip="Balances population, then polishes your drawing (compactness, fewer detached pieces, fewer county splits), on every processor core of your computer. Protect D / R seats: keeps every seat that party wins in your drawing; only if population can&#39;t be balanced that way may it give up one, and if even that fails it reports an error and keeps your drawing. In reach to +20 set which seats count: +10 keeps, and looks for, seats won by 10 points or more, even if a closer seat is lost. Unbiased: protects no seats, only balances population and improves compactness. Empty districts are filled in first. Light keeps your districts&#39; shapes, moving single precincts along the borders and swapping protrusions (after filling in empty districts, it also redraws pairs); Medium also redraws pairs of districts (looking for more seats); Heavy also fills in bays and trims arms, as the optimized maps are. Each stops when it stops improving (at most 1, 2 and 10 minutes). The result is one undoable step."></span></span></h2>
+            data-tip="Balances population, then polishes your drawing (compactness, fewer detached pieces, fewer county splits), on every processor core of your computer. Protect D / R seats: keeps every seat that party wins in your drawing; only if population can&#39;t be balanced that way may it give up one. If a limit can&#39;t be met, you get the closest map it found. In reach to +20 set which seats count: +10 keeps, and looks for, seats won by 10 points or more, even if a closer seat is lost. Unbiased: protects no seats, only balances population and improves compactness. Empty districts are filled in first. Light keeps your districts&#39; shapes, moving single precincts along the borders and swapping protrusions (after filling in empty districts, it also redraws pairs); Medium also redraws pairs of districts (looking for more seats); Heavy also fills in bays and trims arms, as the optimized maps are. Each stops when it stops improving (at most 1, 2 and 10 minutes). The result is one undoable step."></span></span></h2>
           <div class="seg small" id="opt-target">
             <button type="button" role="radio" data-target="dem">Protect D seats</button>
             <button type="button" role="radio" data-target="rep">Protect R seats</button>
@@ -143,7 +146,7 @@
             <button type="button" role="radio" data-margin="0.1">+20</button>
           </div>
           <div class="seg small" id="opt-floor" aria-label="Compactness level">
-            <button type="button" role="radio" data-floor="0">No limit</button>
+            <button type="button" role="radio" data-floor="0">Any compactness</button>
             <button type="button" role="radio" data-floor="1">Level 1</button>
             <button type="button" role="radio" data-floor="2">Level 2</button>
             <button type="button" role="radio" data-floor="3">Level 3</button>

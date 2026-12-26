@@ -52,15 +52,19 @@ export interface OptInput {
   /** (2026-12-09) county index per precinct (0..): county splits (each county's districts - 1, summed) -- a slight
    *  penalty on polish moves that add splits, a cleanup of small county pieces at the end, and equalizing never adds one */
   county?: Int32Array;
+  /** (2026-12-25) reps per district (index 1..seats), adding up to the state's; none: one each. `tol` is of one rep's
+   *  population, whatever the district's number, and seats go by D'Hondt (shared/members.ts) */
+  mem?: Int32Array;
 }
 
 export type OptMessage =
   | { type: "progress"; phase: string; steps: number; wins: number; score: number; feasible: boolean; assign?: Int32Array }
-  | { type: "done"; assign: Int32Array; steps: number; feasible: boolean; note: string; climbFailed?: { reached: number; wins: number } }
+  | { type: "done"; assign: Int32Array; steps: number; feasible: boolean; note: string; past?: number /* (balance not reached: what all the districts are past the limit) */; climbFailed?: { reached: number; wins: number } }
   | { type: "error"; message: string };
 
 import { evenOut, fillEmpty, winBack, type Keep, type Units } from "./balance";
 import { hullPolish } from "./hullpolish";
+import { seatShare } from "../shared/members";
 
 let stopFlag = false;
 
@@ -113,6 +117,10 @@ function run(I: OptInput) {
   const { n, seats, start, nbr, elen, pop } = I;
   const usable = I.usable, landE = I.land;
   const rand = rng(I.seed);
+  // several reps to a district: each of its seats counts like a district of its own, with the share shifted to that seat's
+  // line (seatShare); and its population is kept less that of the reps past its first (base), so that every check of a
+  // district against one rep's population, give or take the limit, holds as it is
+  const mem = I.mem ?? new Int32Array(seats + 1).fill(1, 1), reps = mem.reduce((x, y) => x + y, 0);
   const a = Int32Array.from(I.assign);
   // "Never lose a seat" (2026-12-08): the drawing's districts past the margin line, as given (before the preparation)
   let seatFloor = -1;
@@ -122,19 +130,20 @@ function run(I: OptInput) {
     seatFloor = 0;
     for (let d = 1; d <= I.seats; d++) {
       const sh = dd[d] + rr[d] > 0 ? dd[d] / (dd[d] + rr[d]) : 0.5;
-      if ((I.target === "dem" ? sh : 1 - sh) > 0.5 + I.margin) seatFloor++;
+      for (let j = 1; j <= mem[d]; j++) if (seatShare(I.target === "dem" ? sh : 1 - sh, j, mem[d]) > 0.5 + I.margin) seatFloor++;
     }
   }
   const totalPop = pop.reduce((x, y) => x + y, 0);
-  const ideal = totalPop / seats;
+  const ideal = totalPop / reps; // (one rep's)
+  const base = Float64Array.from(mem, (m) => (m > 1 ? -(m - 1) * ideal : 0));
   const thr = 0.5 + I.margin;
   const tAt = performance.now();
   const deadline = tAt + I.seconds * 1000;
 
   // ---------------------------------------------------------------- prepare
   const dPop = new Float64Array(seats + 1);
-  const recount = () => { dPop.fill(0); for (let i = 0; i < n; i++) dPop[a[i]] += pop[i]; };
-  const units: Units = { n, start, nbr, elen, usable, land: landE, pop, county: I.county, xy: I.xy };
+  const recount = () => { dPop.set(base); for (let i = 0; i < n; i++) dPop[a[i]] += pop[i]; };
+  const units: Units = { n, start, nbr, elen, usable, land: landE, pop, county: I.county, xy: I.xy, mem };
   const filled = fillEmpty(units, a, seats, rand); // (districts not drawn yet)
   // unassigned -> the neighboring district with the least population (breadth-first from assigned land)
   let pending = true;
@@ -235,7 +244,7 @@ function run(I: OptInput) {
     if (by < 0 && --cnt[j] === 0 && dIn[c]-- > 1) splits--;
   };
   const tally = (asg: Int32Array) => {
-    D.fill(0); R.fill(0); A.fill(0); P.fill(0); dPop.fill(0);
+    D.fill(0); R.fill(0); A.fill(0); P.fill(0); dPop.set(base);
     cnt.fill(0); dIn.fill(0); splits = 0;
     for (let i = 0; i < n; i++) ctyAdd(i, asg[i], 1);
     const members: number[][] = Array.from({ length: seats + 1 }, () => []);
@@ -250,7 +259,7 @@ function run(I: OptInput) {
   /** Re-tally districts da and db from their nodes (after a ReCom step). */
   const tally2 = (asg: Int32Array, da: number, db: number, nodes: number[]) => {
     for (const d of [da, db]) {
-      D[d] = 0; R[d] = 0; A[d] = 0; P[d] = 0; dPop[d] = 0;
+      D[d] = 0; R[d] = 0; A[d] = 0; P[d] = 0; dPop[d] = base[d];
       for (let c = 0; c < nCty; c++) {
         const j = c * (seats + 1) + d;
         if (cnt[j] > 0) { cnt[j] = 0; if (dIn[c]-- > 1) splits--; }
@@ -280,7 +289,7 @@ function run(I: OptInput) {
     let w = 0;
     for (let d = 1; d <= seats; d++) {
       const sh = D[d] + R[d] > 0 ? D[d] / (D[d] + R[d]) : 0.5;
-      if ((I.target === "dem" ? sh : 1 - sh) > thr) w++;
+      for (let j = 1; j <= mem[d]; j++) if (seatShare(I.target === "dem" ? sh : 1 - sh, j, mem[d]) > thr) w++;
     }
     return w;
   };
@@ -319,7 +328,8 @@ function run(I: OptInput) {
     let wins = 0, won = 0, safe = 0, bestLoser = 0, packing = 0, lost = 0, any = 0, good = 0;
     for (let d = 1; d <= seats; d++) {
       const s = D[d] + R[d] > 0 ? D[d] / (D[d] + R[d]) : 0.5;
-      const t = I.target === "dem" ? s : 1 - s;
+      for (let j = 1; j <= mem[d]; j++) {
+      const t = seatShare(I.target === "dem" ? s : 1 - s, j, mem[d]);
       if (t > 0.5) won++;
       if (I.margin === 0) { if (t > 0.5) safe += seatSafety(t); }
       else { const q = seatSafety(t - sLo + 0.5); safe += Math.min(q, sAt); if (t > sHi) { beyond += Math.max(q - sAt, 0); past++; } }
@@ -327,6 +337,7 @@ function run(I: OptInput) {
       else { lost++; bestLoser = Math.max(bestLoser, t); packing += Math.min(1, Math.max(0, ((1 - t) - 0.5) / PACKING_CAP)); }
       if (I.margin < 0) { any += normCdf((t - 0.5) / REACH_SPREAD); good += normCdf((t - thr) / REACH_SPREAD); }
       else if (I.margin > 0) good += normCdf((t - thr) / SEAT_SPREAD);
+      }
     }
     if (I.margin >= 0) any = won;
     // "Never lose a seat": below the drawing's seat count, under every plan that keeps it (and never a result)
@@ -334,7 +345,7 @@ function run(I: OptInput) {
     // seat score (every setting but "Any"), as the pipeline: 0.95 x win chances at the setting's line + 0.05 x districts won today
     const reach = 0.95 * good + 0.05 * won;
     const lv1 = I.unbiased ? 0 : I.margin !== 0 ? reach : wins;
-    const safety = I.margin !== 0 ? safe / seats + (past ? CUSHION * beyond / past : 0) : won ? safe / won : 0;
+    const safety = I.margin !== 0 ? safe / reps + (past ? CUSHION * beyond / past : 0) : won ? safe / won : 0;
     const rest0 = (tidyMode
       ? I.tidy.safety * safety + I.tidy.pp_mean * capped(lowQ, I.tidy)
       : SEAT_W.progress * (bestLoser / thr) + (I.margin !== 0 ? 0 : SEAT_W.safety * safety) + SEAT_W.packing * (lost ? packing / lost : 1))
@@ -348,7 +359,7 @@ function run(I: OptInput) {
       ? SPLIT_PEN * (splits - splitBase) * I.tidy.pp_mean * (I.tidy.pp_cap > 0 ? Math.exp(-Math.max(lowQ, I.tidy.pp_zero ?? 0) / I.tidy.pp_cap) : 1) : 0;
     const rest = rest0 + waterT - splitT;
     const tie = 0.5 + 0.5 * rest / (1 + Math.abs(rest)); // squeezed into (0, 1) without saturating, as in the pipeline
-    const base = I.margin !== 0 ? lv1 + rest : lv1 + tie; // outside "Any": a straight sum, no levels
+    const base0 = I.margin !== 0 ? lv1 + rest : lv1 + tie; // outside "Any": a straight sum, no levels
     if (seatFirst) {
       // seats first; at the same seats, feasible (tie-breaker in the upper half) beats infeasible (closeness to
       // balance and to the compactness level in the lower half)
@@ -357,8 +368,8 @@ function run(I: OptInput) {
       if (I.margin !== 0) return [bad ? lv1 + rest - 1 + 0.5 / (1 + 50 * excess + 10 * ppShort) : lv1 + rest, wins, !bad && real];
       return [lv1 + frac, wins, !bad && real];
     }
-    if (excess > 0) return [-1000 - 100 * excess + 0.5 * Math.min(1, Math.max(0, base) / (seats + 1)), wins, false];
-    return [base, wins, real];
+    if (excess > 0) return [-1000 - 100 * excess + 0.5 * Math.min(1, Math.max(0, base0) / (reps + 1)), wins, false];
+    return [base0, wins, real];
   };
 
   // ---------------------------------------------------------------- ReCom
@@ -416,30 +427,38 @@ function run(I: OptInput) {
     for (let r = m - 1; r >= 0; r--) { const x = order[r]; sub[x] = pop[x]; for (const y of adjT.get(x) ?? []) if (y !== parent[x]) sub[x] += sub[y]; }
     const tot = sub[root];
     // cuts within the bounds; if none (a pair far from balance), the cut closest to an even split
-    const cuts: number[] = [];
+    // (districts of unequal reps: the cut-off part may be either one)
+    const cuts: number[] = [], bA = base[da], bB = base[db], same = mem[da] === mem[db], wA = mem[da] / (mem[da] + mem[db]);
     let near = -1, nearGap = Infinity;
     for (let r = 1; r < m; r++) {
       const x = order[r];
-      if (sub[x] >= lo && sub[x] <= hi && tot - sub[x] >= lo && tot - sub[x] <= hi) cuts.push(x);
-      const gap = Math.abs(sub[x] - tot / 2);
+      const y = sub[x], z = tot - y;
+      if (y + bA >= lo && y + bA <= hi && z + bB >= lo && z + bB <= hi) cuts.push(x);
+      const gap = Math.abs(y - tot * wA);
       if (gap < nearGap) { nearGap = gap; near = x; }
+      if (same) continue;
+      if (y + bB >= lo && y + bB <= hi && z + bA >= lo && z + bA <= hi) cuts.push(-x);
+      const gap2 = Math.abs(z - tot * wA);
+      if (gap2 < nearGap) { nearGap = gap2; near = -x - n; }
     }
-    const c = cuts.length ? cuts[Math.floor(rand() * cuts.length)] : near;
-    if (c < 0 || (!cuts.length && hi - lo < 4 * ideal * I.tol)) return false; // tight phase: only balanced cuts
+    let c = cuts.length ? cuts[Math.floor(rand() * cuts.length)] : near;
+    if (near === -1 || (!cuts.length && hi - lo < 4 * ideal * I.tol)) return false; // tight phase: only balanced cuts
     lastPair = [da, db, nodes];
     const old = nodes.map((x) => cur[x]);
-    for (const x of nodes) cur[x] = db;
+    const flip = c < 0, inC = flip ? db : da, outC = flip ? da : db;
+    if (flip) c = c < -n ? -c - n : -c;
+    for (const x of nodes) cur[x] = outC;
     const stack = [c];
-    cur[c] = da;
+    cur[c] = inC;
     while (stack.length) {
       const x = stack.pop()!;
-      for (const y of adjT.get(x) ?? []) if (y !== parent[x]) { cur[y] = da; stack.push(y); }
+      for (const y of adjT.get(x) ?? []) if (y !== parent[x]) { cur[y] = inC; stack.push(y); }
     }
     // keep the district numbers that match the old districts best (by residents), so a re-split never renumbers the
     // drawing's districts (2026-12-09)
     let keep = 0, swap = 0;
     nodes.forEach((x, j) => { if (cur[x] === old[j]) keep += pop[x]; else swap += pop[x]; });
-    if (swap > keep) for (const x of nodes) cur[x] = cur[x] === da ? db : da;
+    if (same && swap > keep) for (const x of nodes) cur[x] = cur[x] === da ? db : da;
     return true;
   };
 
@@ -619,7 +638,7 @@ function run(I: OptInput) {
     // first the direct way (balance.ts, 2026-12-25): seconds even for a drawing far from balance. Up to a third of the
     // time for tries that keep every seat; what it can't do is left to the staged search
     // (a precinct with more people than a district may have: no map is within the limit -- a few seconds, as close as it gets)
-    const hopeless = pop.some((x) => x > ideal * (1 + I.tol));
+    const most = mem.reduce((x, y) => Math.max(x, y), 0), hopeless = pop.some((x) => x > ideal * (most + I.tol));
     const direct = (wins: number, until: number) => {
       if (hopeless) until = Math.min(until, performance.now() + 5000);
       const keep: Keep | null = wins > 0 && !I.unbiased ? { own: I.target === "dem" ? I.dem : I.rep, other: I.target === "dem" ? I.rep : I.dem, thr, wins } : null;
@@ -627,8 +646,8 @@ function run(I: OptInput) {
       const from = Int32Array.from(best);
       for (let t = 0; t < 40 && performance.now() < until && !stopFlag && !bestOk; t++) {
         // (keeping seats: a try that refuses every loss, then ones that even out first and win back what they lost)
-        const strict = t === 0;
-        let o = evenOut(units, from, seats, I.tol, rand, keep && strict ? performance.now() + (until - performance.now()) / 6 : until, keep, strict, () => stopFlag, (asg) => {
+        const strict = t === 0 || hopeless; // (no map within the limit: only tries that keep the seats as they go give one to keep)
+        let o = evenOut(units, from, seats, I.tol, rand, keep && strict && !hopeless ? performance.now() + (until - performance.now()) / 6 : until, keep, strict, () => stopFlag, (asg) => {
           if (performance.now() - lastPost < 300) return;
           lastPost = performance.now();
           post({ type: "progress", phase: "balance", steps, wins, score: bestScore, feasible: false, assign: Int32Array.from(asg) });
@@ -664,14 +683,8 @@ function run(I: OptInput) {
     popTarget = I.tol; lo = ideal * (1 - I.tol); hi = ideal * (1 + I.tol);
     rescoreBest();
     if (!okBal) {
-      let dv = 0;
-      for (let d = 1; d <= seats; d++) dv = Math.max(dv, Math.abs(dPop[d] / ideal - 1));
-      if (I.unbiased) { // (nothing to protect: the closest it got is better than the drawing as it was)
-        post({ type: "done", assign: Int32Array.from(best), steps, feasible: false, note: "closest:" });
-        return;
-      }
-      post({ type: "error", message: `could not bring population within ±${+(I.tol * 100).toFixed(2)}% in the time for balancing` +
-        `${I.unbiased ? "" : ", even giving up one seat"} (best: up to ${(dv * 100).toFixed(1)}% off, from ${(dev0 * 100).toFixed(1)}%)` });
+      // (the closest it got, never back to the drawing as it was; user, 2026-12-26)
+      post({ type: "done", assign: Int32Array.from(best), steps, feasible: false, note: "closest:", past: Array.from({ length: seats }, (_, d) => Math.max(0, Math.abs(dPop[d + 1] / ideal - 1) - I.tol)).reduce((x, y) => x + y, 0) });
       return;
     }
     balancedFirst = true;
@@ -772,7 +785,7 @@ function run(I: OptInput) {
     for (let i = 0; i < n; i++) tpv[i] = I.dem[i] + I.rep[i];
     best = Int32Array.from(hullPolish({
       n, seats, start, nbr, elen, usable, land: landE, pop, own, tp: tpv, area: I.area, outer: I.outer, county: cty,
-      xy: I.xy!, lo: ideal * (1 - I.tol), hi: ideal * (1 + I.tol), ideal, floor: I.ppFloor,
+      xy: I.xy!, lo: ideal * (1 - I.tol), hi: ideal * (1 + I.tol), ideal, base, mem, floor: I.ppFloor,
       tidy: I.tidy, protect: !I.unbiased, margin: I.margin, rand,
       key: (asg) => { tally(asg); const [s, , ok] = score(); return ok ? s : null; },
     }, best, tAt + 0.97 * span, () => stopFlag, (_, asg) => { best = Int32Array.from(asg); rescoreBest(); report("polish"); }));
@@ -815,7 +828,7 @@ function run(I: OptInput) {
    *  each staying in one piece over land (refine.rebalance_many). */
   function rebalanceMany(asg: Int32Array, ds: number[]): boolean {
     const lo3 = ideal * (1 - I.tol), hi3 = ideal * (1 + I.tol);
-    const pops = new Map<number, number>(ds.map((x) => [x, 0]));
+    const pops = new Map<number, number>(ds.map((x) => [x, base[x]]));
     for (let i = 0; i < n; i++) if (pops.has(asg[i])) pops.set(asg[i], pops.get(asg[i])! + pop[i]);
     for (let it = 0; it < 800; it++) {
       const out = ds.filter((x) => pops.get(x)! < lo3 || pops.get(x)! > hi3);

@@ -12,6 +12,7 @@
 //                district lines + outer-boundary lengths
 //   expectedSeats  Dem seats counted on the seat curve, Phi((share - 0.5) / EXPECTED_SPREAD) per district
 import type { StateData } from "./data";
+import { dhondt, membersOf, seatShare } from "./members";
 
 export const COMPETITIVE_LO = 0.45;
 export const COMPETITIVE_HI = 0.55;
@@ -85,6 +86,20 @@ export interface PlanResult {
   countySplits: number;
   expectedSeats: number;
   lean: number;
+  reps?: { total: number; mem: Int32Array; dem: Int32Array; rep: Int32Array }; // districts of several reps (withReps): each district's, and by party
+}
+
+/** The result of a plan whose districts elect several reps, `total` in the state: seats counted by D'Hondt. */
+export function withReps(r: PlanResult, total: number): PlanResult {
+  if (!total) return r;
+  const mem = membersOf(r.pop, (r.ideal * r.seats) / total), dem = new Int32Array(mem.length), rep = new Int32Array(mem.length);
+  let demSeats = 0, tied = 0;
+  for (let d = 1; d < mem.length; d++) {
+    const s = dhondt(r.share[d], mem[d]);
+    dem[d] = s.dem; rep[d] = s.rep;
+    demSeats += s.dem; tied += s.tied;
+  }
+  return { ...r, demSeats, tied, reps: { total, mem, dem, rep } };
 }
 
 /** An exact tie in a two-party share, floating-point dust aside (one vote is over 1e-7 in any district). It counts for neither
@@ -294,13 +309,14 @@ export function safetyParts(t: number[], margin: number): [number, number] {
 /** Ranking key of a gerrymander, as in pipeline/core/metrics.py gerry_key: seats won by more than `margin`, then the
  *  tie-breaker value (safety of won seats, least-compact and mean Polsby-Popper, water crossings). 2024 result. */
 export function gerryKey(ctx: PlanContext, assign: ArrayLike<number>, seats: number, target: "dem" | "rep",
-  margin: number, w: TidyWeights = DEFAULT_TIDY): GerryKey {
+  margin: number, w: TidyWeights = DEFAULT_TIDY, mem?: ArrayLike<number>): GerryKey { // (mem: reps per district; none: one each)
   const r = evaluatePlan(ctx, assign, seats, makeShares0(ctx));
   const thr = 0.5 + margin, ts: number[] = [];
   let wins = 0, winsCount = 0, winsAny = 0, nAny = 0, safe = 0, expected = 0; // safe: summed over won seats
   for (let d = 1; d <= seats; d++) {
-    const s = r.share[d];
-    const t = target === "dem" ? s : 1 - s;
+    const s = r.share[d], k = mem ? mem[d] : 1;
+    for (let j = 1; j <= k; j++) {
+    const t = seatShare(target === "dem" ? s : 1 - s, j, k);
     if (t > thr) winsCount++;
     // every setting but "Any": expected seats (seatValue); "Any": seats won
     wins += margin !== 0 ? seatValue(t, margin) : t > thr ? 1 : 0;
@@ -311,6 +327,7 @@ export function gerryKey(ctx: PlanContext, assign: ArrayLike<number>, seats: num
     ts.push(t);
     // second level: seats actually won (none for In reach: it would beat a better win-chance count)
     winsAny += t > 0.5 && margin === 0 ? 1 : 0;
+    }
   }
   // every setting but "Any" (user, 2026-12-24): metrics.line_safety
   const [between, cushion] = safetyParts(ts, margin);
@@ -323,7 +340,8 @@ export function gerryKey(ctx: PlanContext, assign: ArrayLike<number>, seats: num
     w.water * (1 - Math.min(crossings, cap) / cap);
   if (margin !== 0) wins += value; // a straight sum: seat score plus the tie-breakers (no levels)
   let maxDev = 0;
-  for (let d = 1; d <= seats; d++) maxDev = Math.max(maxDev, Math.abs(r.pop[d] / r.ideal - 1));
+  const one = mem ? (r.ideal * seats) / Array.from(mem).reduce((a, b) => a + b, 0) : r.ideal;
+  for (let d = 1; d <= seats; d++) maxDev = Math.max(maxDev, Math.abs(r.pop[d] / one - (mem ? mem[d] : 1)));
   return { expected: margin !== 0 ? expected : wins, wins, winsCount, winsAny, value, safety, between, cushion, ppMean, crossings, countySplits: r.countySplits, maxDev };
 }
 

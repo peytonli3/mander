@@ -5,6 +5,7 @@ import { BUILT, dataUrl, getJSON, swingShares } from "../shared/data";
 import { encodeShift, marginShift, shareColorExpression, swingColorExpression } from "../shared/colors";
 import { type Demographics, type Group, EXTRAS, LARGEST_ORDER, demoRow, loadExtra, groupColorExpression, groupCount, groupShare, largestCode, loadDemographics } from "./demographics";
 import { findPlans, floorLevels, forgetOptimized, loadOptimized, optAssignment } from "./optimized";
+import { dhondt } from "../shared/members";
 import { isTied } from "../shared/metrics";
 import type { Optimized } from "./optimized";
 
@@ -19,7 +20,7 @@ export interface NatSetting {
   mine?: string;
 }
 /** A state's part of the visitor's national map: its number of districts, and the drawing if there is one. */
-export type OwnPart = { seats: number; assign: ArrayLike<number> | null };
+export type OwnPart = { seats: number; assign: ArrayLike<number> | null; reps?: number[] }; // (reps: each district's, where they have several)
 export const DEFAULT_NAT: NatSetting = { plan: "enacted", kind: "gerrymander", target: "rep", margin: 0, county: false, level: 1 }; // (≥ 40% compact by default, user 2026-12-19)
 
 export type NatView = "house" | "precincts" | "counties";
@@ -61,6 +62,7 @@ interface StateNat {
   note: string; // what was shown, if not the setting itself
   seats: number; // districts in the shown map
   house: number; // its U.S. House seats
+  reps?: number[]; // the visitor's map with several reps to a district: each district's
   undrawn?: boolean; // the visitor's national map has nothing here yet: gray
   cut: Uint8Array;
   coarseIndex: Record<string, string> | null; // plan key -> whole-district shapes file (coarse/<hash>.json)
@@ -269,6 +271,9 @@ export class National {
     this.ready = "";
     this.highlight(null);
     this.visible.clear();
+    const hideLayers = (a: string) => { for (const id of this.layersOf(a)) if (this.map.getLayer(id)) this.map.setLayoutProperty(id, "visibility", "none"); };
+    // (states not listed: nothing drawn there on the visitor's map)
+    for (const [a, st] of states) if (!abbrs.includes(a)) { st.undrawn = true; st.assign = null; hideLayers(a); }
     // each state on its own: its data, then its layers and colors, then it appears once its tiles are in; the bar
     // counts the states that have appeared
     let done = 0;
@@ -290,7 +295,8 @@ export class National {
       if (st) st.fresh = token;
       const mine = s.plan === "mine" && view === "house", own = st && mine ? await this.own(s, a, st.n) : null;
       if (token !== this.token) return;
-      if (st) { st.seats = own ? own.seats : st.house; st.undrawn = mine && !own?.assign; }
+      if (st) { st.seats = own ? own.seats : st.house; st.reps = own?.reps; st.undrawn = mine && !own?.assign; }
+      if (st?.undrawn) { st.assign = null; hideLayers(a); tick(); return; }
       if (st && s.plan === "optimized" && st.seats > 1 && st.opt === undefined) st.opt = await loadOptimized(a, "congress").catch(() => null);
       if (st) await useYear(st);
       if (st) await needExtra(st);
@@ -409,13 +415,17 @@ export class National {
     });
   }
 
+  private layersOf(a: string) {
+    return [`nat-${a}-fill`, `nat-${a}-plines`, `nat-${a}-lines`, `nat-${a}-outline`, `natc-${a}-fill`, `natc-${a}-line`];
+  }
+
   hide() {
     this.highlight(null);
     this.shown = false;
     this.token++; // (a load still running stops adding states)
     this.visible.clear();
     for (const a of states.keys()) {
-      for (const id of [`nat-${a}-fill`, `nat-${a}-plines`, `nat-${a}-lines`, `nat-${a}-outline`, `natc-${a}-fill`, `natc-${a}-line`]) {
+      for (const id of this.layersOf(a)) {
         if (this.map.getLayer(id)) this.map.setLayoutProperty(id, "visibility", "none");
       }
     }
@@ -586,9 +596,14 @@ export class National {
         if (tp > 0) { d[st.assign[i]] += sh[i] * tp; t[st.assign[i]] += tp; }
       }
       for (let k = 1; k <= st.seats; k++) {
+        const v = d[k] / t[k];
+        if (st.reps) { // (no closest races: a district isn't won as a whole)
+          const s = dhondt(v, st.reps[k] ?? 0);
+          dem += s.dem; tied += s.tied; total += st.reps[k] ?? 0;
+          continue;
+        }
         if (t[k] <= 0) continue;
         total++;
-        const v = d[k] / t[k];
         if (isTied(v)) tied++;
         else if (v > 0.5) dem++;
         shares.push(v);
@@ -599,7 +614,7 @@ export class National {
   }
 
   /** What a precinct belongs to in the current view: its votes (the shown year) and its two-party share after the swing. */
-  info(abbr: string, pid: number, swing: number): { kind: NatView; d: number; name: string; dem: number; rep: number; share: number; seats: number; note: string; unit: string } | null {
+  info(abbr: string, pid: number, swing: number): { kind: NatView; d: number; name: string; dem: number; rep: number; share: number; seats: number; reps?: number; note: string; unit: string } | null {
     const st = states.get(abbr);
     if (!st || pid >= st.n || (this.view === "house" && !st.assign)) return null;
     const g = this.group(st, pid);
@@ -609,7 +624,7 @@ export class National {
     const { D, T } = this.sums(st, swing);
     const share = T.get(g) ? D.get(g)! / T.get(g)! : NaN;
     const name = this.view === "counties" ? (st.countyNames[String(g)] ?? String(g)) : this.view === "precincts" ? st.geoid?.[pid] ?? "" : "";
-    return { kind: this.view, d: typeof g === "number" ? g : 0, name, dem, rep, share, seats: st.seats, note: st.note, unit: st.unit };
+    return { kind: this.view, d: typeof g === "number" ? g : 0, name, dem, rep, share, seats: st.seats, reps: this.view === "house" ? st.reps?.[Number(g)] : undefined, note: st.note, unit: st.unit };
   }
 
   private litState: { abbr: string; fid: number; fills: boolean } | null = null;

@@ -222,12 +222,12 @@ footer a { color: inherit; }
 #draw-chip .sw { display: inline-block; width: 14px; height: 14px; border-radius: 3px; vertical-align: -2px; margin-right: 4px; }
 #draw-chip b { font-weight: 600; }
 #draw-chip[hidden] { display: none; }
-#opt-margin[hidden] { display: none; }
+#opt-margin[hidden], #opt-floor[hidden] { display: none; }
 #draw-chip .warn { color: #b3261e; font-weight: 600; }
 #draw-chip .muted { color: var(--ink-2); }
 .seg button[hidden] { display: none; }
-#before-menu, #mine-menu, #custom-nat { font: inherit; padding: 4px 6px; margin-bottom: 12px; width: 100%; }
-#before-menu[hidden], #mine-menu[hidden], #custom-nat[hidden] { display: none; }
+#before-menu, #mine-menu { font: inherit; padding: 4px 6px; margin-bottom: 12px; width: 100%; }
+#before-menu[hidden], #mine-menu[hidden], #view-buttons[hidden], #mode-tabs[hidden] { display: none; }
 #draw-table td.detached { color: #a15c00; }
 #draw-table td[data-focus] { cursor: pointer; text-decoration: underline dotted; }
 #draw-table td[data-focus]:hover { text-decoration: underline; }
@@ -259,8 +259,12 @@ footer a { color: inherit; }
 
 
 .nat-controls { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
-.nat-controls select { font: inherit; font-size: 13px; padding: 3px 4px; }
-.nat-county { font-size: 13px; display: flex; align-items: center; gap: 4px; }
+.nat-controls select, .nat-pick button { height: 32px; font: inherit; font-size: 13px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); }
+.nat-controls select { flex: 1; min-width: 0; padding: 0 6px; }
+.nat-pick { display: flex; gap: 6px; width: 100%; }
+.nat-pick button { flex: none; padding: 0 12px; cursor: pointer; }
+.nat-pick button:hover { background: var(--surface-2); }
+.nat-county { flex-basis: 100%; font-size: 13px; display: flex; align-items: center; gap: 4px; }
 #county-label { margin-top: 8px; } /* (user, 2026-12-21: room above the state view's checkbox) */
 .nat-basis { flex-basis: 100%; font-size: 12px; }
 
@@ -372,11 +376,17 @@ footer a { color: inherit; }
 .custom-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .custom-grid label { font-size: 12.5px; color: var(--ink-2); display: flex; flex-direction: column; gap: 3px; justify-content: flex-end; }
 .custom-grid input { font: inherit; font-size: 14px; color: var(--ink); padding: 5px 7px; border: 1px solid var(--line); border-radius: 6px; width: 100%; box-sizing: border-box; background: var(--surface); }
+.custom-grid label[hidden] { display: none; }
+.district-list.reps { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
 .custom-grid input:disabled { color: var(--ink-3); background: var(--surface-2); }
 #custom-box { margin-bottom: 16px; }
 .mymaps-h { margin: 14px 0 2px; font-size: 13px; color: var(--ink-2); font-weight: 600; }
 .mymaps-tools { display: flex; gap: 6px; margin: 10px 0 4px; }
 .mymaps-tools button { font: inherit; font-size: 13px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); cursor: pointer; }
+.nat-draw-h { margin: 0 0 6px; font-size: 15px; color: var(--ink); }
+#custom-nat { margin: 0 0 8px; }
+#custom-nat .linkish { padding: 0; }
+#plan-note .nat-form input[type="text"] { width: 100%; box-sizing: border-box; }
 .nat-form { display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; font-size: 14px; }
 .nat-form input[type="text"], .nat-form input[type="number"] { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; }
 .nat-form input[type="number"] { width: 110px; }

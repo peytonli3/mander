@@ -5,7 +5,8 @@ state, and the browser does the rest (metrics, swing, drawing, optimizing drawn 
 
 **States built:** every state and DC, in `web/public/data/` (since 2026-12-25, when the trial build became the site's data):
 U.S. House maps for all 44 states with more than one district and 89 state legislative chambers. A new trial build goes in
-`data/trial/` and opens with `?trial`.
+`data/trial/` and opens with `?trial=data`. `?trial` alone turns on the trial features (custom and national maps, multi-member
+districts) on the site's own data.
 
 **Pages:** the home page (`web/index.html`), the maps (`web/map.html`), findings, detecting gerrymanders, methodology, and sources.
 The text is in [docs/pages/](docs/pages/), one file per page. A line `[[chart: name]]` places a chart from `web/src/pages/charts.ts`, whose numbers

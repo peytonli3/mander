@@ -639,6 +639,19 @@ setting and compactness level.
   district or U.S. House size; limit ±0.1% to ±25%) and national maps made of one custom map per state. House sizes are
   apportioned by equal proportions on the 2020 resident counts; the formula gives today's 435 seats in all 50 states.
   "My maps" is one list for every state. Custom maps have no random maps, so no percentiles, % compact or grade.
+  Later that day: a custom map with as many districts as one of the state's chambers uses that chamber's compactness
+  scale, levels and Evaluate; new national maps start at 435 seats; View and Draw each remember their own map and "Shown"
+  choice. Multi-member districts (D'Hondt) were built and dropped before release (user: too much of a headache for now).
+- 2026-12-26 (user): the national page has View and Draw tabs like a state's page. My maps is a choice beside every
+  chamber's plans in View and lists all of the state's maps, whatever their number of districts. A national map can have
+  at most 4,000 seats (one national limit in place of the message about California's 500). The visitor methodology page
+  was rewritten in plainer language.
+- 2026-12-26 (user): custom maps of any size, national maps to draw and multi-member districts moved to the trial ("?trial",
+  on the site's own data; "?trial=data" loads a trial build of the data). On the main site the national page only shows
+  maps, and Draw mode has the state's own chambers. A shared link to a custom map opens in the trial.
+- 2026-12-26 (user): Balance & polish never goes back to the starting drawing by itself, whether it finishes or is stopped:
+  the closest map found is kept, and the panel says which limit it misses. Balancing is judged by what all the districts are
+  past the limit together (was the worst district alone, so one oversized precinct meant no better map was ever kept).
 - 2026-12-25 (user): Balance & polish balances population directly first (web/src/optimizer/balance.ts): population flows
   between neighboring districts, moved as border precincts, then single moves and swaps. A protected party's seats are kept,
   or won back while balanced. The staged search runs only when this fails. Tested on 28 drawings (up to 348% off) and on

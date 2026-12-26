@@ -11,6 +11,8 @@
 //  4. Kept only if the finished map meets every rule and ranks higher on the site's ranking (`key`).
 // Ends when every candidate has been tried and a whole-map smoothing gains nothing, or at `until`.
 
+import { seatShare } from "../shared/members";
+
 export interface HullInput {
   n: number; seats: number;
   start: Int32Array; nbr: Int32Array; elen: Float64Array; // CSR, all links; elen = shared length (0 = water link)
@@ -18,7 +20,8 @@ export interface HullInput {
   pop: Float64Array; own: Float64Array; tp: Float64Array; // own: the protected party's votes; tp: two-party votes
   area: Float64Array; outer: Float64Array; county: Int32Array;
   xy: Float64Array; // centroids, x scaled by cos(latitude): x0, y0, x1, y1, ...
-  lo: number; hi: number; ideal: number; // population limits
+  lo: number; hi: number; ideal: number; // population limits (one rep's)
+  base: Float64Array; mem: Int32Array; // per district: what its reps past the first take off its population (<= 0); its reps
   floor: number; // compactness level (harmonic mean of the districts' PP; 0 = none)
   tidy: { safety: number; pp_mean: number; pp_cap: number; pp_zero?: number };
   protect: boolean; // keep every seat the party wins now (false: Unbiased)
@@ -48,6 +51,7 @@ export function hullPolish(I: HullInput, a0: Int32Array, until: number, stop: ()
   // ------------------------------------------------------------ the repair (hull_polish.c anneal)
   let thr = new Float64Array(k + 1);
   let wsafe = 0, cush = 1;
+  const line = new Float64Array(k + 1), reps = I.mem.reduce((x, y) => x + y, 0); // (line: added to a district's share: its last seat won, against a half)
   const at = I.margin !== 0 ? Math.abs(I.margin) / (Math.abs(I.margin) + 0.05) : 1;
   const stage = () => {
     const D = new Float64Array(k + 1), V = new Float64Array(k + 1);
@@ -55,18 +59,24 @@ export function hullPolish(I: HullInput, a0: Int32Array, until: number, stop: ()
     thr = new Float64Array(k + 1);
     let won = 0, past = 0;
     for (let d = 1; d <= k; d++) {
-      const t = V[d] > 0 ? D[d] / V[d] : 0;
-      if (t > 0.5) won++;
-      if (t > 0.5 + Math.max(I.margin, 0)) past++;
+      const s = V[d] > 0 ? D[d] / V[d] : 0, m = I.mem[d];
+      let j = 1;
+      for (let i = 1; i <= m; i++) {
+        if (seatShare(s, i, m) > 0.5) { won++; j = i; }
+        if (seatShare(s, i, m) > 0.5 + Math.max(I.margin, 0)) past++;
+      }
+      line[d] = m > 1 ? 0.5 - j / (m + 1) : 0;
+      const t = s + line[d];
       if (I.protect) {
         const hi = 0.5 + Math.max(I.margin, 0), lo = 0.5 + Math.min(I.margin, 0); // (the highest line the seat is past)
         thr[d] = t > hi ? hi + 2e-5 : t > 0.5 ? 0.5 + 2e-5 : t > lo ? lo + 2e-5 : 0;
+        if (thr[d]) thr[d] -= line[d];
       }
     }
     // the ranking's safety term: margin / (margin + 10 points), averaged over won seats (summed here, weight / won);
     // every setting but "Any": metrics.ts safetyParts, averaged over all districts, the cushion over the seats past the line
-    wsafe = I.protect && I.tidy.safety > 0 ? I.tidy.safety / (I.margin !== 0 ? k : Math.max(won, 1)) : 0;
-    cush = I.margin !== 0 ? 0.25 * k / Math.max(past, 1) : 1; // (0.25: metrics.ts CUSHION)
+    wsafe = I.protect && I.tidy.safety > 0 ? I.tidy.safety / (I.margin !== 0 ? reps : Math.max(won, 1)) : 0;
+    cush = I.margin !== 0 ? 0.25 * reps / Math.max(past, 1) : 1; // (0.25: metrics.ts CUSHION)
   };
   const capped = (c: number) => {
     const cap = I.tidy.pp_cap, z = I.tidy.pp_zero ?? 0;
@@ -76,7 +86,7 @@ export function hullPolish(I: HullInput, a0: Int32Array, until: number, stop: ()
   const WP = 20, WP2 = 2000;
   const fPop = (P: number) => { const e = P > I.hi ? (P - I.hi) / I.ideal : P < I.lo ? (I.lo - P) / I.ideal : 0; return WP * e + WP2 * e * e; };
   const fVote = (D: number, V: number, t0: number) => { const e = t0 - D / V; return e > 0 ? WP * e + WP2 * e * e : 0; };
-  const safe = (D: number, V: number) => { const m = D / V - 0.5 - Math.min(I.margin, 0); if (m <= 0) return 0; const q = m / (m + 0.05); return q <= at ? q : at + cush * (q - at); };
+  const safe = (D: number, V: number, d: number) => { const m = D / V + line[d] - 0.5 - Math.min(I.margin, 0); if (m <= 0) return 0; const q = m / (m + 0.05); return q <= at ? q : at + cush * (q - at); };
   /** u's neighbors in district d over the links in `mask` still meet without u (need1: u must have one). */
   const holds = (asg: Int32Array, mask: Uint8Array, u: number, d: number, need1: boolean) => {
     let first = -1, want = 0;
@@ -102,14 +112,14 @@ export function hullPolish(I: HullInput, a0: Int32Array, until: number, stop: ()
     return want === 0;
   };
   const anneal = (asg: Int32Array, active: Uint8Array, steps: number, T0: number, T1: number) => {
-    const P = new Float64Array(k + 1), D = new Float64Array(k + 1), V = new Float64Array(k + 1), A = new Float64Array(k + 1), R = new Float64Array(k + 1);
+    const P = Float64Array.from(I.base), D = new Float64Array(k + 1), V = new Float64Array(k + 1), A = new Float64Array(k + 1), R = new Float64Array(k + 1);
     for (let u = 0; u < n; u++) {
       const d = asg[u];
       P[d] += pop[u]; D[d] += own[u]; V[d] += tp[u]; A[d] += area[u]; R[d] += outer[u];
       for (let e = start[u]; e < start[u + 1]; e++) if (asg[nbr[e]] !== d) R[d] += elen[e];
     }
     let S = 0, Z = 0;
-    for (let d = 1; d <= k; d++) { S += R[d] * R[d] / (4 * Math.PI * A[d]); Z += safe(D[d], V[d]); }
+    for (let d = 1; d <= k; d++) { S += R[d] * R[d] / (4 * Math.PI * A[d]); Z += safe(D[d], V[d], d); }
     const pos = new Int32Array(nbr.length).fill(-1), lst = new Int32Array(nbr.length);
     let m = 0;
     for (let e = 0; e < nbr.length; e++) {
@@ -134,7 +144,7 @@ export function hullPolish(I: HullInput, a0: Int32Array, until: number, stop: ()
       const Ds = D[s] - own[u], Dt = D[t] + own[u], Vs = V[s] - tp[u], Vt = V[t] + tp[u];
       dE += fVote(Ds, Vs, thr[s]) + fVote(Dt, Vt, thr[t]) - fVote(D[s], V[s], thr[s]) - fVote(D[t], V[t], thr[t]);
       let Zn = Z;
-      if (wsafe > 0) { Zn += safe(Ds, Vs) + safe(Dt, Vt) - safe(D[s], V[s]) - safe(D[t], V[t]); dE -= wsafe * (Zn - Z); }
+      if (wsafe > 0) { Zn += safe(Ds, Vs, s) + safe(Dt, Vt, t) - safe(D[s], V[s], s) - safe(D[t], V[t], t); dE -= wsafe * (Zn - Z); }
       if (dE > 0 && I.rand() >= Math.exp(-dE / T)) continue;
       if (!holds(asg, land, u, s, true) || !holds(asg, usable, u, s, true)) continue;
       asg[u] = t;

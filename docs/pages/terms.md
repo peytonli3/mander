@@ -4,7 +4,7 @@ The maps, data and tools may be used only for noncommercial, nonpartisan purpose
 
 Anyone you share them with must agree to the same terms. Any other use needs written permission first.
 
-Credit Mandle in any use, including testimony and submissions to commissions, legislatures or courts.
+If you publish, present or submit these maps, the data, or a map drawn with these tools, credit Mandle. That includes testimony and submissions to commissions, legislatures or courts.
 
 ## Credits
 

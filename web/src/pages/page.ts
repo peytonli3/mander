@@ -33,8 +33,12 @@ document.body.insertAdjacentHTML("afterbegin",
 const doc = document.getElementById("doc")!;
 doc.innerHTML = render(PAGES[page].text);
 // a paragraph holding only a link to the maps is shown as a button
-for (const a of doc.querySelectorAll<HTMLAnchorElement>('p > a[href="./map.html"]:only-child')) {
+for (const a of doc.querySelectorAll<HTMLAnchorElement>('p > a[href^="./map.html"]:only-child')) {
   if (a.parentElement!.textContent === a.textContent) a.className = "button";
+}
+if (DATA_QS) for (const a of doc.querySelectorAll<HTMLAnchorElement>('a[href^="./"]')) {
+  const [l, h] = a.getAttribute("href")!.split("#");
+  a.setAttribute("href", keep(l) + (h ? `#${h}` : ""));
 }
 if (page === "home") drawHome(doc);
 doc.insertAdjacentHTML("afterend", `<footer id="site-foot"><a href="./terms.html">Terms of use</a></footer>`);

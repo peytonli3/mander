@@ -8,6 +8,8 @@
 //   largest flows are carried out one at a time by moving border precincts, and the flow is worked out again after each.
 //   Once what is left is a few precincts' worth, single precincts are moved or swapped between the most uneven neighbors.
 
+import { seatShare } from "../shared/members";
+
 export interface Units {
   n: number;
   start: Int32Array; nbr: Int32Array; elen: Float64Array; // CSR adjacency, shared lengths (0 = water or link)
@@ -16,30 +18,48 @@ export interface Units {
   pop: Float64Array;
   county?: Int32Array;
   xy?: Float64Array;
+  mem?: Int32Array; // reps per district (index 1..; none: one each); `tol` is of one rep's population
 }
 
-/** Seats to keep while evening out: at least `wins` districts where `own` votes pass `thr` of own + other. */
+/** One rep's population, and what each district's reps past its first add to it (taken off its population, every district is
+ *  measured against one rep's). */
+const shape = (mem: Int32Array | undefined, seats: number, tot: number) => {
+  const m = mem ?? new Int32Array(seats + 1).fill(1, 1), ideal = tot / m.reduce((a, b) => a + b, 0);
+  return { m, ideal, extra: Float64Array.from(m, (k) => (k > 1 ? (k - 1) * ideal : 0)) };
+};
+/** Seats past the line, of a district with k reps. */
+const seatsPast = (share: number, k: number, thr: number) => { let w = 0; while (w < k && seatShare(share, w + 1, k) > thr) w++; return w; };
+/** How many of its seats each district should keep for `wins` in all: the safest ones. */
+const safest = (share: (d: number) => number, m: Int32Array, wins: number): Int32Array => {
+  const all: [number, number][] = [], out = new Int32Array(m.length);
+  for (let d = 1; d < m.length; d++) for (let j = 1; j <= m[d]; j++) all.push([seatShare(share(d), j, m[d]), d]);
+  for (const [, d] of all.sort((x, y) => y[0] - x[0]).slice(0, wins)) out[d]++;
+  return out;
+};
+
+/** Seats to keep while evening out: at least `wins` where `own` votes pass `thr` of own + other. */
 export interface Keep { own: Float64Array; other: Float64Array; thr: number; wins: number }
 
-export const worstDev = (a: ArrayLike<number>, pop: ArrayLike<number>, seats: number) => {
+export const worstDev = (a: ArrayLike<number>, pop: ArrayLike<number>, seats: number, mem?: Int32Array) => {
   const P = new Float64Array(seats + 1);
   let tot = 0;
   for (let i = 0; i < pop.length; i++) { P[a[i]] += pop[i]; tot += pop[i]; }
+  const { ideal, extra } = shape(mem, seats, tot);
   let w = 0;
-  for (let d = 1; d <= seats; d++) w = Math.max(w, Math.abs((P[d] * seats) / tot - 1));
+  for (let d = 1; d <= seats; d++) w = Math.max(w, Math.abs((P[d] - extra[d]) / ideal - 1));
   return w;
 };
 
 /** Give every empty district land (changes `a`); returns how many it filled. */
 export function fillEmpty(U: Units, a: Int32Array, seats: number, rand: () => number): number {
-  const { n, start, nbr, usable, pop } = U;
+  const { n, start, nbr, usable, pop } = U, mem = U.mem ?? new Int32Array(seats + 1).fill(1, 1);
   const count = new Int32Array(seats + 1);
   for (let i = 0; i < n; i++) count[a[i]]++;
   const empty: number[] = [];
   for (let d = 1; d <= seats; d++) if (!count[d]) empty.push(d);
   if (!empty.length) return 0;
   // the connected parts: every undrawn area, and each district's largest part
-  interface Region { d: number; nodes: number[]; pop: number; k: number }
+  interface Region { d: number; nodes: number[]; pop: number; k: number; w: number; take: number[] }
   const seen = new Uint8Array(n), regions: Region[] = [], main = new Map<number, Region>();
   for (let r = 0; r < n; r++) {
     if (seen[r]) continue;
@@ -54,17 +74,19 @@ export function fillEmpty(U: Units, a: Int32Array, seats: number, rand: () => nu
         if (usable[k] && !seen[v] && a[v] === a[u]) { seen[v] = 1; nodes.push(v); }
       }
     }
-    const g = { d: a[r], nodes, pop: p, k: a[r] ? 1 : 0 };
+    const g = { d: a[r], nodes, pop: p, k: a[r] ? 1 : 0, w: a[r] ? mem[a[r]] : 0, take: [] as number[] };
     if (!g.d) regions.push(g);
     else if (!main.has(g.d) || main.get(g.d)!.pop < p) main.set(g.d, g);
   }
   regions.push(...main.values());
   // each empty district to the part whose districts would stay the largest (highest averages)
+  empty.sort((x, y) => mem[y] - mem[x]);
   for (let e = 0; e < empty.length; e++) {
+    const m = mem[empty[e]];
     let best: Region | null = null;
-    for (const g of regions) if (g.nodes.length > g.k && (!best || g.pop / (g.k + 1) > best.pop / (best.k + 1))) best = g;
+    for (const g of regions) if (g.nodes.length > g.k && (!best || g.pop / (g.w + m) > best.pop / (best.w + m))) best = g;
     if (!best) return e;
-    best.k++;
+    best.k++; best.w += m; best.take.push(empty[e]);
   }
   // split a connected part into k districts of about the same population
   const uf = new Int32Array(n), inside = new Int32Array(n).fill(-1), parent = new Int32Array(n), sub = new Float64Array(n), cnt = new Int32Array(n);
@@ -72,13 +94,14 @@ export function fillEmpty(U: Units, a: Int32Array, seats: number, rand: () => nu
   let stamp = 0;
   const split = (nodes: number[], labels: number[]) => {
     if (labels.length === 1) { for (const u of nodes) a[u] = labels[0]; return; }
-    const k = labels.length, k1 = k >> 1, id = ++stamp;
+    const k = labels.length, k1 = k >> 1, id = ++stamp, A = labels.slice(0, k1), B = labels.slice(k1);
+    const wA = A.reduce((s, d) => s + mem[d], 0), w = wA + B.reduce((s, d) => s + mem[d], 0);
     let tot = 0;
     for (const u of nodes) { inside[u] = id; tot += pop[u]; }
     const edges: number[] = [], from: number[] = [];
     for (const u of nodes) for (let e = start[u]; e < start[u + 1]; e++) if (usable[e] && nbr[e] > u && inside[nbr[e]] === id) { edges.push(e); from.push(u); }
-    let bestGap = Infinity, bestSide: number[] | null = null, small = k1;
-    for (let tree = 0; tree < 12 && bestGap > 0.002 * (tot / k); tree++) {
+    let bestGap = Infinity, bestSide: number[] | null = null, sideA = true;
+    for (let tree = 0; tree < 12 && bestGap > 0.002 * (tot / w); tree++) {
       const ord = edges.map((_, i) => i);
       for (let i = ord.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); const t = ord[i]; ord[i] = ord[j]; ord[j] = t; }
       for (const u of nodes) uf[u] = u;
@@ -96,31 +119,27 @@ export function fillEmpty(U: Units, a: Int32Array, seats: number, rand: () => nu
       for (let r = 0; r < order.length; r++) for (const y of adj.get(order[r]) ?? []) if (y !== parent[order[r]]) { parent[y] = order[r]; order.push(y); }
       for (const u of order) { sub[u] = pop[u]; cnt[u] = 1; }
       for (let r = order.length - 1; r > 0; r--) { sub[parent[order[r]]] += sub[order[r]]; cnt[parent[order[r]]] += cnt[order[r]]; }
-      let cut = -1, cutK = k1;
+      let cut = -1, cutA = true;
       for (let r = 1; r < order.length; r++) {
         const x = order[r];
-        for (const kk of k1 === k - k1 ? [k1] : [k1, k - k1]) {
+        for (const isA of k1 === k - k1 && 2 * wA === w ? [true] : [true, false]) {
+          const kk = isA ? k1 : k - k1;
           if (cnt[x] < kk || order.length - cnt[x] < k - kk) continue;
-          const gap = Math.abs(sub[x] - (tot * kk) / k);
-          if (gap < bestGap) { bestGap = gap; cut = x; cutK = kk; }
+          const gap = Math.abs(sub[x] - (tot * (isA ? wA : w - wA)) / w);
+          if (gap < bestGap) { bestGap = gap; cut = x; cutA = isA; }
         }
       }
       if (cut < 0) continue;
       const side = [cut];
       for (let q = 0; q < side.length; q++) for (const y of adj.get(side[q]) ?? []) if (y !== parent[side[q]]) side.push(y);
-      bestSide = side; small = cutK;
+      bestSide = side; sideA = cutA;
     }
     if (!bestSide) { for (const u of nodes) a[u] = labels[0]; return; } // (can't be split: left whole)
     const one = new Set(bestSide), rest = nodes.filter((u) => !one.has(u));
-    split(bestSide, labels.slice(0, small));
-    split(rest, labels.slice(small));
+    split(bestSide, sideA ? A : B);
+    split(rest, sideA ? B : A);
   };
-  let at = 0;
-  for (const g of regions) {
-    const extra = g.k - (g.d ? 1 : 0);
-    if (extra > 0) split(g.nodes, [...(g.d ? [g.d] : []), ...empty.slice(at, at + extra)]);
-    at += extra;
-  }
+  for (const g of regions) if (g.take.length) split(g.nodes, [...(g.d ? [g.d] : []), ...g.take]);
   return empty.length;
 }
 
@@ -133,8 +152,8 @@ export function evenOut(U: Units, from: Int32Array, seats: number, tol: number, 
   const a = Int32Array.from(from);
   let tot = 0;
   for (let i = 0; i < n; i++) tot += pop[i];
-  const ideal = tot / seats, unit = tot / n;
-  const P = new Float64Array(seats + 1), W = new Float64Array(seats + 1), L = new Float64Array(seats + 1);
+  const { m: mem, ideal, extra } = shape(U.mem, seats, tot), unit = tot / n;
+  const P = Float64Array.from(extra, (x) => -x), W = new Float64Array(seats + 1), L = new Float64Array(seats + 1);
   const members: Set<number>[] = Array.from({ length: seats + 1 }, () => new Set<number>());
   for (let i = 0; i < n; i++) { P[a[i]] += pop[i]; members[a[i]].add(i); if (keep) { W[a[i]] += keep.own[i]; L[a[i]] += keep.other[i]; } }
   const move = (u: number, to: number) => {
@@ -144,13 +163,14 @@ export function evenOut(U: Units, from: Int32Array, seats: number, tol: number, 
     if (keep) { W[d] -= keep.own[u]; L[d] -= keep.other[u]; W[to] += keep.own[u]; L[to] += keep.other[u]; }
     a[u] = to;
   };
-  const won = (d: number) => W[d] + L[d] > 0 && W[d] / (W[d] + L[d]) > keep!.thr;
-  const wins = () => { let w = 0; for (let d = 1; d <= seats; d++) if (won(d)) w++; return w; };
-  const dev = () => { let w = 0; for (let d = 1; d <= seats; d++) w = Math.max(w, Math.abs(P[d] / ideal - 1)); return w; };
+  const wins = () => { let w = 0; for (let d = 1; d <= seats; d++) if (W[d] + L[d] > 0) w += seatsPast(W[d] / (W[d] + L[d]), mem[d], keep!.thr); return w; };
+  // how far off: what all the districts are past the limit, together (user, 2026-12-26; was the worst district alone, which one
+  // precinct too large for any district keeps where it is, so no better map was ever kept). 0: every district within it
+  const dev = () => { let w = 0; for (let d = 1; d <= seats; d++) w += Math.max(0, Math.abs(P[d] / ideal - 1) - tol - 1e-12); return w; };
   let best = Int32Array.from(a), bestDev = dev();
   // the seats to keep: the ones won most safely
   const kept = new Uint8Array(seats + 1);
-  if (keep) Array.from({ length: seats }, (_, d) => d + 1).sort((x, y) => W[y] / (W[y] + L[y] || 1) - W[x] / (W[x] + L[x] || 1)).slice(0, keep.wins).forEach((d) => { kept[d] = 1; });
+  if (keep) safest((d) => W[d] / (W[d] + L[d] || 1), mem, keep.wins).forEach((g, d) => { kept[d] = g ? 1 : 0; });
   const note = () => { const w = dev(); if (w < bestDev && (!keep || !strict || wins() >= keep.wins)) { bestDev = w; best = Int32Array.from(a); } };
   const over = () => performance.now() >= until || stop();
 
@@ -300,7 +320,7 @@ export function evenOut(U: Units, from: Int32Array, seats: number, tol: number, 
   };
 
   const barred = new Map<number, number>(); // pairs that had nothing left to improve -> when to try again
-  for (let step = 0, idle = 0; bestDev > tol && !over(); step++) {
+  for (let step = 0, idle = 0; bestDev > 0 && !over(); step++) {
     if (step % 20 === 0) onStep(best);
     const pairs = neighbors();
     // far from even: the flow; the pair with the most to pass on, from a district that has it
@@ -313,7 +333,7 @@ export function evenOut(U: Units, from: Int32Array, seats: number, tol: number, 
       }
     }
     if (big) {
-      const e = big, want = Math.min(e.f, 0.6 * P[e.i]);
+      const e = big, want = Math.min(e.f, 0.6 * (P[e.i] + extra[e.i]));
       let got = 0;
       const ok = guarded(() => (got = carry(e.i, e.j, want, !e.land)) > 0, [e.i, e.j]);
       const c = key(e.i, e.j);
@@ -332,7 +352,7 @@ export function evenOut(U: Units, from: Int32Array, seats: number, tol: number, 
     else barred.set(key(i, j), step + 5 * seats);
     note();
   }
-  return { assign: best, dev: bestDev, ok: bestDev <= tol + 1e-12 };
+  return { assign: best, dev: bestDev, ok: bestDev <= 0 };
 }
 
 /** Win back seats at even population: border precincts are traded (simulated annealing) until `keep.wins` districts pass the
@@ -340,24 +360,25 @@ export function evenOut(U: Units, from: Int32Array, seats: number, tol: number, 
 export function winBack(U: Units, from: Int32Array, seats: number, tol: number, rand: () => number, until: number, keep: Keep,
   stop: () => boolean = () => false): Int32Array | null {
   const { n, start, nbr, elen, usable, land, pop } = U;
-  const a = Int32Array.from(from), P = new Float64Array(seats + 1), W = new Float64Array(seats + 1), L = new Float64Array(seats + 1);
+  const a = Int32Array.from(from), W = new Float64Array(seats + 1), L = new Float64Array(seats + 1);
   let tot = 0;
-  for (let i = 0; i < n; i++) { P[a[i]] += pop[i]; W[a[i]] += keep.own[i]; L[a[i]] += keep.other[i]; tot += pop[i]; }
-  const ideal = tot / seats, share = (w: number, l: number) => (w + l > 0 ? w / (w + l) : 0);
+  for (let i = 0; i < n; i++) tot += pop[i];
+  const { m: mem, ideal, extra } = shape(U.mem, seats, tot), P = Float64Array.from(extra, (x) => -x);
+  for (let i = 0; i < n; i++) { P[a[i]] += pop[i]; W[a[i]] += keep.own[i]; L[a[i]] += keep.other[i]; }
+  const share = (w: number, l: number) => (w + l > 0 ? w / (w + l) : 0);
   const per = new Float64Array(n);
   for (let u = 0; u < n; u++) for (let k = start[u]; k < start[u + 1]; k++) per[u] += elen[k];
-  // the districts to win: the best ones now, looked at again as the map changes
-  const goal = new Uint8Array(seats + 1);
+  // the seats to win: the best ones now, looked at again as the map changes; per district, the vote share they take
+  const goal = new Float64Array(seats + 1);
   const pick = () => {
-    goal.fill(0);
-    Array.from({ length: seats }, (_, d) => d + 1).sort((x, y) => share(W[y], L[y]) - share(W[x], L[x])).slice(0, keep.wins).forEach((d) => { goal[d] = 1; });
+    safest((d) => share(W[d], L[d]), mem, keep.wins).forEach((g, d) => { goal[d] = !g ? 0 : keep.thr - 0.5 + g / (mem[d] + 1); });
   };
   const popCost = (p: number) => { const x = Math.max(0, Math.abs(p / ideal - 1) / tol - 0.85); return 4 * x * x + 2 * x; };
-  // (1 point of vote share short costs 2; the aim is a hair past the line, so no seat is left exactly on it)
-  const seatCost = (d: number, w: number, l: number) => (goal[d] ? 200 * Math.max(0, keep.thr + 0.001 - share(w, l)) : 0);
+  // (1 point of vote share short costs 2 per rep, as a precinct moves a larger district's share less; the aim is a hair past the line, so no seat is left exactly on it)
+  const seatCost = (d: number, w: number, l: number) => (goal[d] ? 200 * mem[d] * Math.max(0, goal[d] + 0.001 - share(w, l)) : 0);
   const done = () => {
     let w = 0;
-    for (let d = 1; d <= seats; d++) { if (Math.abs(P[d] / ideal - 1) > tol) return false; if (share(W[d], L[d]) > keep.thr) w++; }
+    for (let d = 1; d <= seats; d++) { if (Math.abs(P[d] / ideal - 1) > tol) return false; w += seatsPast(share(W[d], L[d]), mem[d], keep.thr); }
     return w >= keep.wins;
   };
   const seen = new Int32Array(n).fill(-1), want = new Int32Array(n).fill(-1);

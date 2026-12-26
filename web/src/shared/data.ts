@@ -118,15 +118,18 @@ export async function getPlans(code: string, file: string, dtype: string, n: num
   return out;
 }
 
-// The site's data is web/public/data (the trial build became the live data on 2026-12-25). "?trial" loads a trial
-// build from data-trial/ (web/public/data-trial, a link to data/trial made only for local trial work; the build leaves it out).
-export const TRIAL = new URLSearchParams(location.search).has("trial");
-/** The query prefix that keeps the current data set in links: "trial&" for a trial build, "" for the site's data. */
-export const DATA_QS = TRIAL ? "trial&" : "";
+// "?trial" (user, 2026-12-26): features not on the main site -- custom maps of any size, national maps to draw, multi-member
+// districts -- on the site's own data. "?trial=data" also loads a trial build of the data from data-trial/ (web/public/data-trial,
+// a link to data/trial made only for local trial work; the build leaves it out).
+const trialKey = new URLSearchParams(location.search).get("trial");
+export const TRIAL = trialKey !== null;
+export const TRIAL_DATA = trialKey === "data";
+/** The query prefix that keeps the trial in links; "" on the main site. */
+export const DATA_QS = TRIAL_DATA ? "trial=data&" : TRIAL ? "trial&" : "";
 
 export function dataUrl(code: string, file: string): string {
   const v = __DATA_V__?.[code];
-  return new URL(`${TRIAL && code !== "US" ? "data-trial" : "data"}/${code}/${file}${v ? `?v=${v}` : ""}`, document.baseURI).href;
+  return new URL(`${TRIAL_DATA && code !== "US" ? "data-trial" : "data"}/${code}/${file}${v ? `?v=${v}` : ""}`, document.baseURI).href;
 }
 
 export async function loadState(code: string): Promise<StateData> {

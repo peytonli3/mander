@@ -284,4 +284,6 @@ export interface PlanFile {
   n_precincts: number;
   assignment: number[]; // per precinct, in precincts.json order; 0 = unassigned
   tol?: number; // custom maps: the population limit
+  name?: string; // saved from My maps
+  reps?: number; // districts of several reps: the state's in all
 }
