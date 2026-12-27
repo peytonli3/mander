@@ -643,7 +643,7 @@ function addUsLayers() {
     nat.highlightState(null);
     nat.highlight(abbr, pid);
     const title = r.kind === "house" ? (r.seats < 2 ? `${st.name} At Large` : `${st.name}'s ${ordinal(r.d)}`)
-      : r.kind === "counties" ? `${r.name}, ${st.name}` : `${r.unit[0].toUpperCase()}${r.unit.slice(1)} ${r.name}, ${st.name}`;
+      : r.kind === "counties" ? `${r.name}, ${st.name}` : r.name ? `${r.unit[0].toUpperCase()}${r.unit.slice(1)} ${r.name}, ${st.name}` : `${st.name} ${r.unit}`; // (names still loading)
     showTooltip(`<div class="tt-title">${esc(title)}</div>` +
       voteRows(sh * (r.dem + r.rep), (1 - sh) * (r.dem + r.rep), r.dem + r.rep, swing !== 0, false) +
       (r.reps ? `<div class="tt-grid"><span>Reps</span><span>${repsText(dhondt(sh, r.reps))}</span></div>` : "") +

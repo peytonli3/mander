@@ -10,31 +10,46 @@ const KEEP = 192; // parts kept in memory, all states together
 const protocol = new Protocol();
 addProtocol("pmtiles", protocol.tile);
 
-const parts = new Map<string, Promise<Uint8Array>>(); // (least recently used first)
-function part(url: string): Promise<Uint8Array> {
+interface Part { data: Promise<Uint8Array>; stop: AbortController; waiting: number; done: boolean }
+const parts = new Map<string, Part>(); // (least recently used first)
+/** A part of a tile file. A part no tile waits for any more (zoomed past it) stops downloading, so the ones in view aren't
+ *  held up behind it. */
+function part(url: string, signal?: AbortSignal): Promise<Uint8Array> {
   let p = parts.get(url);
   if (p) parts.delete(url);
   else {
-    p = fetch(url).then(async (r) => {
+    const stop = new AbortController();
+    const q: Part = { stop, waiting: 0, done: false, data: fetch(url, { signal: stop.signal }).then(async (r) => {
       if (!r.ok) throw new Error(`${url}: ${r.status}`);
-      return new Uint8Array(await r.arrayBuffer());
-    });
-    p.catch(() => parts.delete(url)); // (asked for again next time)
+      const b = new Uint8Array(await r.arrayBuffer());
+      q.done = true;
+      return b;
+    }) };
+    q.data.catch(() => { if (parts.get(url) === q) parts.delete(url); }); // (asked for again next time)
+    p = q;
   }
   parts.set(url, p);
   if (parts.size > KEEP) parts.delete(parts.keys().next().value!);
-  return p;
+  const mine = p;
+  mine.waiting++;
+  signal?.addEventListener("abort", () => {
+    if (--mine.waiting > 0 || mine.done) return;
+    if (parts.get(url) === mine) parts.delete(url);
+    mine.stop.abort();
+  }, { once: true });
+  return mine.data;
 }
 
 class PartSource implements Source {
   constructor(private code: string, private file: string) {}
   getKey() { return dataUrl(this.code, this.file); }
-  async getBytes(offset: number, length: number): Promise<RangeResponse> {
+  async getBytes(offset: number, length: number, signal?: AbortSignal): Promise<RangeResponse> {
+    signal?.throwIfAborted();
     const size = this.code === "US" ? __TILE_PART__.US : __TILE_PART__.state;
     const a = Math.floor(offset / size), b = Math.floor((offset + length - 1) / size);
     // (the file's first request can reach past its end: a part that isn't there ends it)
     const got = await Promise.all(Array.from({ length: b - a + 1 }, (_, i) =>
-      part(dataUrl(this.code, `${this.file}.${a + i}`)).catch((e) => { if (i) return new Uint8Array(0); throw e; })));
+      part(dataUrl(this.code, `${this.file}.${a + i}`), signal).catch((e) => { if (i && !signal?.aborted) return new Uint8Array(0); throw e; })));
     const all = new Uint8Array(got.reduce((s, x) => s + x.length, 0));
     let at = 0;
     for (const x of got) { all.set(x, at); at += x.length; }
