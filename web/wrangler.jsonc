@@ -1,0 +1,7 @@
+// Hosting on Cloudflare: only static files, no code running there, which is free with no limit on visits.
+// After `npm run build`: npx wrangler deploy
+{
+  "name": "mandle",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./dist", "not_found_handling": "404-page" }
+}

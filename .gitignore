@@ -1,12 +1,47 @@
+# data (large; rebuilt by the pipeline, see docs/records/data-sources.md)
 data/
-.venv/
-__pycache__/
-node_modules/
-web/dist/
-.claude/
-.env
 web/public/data
 web/public/data-trial
+
+# secrets
+.env
+.env.*
+*.pem
+*.key
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.ruff_cache/
+.pytest_cache/
+.mypy_cache/
+.ipynb_checkpoints/
+
+# compiled from pipeline/optimize/native/*.c when first needed
+*.so
+
+# Node
+node_modules/
+web/dist/
+.vite/
+*.tsbuildinfo
+npm-debug.log*
+
+# logs and temporary files
+*.log
+*.tmp
+*.swp
+*~
+
+# editors and systems
+.claude/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
 
 # personal notes (not published)
 TODO.md

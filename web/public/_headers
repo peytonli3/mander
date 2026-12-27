@@ -1,0 +1,7 @@
+# Cloudflare: browsers keep the data and code for good (their addresses change when their contents do)
+/data/*
+  Cache-Control: public, max-age=31536000, immutable
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+/*
+  X-Content-Type-Options: nosniff
