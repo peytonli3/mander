@@ -1,7 +1,10 @@
 // Hosting on Cloudflare: only static files, no code running there, which is free with no limit on visits.
-// After `npm run build`: npx wrangler deploy
+// SITE_URL=https://mandlemaps.org npm run build, then npx wrangler deploy
 {
   "name": "mandle",
   "compatibility_date": "2026-12-01",
+  "routes": [{ "pattern": "mandlemaps.org", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false,
   "assets": { "directory": "./dist", "not_found_handling": "404-page" }
 }

@@ -1,4 +1,5 @@
 // Loading per-state data and computing plan results. Pure functions, no map code.
+import { isPackedFile, unpack } from "./packed";
 
 export interface Precincts {
   state: string;
@@ -78,9 +79,12 @@ export interface StateData {
 declare const __DATA_V__: Record<string, string> | null;
 export const BUILT = __DATA_V__ !== null;
 
+/** Files the first view can do without: they give way to the map (user, 2026-12-27). */
+const LATER = /\/(demographics|census_extra|states_extra|order|optimized_\w+|ensemble_\w+)\./;
+
 /** A file's bytes, unpacked if gzipped (some hosts have the browser unpack .gz already); null if it isn't there. */
 export async function getBytes(url: string): Promise<Uint8Array | null> {
-  const r = await fetch(url);
+  const r = await fetch(url, LATER.test(url) ? { priority: "low" } : undefined);
   if (!r.ok) return null;
   const buf = new Uint8Array(await r.arrayBuffer());
   if (buf[0] !== 0x1f || buf[1] !== 0x8b) return buf;
@@ -93,6 +97,7 @@ export async function tryJSON<T>(url: string): Promise<T | null> {
   const b = await getBytes(BUILT ? url.replace(/(\.(?:geo)?json)(?=\?|$)/, "$1.gz") : url);
   // (a missing file: a 404, or the page itself on hosts and dev servers that answer with it)
   if (!b || b[0] === 0x3c) return null;
+  if (isPackedFile(b)) return unpack(b) as T;
   return JSON.parse(new TextDecoder().decode(b)) as T;
 }
 
@@ -134,15 +139,18 @@ export function dataUrl(code: string, file: string): string {
 
 export async function loadState(code: string): Promise<StateData> {
   const optional = <T>(file: string, empty: T) => tryJSON<T>(dataUrl(code, file)).then((x) => x ?? empty);
+  // (the built site has the small files in one, "rest": scripts/site-data.ts)
+  const rest = BUILT && !TRIAL_DATA ? tryJSON<Record<string, unknown>>(dataUrl(code, "rest.json")) : null;
+  const small = <T>(file: string, empty: T) => rest ? rest.then((r) => (r ? (r[file] as T | undefined) ?? empty : optional(file, empty))) : optional(file, empty);
   const [precincts, enacted, graph, water, lakeBorders, links, noRely, crossings] = await Promise.all([
     getJSON<Precincts>(dataUrl(code, "precincts.json")),
     getJSON<Record<string, Chamber>>(dataUrl(code, "enacted.json")),
     getJSON<Edge[]>(dataUrl(code, "graph.json")),
-    optional<number[]>("water_edges.json", []),
-    optional("lake_borders.json", { offset: 0, pairs: [] as [number, number][] }),
-    optional<StateData["links"]>("links.json", {}),
-    optional<number[]>("piece_land_edges.json", []),
-    optional<[number, number][]>("crossings.json", []),
+    small<number[]>("water_edges.json", []),
+    small("lake_borders.json", { offset: 0, pairs: [] as [number, number][] }),
+    small<StateData["links"]>("links.json", {}),
+    small<number[]>("piece_land_edges.json", []),
+    small<[number, number][]>("crossings.json", []),
   ]);
   return { code, precincts, enacted, graph, water: new Set(water), lakeBorders, links, noRely: new Set(noRely), crossings };
 }

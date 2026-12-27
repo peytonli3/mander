@@ -47,6 +47,31 @@ function pageTags(): Plugin {
   };
 }
 
+/** The maps page asks for its first files at once, before its code is in (user, 2026-12-27). */
+function firstFiles(): Plugin {
+  return {
+    name: "mander-first-files",
+    apply: "build",
+    transformIndexHtml: {
+      order: "post",
+      handler(html, ctx) {
+        if (!ctx.path.endsWith("map.html")) return;
+        const worker = Object.keys(ctx.bundle ?? {}).find((f) => /maplibre-gl-worker/.test(f));
+        const V = JSON.stringify(dataVersions(DATA));
+        const code = `(function(){var q=new URLSearchParams(location.search),s=(q.get("state")||"").toUpperCase(),V=${V};if(q.get("trial")==="data")return;`
+          + `function get(h){var l=document.createElement("link");l.rel="preload";l.as="fetch";l.crossOrigin="anonymous";l.href=h;document.head.appendChild(l)}`
+          + `function d(c,f){get("./data/"+c+"/"+f+".gz?v="+V[c])}`
+          + `get("https://tiles.openfreemap.org/styles/positron");d("US","states.geojson");`
+          + `if(V[s]&&s!=="US"){["precincts","enacted","graph","rest"].forEach(function(f){d(s,f+".json")})}else{d("US","national.json");d("US","national_shapes.json")}})()`;
+        return [
+          { tag: "script", children: code, injectTo: "head-prepend" },
+          ...(worker ? [{ tag: "link", attrs: { rel: "modulepreload", crossorigin: "", href: `./${worker}` }, injectTo: "head" as const }] : []),
+        ];
+      },
+    },
+  };
+}
+
 /** The built site's data: only what visitors use, compressed (scripts/site-data.ts). */
 function siteData(): Plugin {
   let out = "";
@@ -64,7 +89,7 @@ function siteData(): Plugin {
 // Relative base so the built site works from any static host path.
 export default defineConfig(({ command }) => ({
   base: "./",
-  plugins: [pageTags(), siteData()],
+  plugins: [pageTags(), firstFiles(), siteData()],
   define: { __TILE_PART__: TILE_PART, __DATA_V__: JSON.stringify(command === "build" ? dataVersions(DATA) : null) },
   server: { fs: { allow: [ROOT] } }, // the text pages read docs/pages/*.md
   build: {

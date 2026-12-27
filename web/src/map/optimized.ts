@@ -74,7 +74,9 @@ export interface OptimizedMeta {
 
 export interface Optimized {
   meta: OptimizedMeta;
-  plans: Uint8Array | Uint16Array;
+  chamber: string;
+  plans: Uint8Array | Uint16Array | null; // null until loadOptPlans
+ 
 }
 
 export interface OptChoice {
@@ -113,10 +115,22 @@ export function loadOptimized(code: string, chamber: string): Promise<Optimized 
 async function fetchOptimized(code: string, chamber: string): Promise<Optimized | null> {
   const meta = await tryJSON<OptimizedMeta>(dataUrl(code, `optimized_${chamber}.json`));
   if (!meta) return null;
-  const plans = await getPlans(code, `optimized_${chamber}.bin.gz`, meta.dtype, meta.n_precincts);
-  if (!plans) return null;
-  if (plans.length !== meta.plans.length * meta.n_precincts) throw new Error(`optimized_${chamber}: size mismatch`);
-  return { meta, plans };
+  return { meta, chamber, plans: null };
+}
+
+const loadingPlans = new WeakMap<Optimized, Promise<void>>();
+/** Loads the maps themselves (user, 2026-12-27: only when one is shown or compared with). */
+export function loadOptPlans(o: Optimized, code: string): Promise<void> {
+  if (o.plans) return Promise.resolve();
+  if (!loadingPlans.has(o)) {
+    const p = getPlans(code, `optimized_${o.chamber}.bin.gz`, o.meta.dtype, o.meta.n_precincts).then((x) => {
+      if (x?.length !== o.meta.plans.length * o.meta.n_precincts) throw new Error(`optimized_${o.chamber}: ${x ? "size mismatch" : "not found"}`);
+      o.plans = x;
+    });
+    loadingPlans.set(o, p);
+    p.catch(() => loadingPlans.delete(o));
+  }
+  return loadingPlans.get(o)!;
 }
 
 export function floorLevels(o: Optimized, county: boolean): number[] {
@@ -148,7 +162,7 @@ export function findPlan(o: Optimized, c: OptChoice): number {
 
 export function optAssignment(o: Optimized, k: number): Uint8Array | Uint16Array {
   const n = o.meta.n_precincts;
-  return o.plans.subarray(k * n, (k + 1) * n);
+  return o.plans!.subarray(k * n, (k + 1) * n);
 }
 
 export function choiceLabel(c: OptChoice): string {

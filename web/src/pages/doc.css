@@ -109,3 +109,6 @@ body.doc-page { margin: 0; background: #fff; }
 @media (max-width: 480px) {
   #doc figure[data-chart="cartoon"] { float: none; width: min(17rem, 100%); margin: 0 auto 1.2em; }
 }
+
+/* phones: links in black (user, 2026-12-27) */
+@media (max-width: 760px) { #site a, #site-foot a { color: var(--ink); } }

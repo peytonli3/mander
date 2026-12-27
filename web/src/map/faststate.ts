@@ -11,6 +11,7 @@ import type { Map as MLMap } from "maplibre-gl";
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Changed = Record<string, Record<string, object>>; // source layer -> feature id -> the states that changed
 const PLAIN = import.meta.env.DEV && new URLSearchParams(location.search).has("plainmap"); // (read at load: the page rewrites its address)
+let fresh = false; // while a new tile gets every state
 let active: Changed | null = null; // while one round of changes is applied to the tiles; null: a whole state is applied
 const patched = new WeakSet<object>();
 
@@ -29,12 +30,24 @@ function stateKeys(layer: any, property: string): { keys: string[]; memo: boolea
   return r; // (no keys: unknown, always worked out again)
 }
 
+/** The states of the features a tile has: a big state's other precincts are looked up once, not for every layer. */
+const inTile = new WeakMap<object, { from: any[]; got: any[] }>();
+function present(states: any[], positions: any): any[] {
+  const was = inTile.get(positions);
+  if (was?.from === states) return was.got;
+  const got = states.filter((fs) => positions.getPositions(fs.id).length > 0);
+  inTile.set(positions, { from: states, got });
+  return got;
+}
+
 /** A layer's paint values in one tile. `_todo`: per paint value, the vertices to send again; "all": everything. */
 function patchConfiguration(proto: any) {
   const update = proto.updatePaintArrays, upload = proto.upload;
   proto.updatePaintArrays = function (states: any[], positions: any, vtLayer: any, layer: any, options: any) {
     const changed = active?.[layer.sourceLayer];
-    if (!changed) { this._todo = "all"; return update.call(this, states, positions, vtLayer, layer, options); }
+    // (a tile just in, `fresh`: every state is applied, by the same shortcuts; user, 2026-12-27: big states froze while opening)
+    if (!changed && !fresh) { this._todo = "all"; return update.call(this, states, positions, vtLayer, layer, options); }
+    if (!changed) { this._todo = "all"; states = present(states, positions); }
     const todo: Map<string, [number, number]> | "all" = (this._todo ??= new Map());
     let dirty = false;
     for (const property in this.binders) {
@@ -48,7 +61,7 @@ function patchConfiguration(proto: any) {
       if (typeof next?.evaluate !== "function") continue; // (just set to one value for all: the tile is about to be made again)
       b.expression = next;
       for (const fs of states) {
-        const ch = changed[fs.id];
+        const ch = changed?.[fs.id];
         if (ch && keys.length && !keys.some((k) => k in ch)) continue;
         const v = copy ? fs.state[keys[0]] : undefined;
         for (const pos of positions.getPositions(fs.id)) {
@@ -113,8 +126,8 @@ export function speedUpFeatureState(map: MLMap, source: string): void {
   if (!state || typeof state.coalesceChanges !== "function" || patched.has(state)) return;
   patched.add(state);
   let ready = false;
-  const findClasses = (): boolean => {
-    for (const tile of Object.values<any>(manager._inViewTiles?._tiles ?? manager._tiles ?? {})) {
+  const findClasses = (one?: any): boolean => {
+    for (const tile of one ? [one] : Object.values<any>(manager._inViewTiles?._tiles ?? manager._tiles ?? {})) {
       for (const bucket of Object.values<any>(tile.buckets ?? {})) {
         const set = bucket.programConfigurations, config = set?.programConfigurations && Object.values<any>(set.programConfigurations)[0];
         if (!config) continue;
@@ -129,6 +142,12 @@ export function speedUpFeatureState(map: MLMap, source: string): void {
       }
     }
     return false;
+  };
+  const initialize = state.initializeTileState;
+  if (typeof initialize === "function") state.initializeTileState = function (...args: any[]) {
+    ready ||= findClasses(args[0]);
+    fresh = ready;
+    try { return initialize.apply(this, args); } finally { fresh = false; }
   };
   const coalesce = state.coalesceChanges;
   state.coalesceChanges = function (...args: any[]) {
