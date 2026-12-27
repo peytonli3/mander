@@ -45,6 +45,7 @@ export interface ElectionMeta {
   rep_name: string;
   dem_party?: "I"; // an independent in the Democrat's place
   third?: { name: string; party: "D" }; // the Democrat, where an independent beat them (Montana's 2026 Senate race)
+  approx?: number; // percent of votes estimated from county totals; shown as a note under the menu
   file: string;
 }
 

@@ -4,7 +4,13 @@
 
 - **2024 presidential results:** [Redistricting Data Hub](https://redistrictingdatahub.org/), 2024 General Election Results Disaggregated to the 2020 Block. Used with permission. California, Louisiana and Washington, D.C. use The New York Times' precinct results instead.
 - **2020 presidential results:** Redistricting Data Hub, 2020 General Election Results Disaggregated to the 2020 Block, built from the precinct data of the Voting and Election Science Team (VEST).
-- **2026 U.S. Senate races in Montana and North Carolina:** Redistricting Data Hub, 2026 general election results on 2020 Census blocks.
+- **2026 U.S. Senate and governor races:**
+  - Redistricting Data Hub, 2026 general election results: Delaware, Florida, Georgia, Louisiana, Maryland, Mississippi, Montana, Nebraska, New Mexico, North Carolina, South Carolina, Vermont and Wyoming.
+  - [OpenElections](https://openelections.net/), precinct results from state and county election offices: Alabama, Kansas, Oklahoma, Pennsylvania and South Dakota.
+  - [Call the Map](https://www.callthemap.com/results), precinct results from state election offices ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)): Arizona, Connecticut, Hawaii, Massachusetts (governor), Minnesota, New Hampshire, Rhode Island and Virginia. Its county totals, some of them from [civicAPI](https://civicapi.org/), fill in four Pennsylvania counties.
+  - State election offices: Idaho, Maine, Massachusetts (Senate), [Tennessee](https://sos.tn.gov/elections/results) and [Wisconsin](https://elections.wi.gov/election-result/november-3-2026-general-election-results).
+  - Texas: precinct results for 167 of 254 counties, from [OpenElections](https://openelections.net/), [OpenData](https://tryopendata.ai/datasets/opendata/tx-county-precinct-results-2026-general) (Dallas and Tarrant) and [Angelina County](https://www.angelinacounty.net/elections/), on the [Texas Legislative Council's 2026 precincts](https://data.capitol.texas.gov/dataset/precincts) ([CC BY](https://creativecommons.org/licenses/by/4.0/)). The other counties are an approximation: their county totals, from Call the Map, are shared over precincts by 2024 votes. That is about 8% of the state's votes.
+  - Votes counted by county or town, such as absentee ballots in some states, are shared over precincts by their 2024 votes.
 - **Statewide totals and electoral votes:** [Federal Election Commission](https://www.fec.gov/introduction-campaign-finance/election-results-and-voting-information/), official 2024 and 2020 results. We also check our own totals against these.
 
 ## Precinct boundaries
