@@ -116,7 +116,7 @@ def write(code, eid, meta, per_block, n):
     (web / f"election_{eid}.json").write_text(json.dumps(data, separators=(",", ":")))
     idx_path = web / "elections.json"
     idx = json.loads(idx_path.read_text()) if idx_path.exists() else []
-    idx = [e for e in idx if e["id"] != eid] + [{"id": eid, **{k: meta[k] for k in ("label", "dem_name", "rep_name", "dem_party", "third") if k in meta},
+    idx = [e for e in idx if e["id"] != eid] + [{"id": eid, **{k: meta[k] for k in ("label", "dem_name", "rep_name", "dem_party", "third", "approx") if k in meta},
                                                   "file": f"election_{eid}.json"}]
     idx_path.write_text(json.dumps(sorted(idx, key=lambda e: e["id"]), indent=1))
     d, r = sum(data["dem"]), sum(data["rep"])

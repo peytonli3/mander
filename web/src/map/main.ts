@@ -1225,6 +1225,7 @@ async function loadElectionList(code: string) {
   swingFrom = null;
   showSlider(true);
   $("election-section").hidden = true;
+  $("election-note").hidden = true;
   const [list, dm] = await Promise.all([
     tryJSON<ElectionMeta[]>(dataUrl(code, "elections.json")).then((x) => x ?? []).catch((): ElectionMeta[] => []),
     loadDemographics(code),
@@ -1332,6 +1333,7 @@ async function setElection(id: string) {
     setOpponent(meta.dem_party === "I");
   }
   electionId = id;
+  renderElectionNote();
   applyDrawStyle(); // (the colors may have changed sides)
   $<HTMLSelectElement>("election").value = id;
   // a random map stays on the map; its place in this election's order moves the slider (user, 2026-12-23)
@@ -1376,6 +1378,15 @@ function renderSwingPair() {
     f.value = swingPair.from; t.value = swingPair.to;
   }
   syncSwingUrl();
+  renderElectionNote();
+}
+
+/** Under Shown: an election whose votes are partly estimated from county totals (user, 2026-12-27: Texas 2026). */
+function renderElectionNote() {
+  const ids = mode !== "state" ? [] : swingFrom ? [swingPair.from, swingPair.to] : [electionId];
+  const pct = Math.max(0, ...electionList.filter((e) => ids.includes(e.id)).map((e) => e.approx ?? 0));
+  $("election-note").hidden = !pct;
+  if (pct) $("election-note").textContent = `This is an approximation: about ${pct}% of the votes are known only by county, and are shared over precincts by their 2024 votes.`;
 }
 
 /** The pair in the address bar while a state's swing map is shown (?swing=from,to), else none. */

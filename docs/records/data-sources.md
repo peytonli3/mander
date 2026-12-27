@@ -600,8 +600,71 @@ Montana: the independent finished ahead of the Democrat, so the race is Bodnar a
 votes (statewide 9 and 2 votes off the certified counts; about 1% of votes in another precinct; no enacted district changes
 winner).
 
-RDH also has 2026 precinct results without block files for AL, GA (with boundaries) and SD (not used yet); no other state's
+(2026-12-27: Georgia's file with boundaries is used now, and Alabama and South Dakota come from OpenElections; see the next section.)
+RDH also has 2026 precinct results without block files for AL, GA (with boundaries) and SD; no other state's
 2026 results were on RDH on 2026-12-25. Not yet checked against the certified statewide counts.
+
+### More 2026 U.S. Senate and governor races (2026-12-27)
+
+Built by `pipeline/sources/elections2026.py <STATE> sen2026|gov2026` (`--check` reports without writing); 27 races in 18 states.
+
+- **Sources.** OpenElections (`https://github.com/openelections/openelections-data-<st>`, `2026/`; saved in
+  `data/raw/<ST>/2026/openelections/`): AL, KS, OK, PA (63 of 67 counties), SD. Call the Map
+  (https://www.callthemap.com/results/data, CC BY 4.0; `data/raw/US/callthemap2026/`): AZ, CT, HI, MA (governor), MN, NH, RI, VA; its
+  county table (`counties.csv`, from the election offices, some through civicAPI) is the check for every state. RDH precinct results with
+  boundaries: GA. Idaho Secretary of State results export: ID.
+- **Finding the precincts.** By the map's own 2024 precinct names (AL, AZ, KS, MA, MN, OK, VA); by RDH's 2024 precinct of each Census block (AL, KS,
+  PA, RI, SD); by RDH's 2024 precinct shapes (CT, HI, ID) or the 2026 ones (GA); by town (CT, NH, RI). Names written differently are paired
+  within a county: same words and numbers, then closest spelling with the same numbers, a distinctive word only one remaining precinct has, or the
+  last one left on each side. Alabama has 16 pairs by hand (`BY_HAND`).
+- **Sharing votes.** A result covering several map precincts is shared by their 2024 votes with one shift in lean (`elections.allocate`). Votes
+  counted countywide (absentee, vote centers) go to the whole county; a precinct not found, to the parts of its county no other result covers.
+- **Rule for publishing** (Claude's choice, after Call the Map's own): at most 5% of votes in precincts that can't be found, not counting
+  votes the office itself reports countywide.
+- **Checks.** Statewide totals equal the official ones, except Kansas (0.04% short), Pennsylvania (under 0.01% over) and Rhode Island (0.3% short).
+  Method test on South Carolina, against RDH's own block file: 0.08 points average difference in lean, 99.5% of votes within 2 points, every U.S. House
+  district within 0.01.
+
+| state | placed by precinct (or town) | counted countywide | not found |
+|---|---|---|---|
+| GA, CT, HI, RI, WI | 100% | — | — |
+| NH, VA, MA | 99.7–99.97% | — | up to 0.3% |
+| MN, TN | 98.5% | — | 1.5% |
+| PA | 96.2% | — | 3.8% (four counties without precinct results: Clarion, Sullivan, Warren, Wyoming) |
+| AZ | 95.9% | — | 4.1% (Coconino and Pinal drew new precincts; Flagstaff placed as a city) |
+| KS | 95.9% | — | 4.1% |
+| ID | 95.2% | 3.6% | 1.2% |
+| AL | 92.7% | 3.4% | 3.9% |
+| OK | 92.7% | 7.1% | 0.1% |
+| SD | 80.2% | 15.6% | 4.3% |
+| TX | 92.3% | 0.1% | 7.7% (87 counties without precinct results); published as an approximation |
+
+**Not used.** Kentucky's Senate race (reused precinct codes, below) and Rhode Island's governor (an independent, Block, finished ahead of the Republican;
+the page can only show an independent in the Democrat's place). California's governor race: only 62.6% of votes match 2024 precincts (many counties
+renumbered); it needs 2026 precinct boundaries. OpenElections lacks too many counties so far in FL (RDH used), MI (19), NJ (5), and NY (22). No precinct file found for AK, AR, CO, IL, NV, OR, WV; the election offices of IA, KY, MI and OH
+refuse automated downloads (one more plain request each on 2026-12-27: still 403).
+
+**Wisconsin governor.** The Wisconsin Elections Commission's certified ward-by-ward report
+(https://elections.wi.gov/sites/default/files/documents/November%203%202026%20General%20Election%20Ward%20by%20Ward%20Report.xlsx, downloaded 2026-12-27;
+`data/raw/manual2026/WI/wi_2026_ward_by_ward.xlsx`). Its rows add up to its own county and state totals: Crowley 1,441,175, Tiffany 1,227,984, all votes
+2,673,809 (Call the Map's earlier count: 179 and 307 fewer). Matched ward by ward: reporting units that share a ward in 2024 or 2026 are taken together, and
+their votes shared over their map precincts by 2024 votes (70% of 2024 votes are in units that are one map precinct). Places that moved or report together
+are joined (`WI_JOINED`): Oconomowoc town with Lac La Belle, Rockland and Wrightstown towns with Greenleaf, Campbell (now French Island), Bloomfield town
+with the village, and Sheboygan town. Under 0.01% of votes are in new wards not found. Correlation with the 2024 lean: 0.984.
+
+**Tennessee Senate.** Tennessee Secretary of State, "Results by Precinct Spreadsheet" (https://sos.tn.gov/elections/results), saved by the user 2026-12-27;
+`data/raw/manual2026/TN/20261103ResultsbyPrecinct.xlsx`. Bradshaw 887,623, Hagerty 1,138,901 (0.05% over Call the Map's county totals). Governor: the
+official count is due in January 2027.
+
+**Texas Senate and governor** (approximate; user's decision, 2026-12-27, over the 5% rule: `APPROXIMATE` in the importer). Talarico 5,469,589, Paxton 4,264,336;
+Hinojosa 5,252,998, Abbott 4,540,484. Precinct results for 167 of 254 counties: OpenElections (164; `data/raw/TX/2026/openelections/`), Dallas and Tarrant from
+OpenData's copies of the counties' files (https://tryopendata.ai/datasets/opendata/tx-county-precinct-results-2026-general), Angelina read from the county's PDF.
+Boundaries: Texas Legislative Council, Precincts26G (https://data.capitol.texas.gov/dataset/precincts, CC BY). The other 87 counties: Call the Map's county
+totals, shared by 2024 votes. Largest: Cameron, Brazos, Guadalupe, Webb, Wichita. The page shows a note under the menu (`approx` in elections.json).
+Replace with the council's own files by 2024-style precincts when posted (2022's came 2023-01-20, 2024's 2025-02-19).
+
+**Check for reused codes.** For each county, the importer compares its paired precincts' lean and size in 2024 and 2026. Where a county gave old codes to
+new precincts, both agree poorly. Kentucky fails this in Daviess, Pike and Knox (2.4% of votes), so its Senate race stays out.
 
 ### President 2020 (all states)
 
@@ -689,9 +752,6 @@ College use the FEC's 2020 table 2 (`build_us.py --add-2020` adds `dem20`, `rep2
 `election_pres2020.json`; House seats per state stay today's.
 
 Not yet available (checked 2026-11-29):
-- **Pennsylvania governor 2026 (Shapiro–Garrity):** no statewide precinct file; the Department of State publishes
-  county totals, and precinct results are in 67 county reports in different formats. Wait for a compiled source
-  (e.g. OpenElections or the Redistricting Data Hub).
 - **New York governor 2026 (Hochul–Blakeman):** New York has no 2026 U.S. Senate race. Election-district results
   come from the county boards (NYC Board of Elections after certification); no statewide file yet.
 
