@@ -150,7 +150,7 @@ Gerrymanders at Any margin may also list up to 2 safer maps, which win the same 
 
 Each chamber has 1,000 **random maps**, made with a method called ReCom: merge two neighboring districts, split them again at random into equal populations, and repeat. They follow the population and connection rules and have no other goal. They are numbered from fewest to most Democratic seats, and the first one shown is the median.
 
-The **optimized maps** come from computer searches that start from random maps, the enacted map and earlier best maps, and keep the changes that raise the score. Some compact maps also start from districts grown around spread-out centers, or from [BDistricting](https://bdistricting.com) (Brian Olson, CC BY-SA 3.0). Every map found is considered for every setting it qualifies for. Better maps may exist, especially in states with many districts.
+The **optimized maps** come from computer searches that start from random maps, the enacted map and earlier best maps, and keep the changes that raise the score. Some compact maps also start from districts grown around spread-out centers. Every map found is considered for every setting it qualifies for. Better maps may exist, especially in states with many districts.
 
 ## Your own maps
 

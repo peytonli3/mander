@@ -8,9 +8,7 @@ files that optimize.py --merge --add-plans can pool: they compete as the most co
 gerrymanders at high compactness levels.
 
 Also: 8 county-following starts (the same cells built from whole counties, so the repair splits only counties
-on district borders; their polish may not add splits), and BDistricting's plan for the chamber if
-data/build/<STATE>/bdistricting_<chamber>.npy exists (bdistricting.com, CC BY-SA 3.0; credited on maps derived from
-it). Each map is then polished with the peninsula swaps for compactness only (refine.peninsulas), which is where most of
+on district borders; their polish may not add splits). Each map is then polished with the peninsula swaps for compactness only (refine.peninsulas), which is where most of
 the gain is: the repaired cells have ragged precinct edges.
 
 usage: python pipeline/optimize/voronoi.py STATE CHAMBER N_MAPS OUT_DIR [POLISH_SECONDS]
@@ -145,14 +143,6 @@ def main(code, chamber, n_maps, out, polish=120.0, n_county=8):
     for pr in running:
         pr.kill()
     print(f"starts: {got} kept (wanted {want}); {dropped} dropped for taking over {GEN_LIMIT_S:.0f} s, {failed} failed", flush=True)
-    # BDistricting's plan for this chamber (bdistricting.com, CC BY-SA 3.0), snapped to precincts, if present
-    bd = BUILD_ROOT / code / f"bdistricting_{chamber}.npy"
-    if bd.exists():
-        try:
-            raw.append(np.asarray(repair_plan(np.load(bd), G, seats, tol, seed=7, label=f"{chamber} BDistricting"), dtype=np.int64))
-            caps.append(-1); kinds.append("bdistricting")
-        except SystemExit as err:
-            print(f"BDistricting start skipped: {err}", flush=True)
     n = p["n"]
     nbrs, elen_of = [[] for _ in range(n)], [[] for _ in range(n)]
     for u, v, ln in edges:
@@ -175,8 +165,6 @@ def main(code, chamber, n_maps, out, polish=120.0, n_county=8):
         results.append((compactness(pp), float(pp.mean())))
         rec = {"format": "mander-plan", "state": code, "chamber": chamber, "seats": seats, "n_precincts": p["n"],
                "assignment": plan.astype(int).tolist(), "author": None}
-        if kind == "bdistricting":
-            rec["credit"] = "BDistricting (bdistricting.com, CC BY-SA 3.0)"
         (out / f"{kind}_{chamber}_{k:03d}.json").write_text(json.dumps(rec))
         print(f"{kind} map {k}: compactness {results[-1][0]:.3f}, county splits {splits_of(plan)}", flush=True)
     best = max(results)

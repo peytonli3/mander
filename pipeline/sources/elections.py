@@ -177,11 +177,9 @@ def ma_sen2026():
 
 def me_sen2026():
     """Maine Secretary of State town tabulation (US Senate - FINAL.xlsx, saved by hand: the site refuses automated
-    downloads). The map's units are AP reporting units (towns, with the townships that vote in them), so each row
-    joins to the unit of its lead town ("Ashland/T11 R4 WELS" -> Ashland) by name within its county; a few townships
-    AP files under another code are paired by hand. A unit split by district lines shares its town's votes over
-    its parts by their 2024 votes. Rows with no unit, and the statewide overseas (UOCAVA) ballots, are allocated
-    over the state like North Carolina's pooled votes."""
+    downloads). Each row joins its town's map precincts ("Ashland/T11 R4 WELS" -> Ashland) by name within its county and is
+    shared over them by their 2024 votes. Places the map names otherwise go to the county's precincts no town's votes
+    went to; the statewide overseas (UOCAVA) ballots are allocated over the state."""
     import re
     import xml.etree.ElementTree as ET
     import zipfile
@@ -211,40 +209,36 @@ def me_sen2026():
     def norm(s):
         s = re.sub(r"\b(plt|plantation|town|city|twp|township|ut|gore|reservation)\b", "", s.lower().replace("saint ", "st. "))
         return re.sub(r"[^a-z0-9]", "", s)
-    groups = defaultdict(list)
-    for i, g in enumerate(p["geoid"]):
-        groups[g.split("~")[0]].append(i)
-    index = defaultdict(list)
-    for g, ix in groups.items():
-        main = max(ix, key=lambda i: p["total"][i])
-        index[(g[:5], norm(re.sub(r" \(part \d+\)$", "", p["names"][main])))].append(g)
-    by_hand = {"Carrabassett Valley": "2300707018", "Rangeley/Adamstown/Cupsuptic": "2300707150",
-               "Rangeley Plt": "2300707160", "Monhegan Island Plt": "2301515100", "Albany Twp": "2301717802",
-               "Upton": "2301717320", "Atkinson Twp": "2302121020", "Beaver Cove": "2302121037",
-               "Highland Plt/Lexington Twp": "2302525150", "Jackman/Twps": "2302525160",
-               "Rockwood Strip Twp": "2302525844", "West Forks Plt": "2302525330", "Day Block Twp": "2302900000",
-               "Greenlaw Chopping Twp": "2302900000", "Penobscot Nation Voting District/Argyle Twp": "2301919630",
-               "Pleasant Point Voting District": "2302929480", "Indian Township/Sakom Twp": "2302929832"}
+    index = defaultdict(list)  # (county, town) -> its map precincts
+    for i, x in enumerate(p["names"]):
+        index[(str(p["county"][i]), norm(re.sub(r" \(part \w+\)$", "", x)))].append(i)
     n = p["n"]
     dem, rep, oth = np.zeros(n), np.zeros(n), np.zeros(n)
     pool = np.zeros(3, dtype=int)
+    rest = defaultdict(lambda: np.zeros(3, dtype=int))  # by county: small places the map names otherwise
     for name, cty, r_, d_, o_ in rows:
-        g = by_hand.get(name)
-        if g is None and cty:
-            hit = index.get((fips[cty], norm(name.split("/")[0])), [])
-            g = hit[0] if len(hit) == 1 else None
-        if g is None:
-            if name != "UOCAVA":
-                print(f"  ME: {name} ({cty}, {d_ + r_ + o_} votes) has no map unit; allocated statewide")
-            pool += (d_, r_, o_)
+        ix = next((h for x in name.split("/") if cty and (h := index.get((fips[cty], norm(x))))), None)
+        if ix is None:
+            if name == "UOCAVA":
+                pool += (d_, r_, o_)
+            else:
+                rest[fips[cty]] += (d_, r_, o_)
             continue
-        ix = groups[g]
         w = np.array([p["total"][i] for i in ix], float)
         w = w / w.sum() if w.sum() > 0 else np.full(len(ix), 1 / len(ix))
         dem[ix] += w * d_; rep[ix] += w * r_; oth[ix] += w * o_
+    D, R, T = (np.array(p[c], float) for c in ("dem", "rep", "total"))
+    cty_of, empty = np.array([str(c) for c in p["county"]]), (dem + rep + oth) == 0
+    for c, v in rest.items():  # to the county's precincts no town's votes went to, by their 2024 votes
+        ix = np.flatnonzero((cty_of == c) & empty & (T > 0))
+        if not len(ix):
+            ix = np.flatnonzero((cty_of == c) & (T > 0))
+        d, r, o = allocate(D[ix], R[ix], np.maximum(T[ix] - D[ix] - R[ix], 0), *map(int, v))
+        dem[ix] += d; rep[ix] += r; oth[ix] += o
+    print(f"  ME: votes in {len(rest)} counties' unmatched places: {int(sum(v.sum() for v in rest.values())):,}")
     d, r, o = allocate(dem, rep, oth, *map(int, pool))
     dem, rep, oth = dem + d, rep + r, oth + o
-    print(f"  ME: {len(rows)} rows; pooled {int(pool.sum()):,} votes (overseas and unmatched); units without "
+    print(f"  ME: {len(rows)} rows; pooled {int(pool.sum()):,} votes (overseas); units without "
           f"2026 votes: {int(((dem + rep + oth) == 0).sum())}")
     per_unit = pd.DataFrame({"pid": range(n), "dem": dem, "rep": rep, "total": dem + rep + oth})
     meta = {"label": "U.S. Senate 2026", "dem_name": "Jackson", "rep_name": "Collins",

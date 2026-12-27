@@ -249,7 +249,10 @@ Configured in `pipeline/core/states.py`; each gets a full section here once buil
 - **BDistricting** (Brian Olson, https://bdistricting.com/2020/), 2020 neutral compact plans per chamber,
   `https://bdistricting.com/2020/<ST>_<Chamber>/solution.zip` (block assignment CSV, districts numbered from 0).
   CC BY-SA 3.0. Snapped to the map's precincts (majority population per precinct) and used as a starting point for
-  compact maps (`data/build/<ST>/bdistricting_<chamber>.npy`); maps derived from it are credited.
+  compact maps until 2026-12-27 (user: no longer used; `pipeline/archive/bdistricting.py`). Only U.S. House plans were used, in up
+  to 39 states. The two published maps with a recorded link (both Hawaii) were replaced by a new search without them. Later searches
+  did not pass the credit on, so other descendants can't be ruled out; of 3,370 distinct published House maps in those states none is
+  within 2% of residents of his, 9 are within 5% (Maine, Montana), 48 within 10%. Cited on the sources page under Research.
 - **Census coastline** (`tl_2020_us_coastline.zip`, https://www2.census.gov/geo/tiger/TIGER2020/COASTLINE/), saved as
   `data/raw/US/coastline.zip`: tells ocean (and water joined to it) from inland water for drawing district lines
   through lakes (display only). The Great Lakes, Lake Champlain, Lake Pontchartrain, Lake Winnebago, the Great Salt
@@ -566,8 +569,8 @@ presidential results. Built by `pipeline/sources/elections.py <STATE> <id>`, whi
 
 | state | race | source | method |
 |---|---|---|---|
-| MA | U.S. Senate 2026 (Markey–Deaton) | Secretary of the Commonwealth, https://electionstats.state.ma.us/elections/view/173531/ (precinct CSV) | Massachusetts counts every ballot in its home precinct; precincts join the map's by town, ward and precinct. Sub-precincts ("13A", Chicopee "6AN") fold into their precinct; Boston 1-15 (new) is shared over Ward 1, Newburyport 1-P over its ward. Total excludes blanks (2,698,238). |
-| ME | U.S. Senate 2026 (Jackson–Collins) | Maine Secretary of State, "US Senate - FINAL.xlsx" (town tabulation, saved by hand to `data/raw/ME/2026/us_senate_2026.xlsx`; the site refuses automated downloads) | First-choice votes (the race ended in round one). The map's units are AP reporting units (towns with the townships that vote in them), so each row joins the unit of its lead town ("Ashland/T11 R4 WELS" → Ashland) by name within its county; 17 townships, plantations and tribal voting districts that AP files under another code are paired by hand (`me_sen2026`). Towns split by district lines share their votes over their parts by 2024 votes. Overseas ballots (4,823, statewide only) and two rows with no unit (T22 MD, Moxie Gore: 12 votes) are allocated statewide. Totals match the state's (Jackson 379,629, Collins 338,596). |
+| MA | U.S. Senate 2026 (Markey–Deaton) | Call the Map precinct results (CC BY 4.0), by `elections2026.py MA sen2026` (since 2026-12-27; before: the Secretary of the Commonwealth's precinct CSV, which left 233 precincts empty after the December rebuilds) | Joined by town, ward and precinct; 99.7% of votes matched. Markey 1,718,276, Deaton 855,969 |
+| ME | U.S. Senate 2026 (Jackson–Collins) | Maine Secretary of State, "US Senate - FINAL.xlsx" (town tabulation, saved by hand to `data/raw/ME/2026/us_senate_2026.xlsx`; the site refuses automated downloads) | First-choice votes (the race ended in round one). The map's units are AP reporting units (towns with the townships that vote in them), so each row joins the unit of its lead town ("Ashland/T11 R4 WELS" → Ashland) by name within its county; 17 townships, plantations and tribal voting districts that AP files under another code are paired by hand (`me_sen2026`). Towns split by district lines share their votes over their parts by 2024 votes. Overseas ballots (4,823, statewide only) and two rows with no unit (T22 MD, Moxie Gore: 12 votes) are allocated statewide. Totals match the state's (Jackson 379,629, Collins 338,596). Rebuilt 2026-12-27: towns are matched on the current map's names (block groups, "(part pN)" pieces included); places without a match share their votes within their county. Jackson 379,629, Collins 338,596 |
 
 
 ### 2026 U.S. Senate and governor from RDH block files (2026-12-18; Montana and North Carolina 2026-12-25)

@@ -43,6 +43,7 @@ from missing_links import find as find_links  # noqa: E402
 from build_state import MIN_SHARED, OPEN_AREA, OPEN_WIDTH, SNAP_TOL, _polygonal, _wider_than  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
+KEEP_LINKS = False  # --keep-links: old links between units a little apart stay (saved maps rely on them)
 HAIR = 0.01 ** 2  # m2 (no area at the 0.01 m grid shapes are repaired on)
 MIN_GAP_M2 = 1.0  # (the build's own speck size: zero-area noise)
 EMPTY = shapely.Polygon()
@@ -517,10 +518,12 @@ def rebuild_graph(S, g_cut, g_fill, pop):
     tree = shapely.STRtree(geom)
     cf, cmax = st.get("corner_fraction", 0.0), st.get("corner_max_m", 200.0)
     border, shown, wet, redraw, stats = {}, set(), set(), {}, defaultdict(int)
+    barred = {key(*G[e][:2]) for e in rd("piece_land_edges.json", [])}
+    cut = {S.root(x) for x in range(n0, n)} | set(range(n0, n))  # (units with a new piece: their links are measured again)
     stats["stray lines drawn again"] = len(stray)
     for k, ln in old_ln.items():  # borders between untouched units: as they were
         if not (k[0] in changed or k[1] in changed):
-            if geom[k[0]].distance(geom[k[1]]) > SNAP_TOL:
+            if not (KEEP_LINKS and k not in barred) and geom[k[0]].distance(geom[k[1]]) > SNAP_TOL:
                 stats["borders between units apart dropped"] += 1
                 continue
             border[k] = ln
@@ -548,7 +551,7 @@ def rebuild_graph(S, g_cut, g_fill, pop):
                 before = border_len(S.old[k[0]], S.old[k[1]])
                 # (2026-12-19, user: a piece cut along a line keeps a link only where it still shares a real border;
                 # water and island links (no shared border) keep theirs. Corner links had kept 0.1 m and let districts cross)
-                if after >= MIN_SHARED or k in was_water or not was:
+                if after >= MIN_SHARED or k in was_water or not was or KEEP_LINKS and k not in barred and not cut & set(k):
                     border[k] = round(max(0.1, was + after - before), 1)
                     redraw[k] = True
                     if k in was_water:
@@ -874,6 +877,15 @@ def main(code, d, arch=None, subs=None, before=None, plan=None, other=None):
             S.E[plan] = {**about, **entry, **{k: S.E[plan][k] for k in ("before", "others") if S.E.get(plan, {}).get(k)}}
     (d / "enacted.json").write_text(json.dumps(S.E))
     if n > n0:
+        near = {k: [] for k in range(n0, n) if P["pop"][k] == 0 and P["total"][k] == 0}
+        cut_off = set(files.get("piece_land_edges.json") or [])
+        for e_, (a_, b_, _) in enumerate(edges):
+            if e_ not in cut_off:
+                for u, v in ((a_, b_), (b_, a_)):
+                    if u in near:
+                        near[u].append(v)
+        ext = map_extender(ext, near, np.array([e_[:2] for i_, e_ in enumerate(edges) if i_ not in cut_off], dtype=np.int64),
+                           (np.asarray(P["pop"]) == 0) & (np.asarray(P["total"]) == 0))
         extend_maps(S, d, Path(arch) if arch else None, Path(subs) if subs else None, n0, n, ext, w)
     # ---- drawn files, once
     g4 = gpd.GeoSeries(S.geom, crs=S.crs).to_crs(4326).values
@@ -897,14 +909,66 @@ def main(code, d, arch=None, subs=None, before=None, plan=None, other=None):
     say(f"written: {n0} -> {n} units")
 
 
+def split_people(v, S, w):
+    """A Census list by unit (or a list of such lists) with the new units added; anything else as it is. Decimals keep one place."""
+    if not isinstance(v, list) or not v:
+        return v
+    if isinstance(v[0], list):
+        return [split_people(x, S, w) for x in v]
+    if len(v) != S.n0:
+        return v
+    if all(isinstance(x, int) for x in v):
+        return split_counts(v, S, w)
+    return [x / 10 for x in split_counts([round(10 * x) for x in v], S, w)]
+
+
+def map_extender(ext, near, edges, empty):
+    """ext for maps: an empty new unit that touches no unit of its parent's district (the parent's only through a gap or a corner)
+    takes the district most of its neighbors have; then so does any other part of a district without residents that the new cuts
+    left on its own. near: empty new unit -> the units it is connected to; edges: the connections; empty: units without residents
+    or votes."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    def parts(a):
+        e = edges[a[edges[:, 0]] == a[edges[:, 1]]]
+        return connected_components(coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(len(a), len(a))), directed=False)
+
+    def go(v):
+        x = ext(v)
+        rows = x.reshape(-1, x.shape[-1])  # (a view: x is new)
+        for k, nb in near.items():
+            if nb:
+                D = rows[:, nb]
+                for r in np.flatnonzero((D != rows[:, [k]]).all(axis=1)):
+                    vals, c = np.unique(D[r], return_counts=True)
+                    rows[r, k] = vals[c.argmax()]
+        for a in rows:
+            k, part = parts(a)
+            if k == len(np.unique(a)):
+                continue
+            has = np.bincount(part, ~empty, k) > 0
+            for c in np.flatnonzero(~has):
+                u = part == c
+                d = a[np.argmax(u)]
+                if (a == d).sum() == u.sum():
+                    continue  # (the whole district)
+                out = np.concatenate([edges[u[edges[:, 0]] & ~u[edges[:, 1]], 1], edges[u[edges[:, 1]] & ~u[edges[:, 0]], 0]])
+                if len(out):
+                    vals, n_ = np.unique(a[out], return_counts=True)
+                    a[u] = vals[n_.argmax()]
+        return x
+    return go
+
+
 def extend_maps(S, d, arch, subs, n0, n, ext, w):
-    """Every saved map gives a new unit its parent's district (nothing changes on the ground); hashes follow."""
+    """Every saved map gives a new unit its parent's district (see map_extender for the exception); hashes follow."""
     rekey = {}
 
     def note(rows):
         for row, new in zip(rows, ext(rows)):
             rekey.update(zip(map_hashes(row), map_hashes(new)))
-    for f in d.glob("*.bin.gz"):
+    for f in (*d.glob("ensemble_*.bin.gz"), *d.glob("optimized_*.bin.gz")):  # (blockpop.bin.gz goes by block, not by unit)
         a = np.frombuffer(gzip.open(f).read(), dtype=np.uint8).reshape(-1, n0)
         if f.name.startswith("optimized_"):
             note(a)
@@ -943,6 +1007,10 @@ def extend_maps(S, d, arch, subs, n0, n, ext, w):
                 if len(j.get(q) or []) == n0:
                     j[q] = split_counts(j[q], S, w)
             f.write_text(json.dumps(j, separators=(",", ":")))
+        elif f.name in ("demographics.json", "census_extra.json"):  # (people by unit: shared like the residents)
+            f.write_text(json.dumps({q: split_people(v, S, w) for q, v in j.items()}, separators=(",", ":")))
+        elif f.name.startswith("representative_") and len(j.get("district") or []) == n0:
+            f.write_text(json.dumps({**j, "district": ext(j["district"]).tolist()}, separators=(",", ":")))
         elif re.match(r"optimized_\w+\.json$|ensemble_\w+_stats\.json$", f.name):
             f.write_text(json.dumps({**j, "n_precincts": n}))
     if rekey:
@@ -963,7 +1031,9 @@ if __name__ == "__main__":
     ap.add_argument("--before", help="add this chamber's pre-redraw map (states.py BEFORE_REDRAW)")
     ap.add_argument("--plan", help="add this chamber's enacted map (states.py chambers)")
     ap.add_argument("--other", help="add another U.S. House map of the decade (its id in states.py OTHER_MAPS)")
+    ap.add_argument("--keep-links", action="store_true", help="leave old links between units a little apart as they are")
     a = ap.parse_args()
+    KEEP_LINKS = a.keep_links
     if sum(map(bool, (a.before, a.plan, a.other))) > 1:
         ap.error("one map at a time")
     main(a.state, a.dir, a.archive, a.subs, a.before, a.plan, a.other)
