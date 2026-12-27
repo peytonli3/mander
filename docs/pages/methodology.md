@@ -1,23 +1,23 @@
 # Methodology
 
-Everything here uses the 2024 presidential vote, counting only the two major parties. Margins are the difference between the parties, so +10 is a 55–45 win. "Points of vote share" are one party's share, so a 55–45 win is 5 points of vote share above even.
+All maps use 2024 presidential results, counting only the two major parties. Margins are the difference between the parties, so +10 is a 55–45 win. "Points of vote share" are one party's share, so a 55–45 win is 5 points of vote share above even.
 
 ## Map statistics
 
 - **Democratic seats:** districts with more Harris than Trump votes. An exact tie counts for neither party.
-- **Efficiency gap:** `(wasted Republican votes − wasted Democratic votes) ÷ all votes`. Every vote for a district's loser is considered wasted, and so is every vote for its winner beyond 50%. Values above 0 favor Democrats.
+- **Efficiency gap:** `(wasted Republican votes − wasted Democratic votes) ÷ all votes`. Every vote for a district's loser is considered wasted, as well as every vote for its winner above even. Values above 0 favor Democrats.
 - **Mean–median:** the median district's Democratic share minus the average district's. Values above 0 favor Democrats.
 - **Competitive districts:** districts where each party has 45–55% of the vote.
-- **County splits:** a county divided among 3 districts counts as 2 splits. The total covers all counties.
+- **County splits:** The sum of `(number of districts in county - 1)` over all counties.
 - **Racial representation gap:** how far each racial group's seats are from its share of adults, as scored under [Proportional racial representation](./methodology.html#proportional-racial-representation). 0 is exactly proportional.
 
 ## Compactness
 
-Each district gets a Polsby-Popper score, `4π × area ÷ perimeter²`. A circle scores 1, the maximum.
+Each district gets a Polsby-Popper score, `4π × area ÷ perimeter²`. A circle scores the maximum possible score of 1.
 
-The map's score is `1 ÷ average of (1 ÷ district score)`. In a plain average, a few neat districts can hide a terrible one. Here, one very irregular district lowers the whole map's score.
+Each map's score is calculated as `1 ÷ average of (1 ÷ district score)`. In a plain average, a few neat districts can hide a terrible one. Using a harmonic mean, one very irregular district significantly lowers the whole map's score.
 
-Compactness is shown as a percentage. 0% is the average of the least compact 5% of the state's random maps, and 100% is the most compact map found. With counties kept whole, 100% is the most compact map that does so. Coastlines and state shapes limit how compact a map can be, so the raw scores can't be compared between states.
+Compactness is shown as a percentage. 0% is set as the average score of the least compact 5% of the state's random maps, and 100% is the most compact map found. With counties kept whole, meanwhile, 100% is the most compact map that does so. Coastlines and state shapes limit how compact a map can be, so the raw scores can't be compared between states.
 
 ## Gerrymander grade
 
@@ -46,19 +46,19 @@ The points are `100 × extra seats ÷ the random maps' spread`. The spread is th
 
 A map with fewer competitive districts than the median random map gets up to 10 more points, depending on how far below the median it is and how rare that is.
 
-The grades start at these points: A+ 0, A 4, A− 7, B+ 10, B 13, B− 17, C+ 20, C 30, C− 40, F 50. There is no D because it could be read as "Democratic". The grade names a party when that party's extra seats alone are worth 7 points.
+Gerrymander grades start at these points: A+ 0, A 4, A− 7, B+ 10, B 13, B− 17, C+ 20, C 30, C− 40, F 50. The grade names a party when that party's extra seats alone are worth at least 7 points.
 
-## Rules for every optimized map
+## Contiguity
 
-- **Population:** districts are within ±1% of equal for the U.S. House and ±5% for statehouses (±10% for the Texas House, the Connecticut House and both Hawaii chambers).
-- **Connected districts:** every district is one connected piece. Touching at a corner doesn't count.
+- **Population:** districts are within ±1% of equal for the U.S. House and ±5% for statehouses.
+- **Connected districts:** every district must be one connected piece: touching at a corner doesn't count.
 - **Water:** precincts on opposite shores are connected if a bridge, a tunnel or a regular ferry route of up to 15 km joins them. An island with none of these connects to the nearest land, or by its shortest ferry route if all are longer. Two districts can't use water links that cross each other.
 - **Keeping counties whole:** when this is on, a map may have 2 more splits than the fewest found, or 25% more if that is larger.
 - **Not considered:** the Voting Rights Act, incumbents, communities of interest and most other state rules.
 
 ## Tie-breaker
 
-Each setting below has its own score, measured in seats. All of them except Most compact and Fewest county splits also add a small tie-breaker for neat maps, which mostly decides between maps that are otherwise about equal. It has two parts:
+Every optimized setting except for Most Compact and Fewest County splits add a small tie-breaker to their score for neat maps, which mostly decides between maps that are otherwise about equal. It has two parts:
 
 - **Compactness**, up to 0.2 seats: `0.2 × (1 − e^(−2c)) ÷ (1 − e^(−2))`, where c is the compactness percentage. A map at 50% gets 0.15 and a map at 100% gets 0.2, so improving an ugly map is worth more than improving a neat one.
 - **Few detached pieces**, up to 0.2 seats: `0.2 × (1 − pieces ÷ cap)`. A detached piece is a part of a district joined to the rest only across water. The cap is 30, or twice the number of districts if that is larger.
@@ -69,7 +69,7 @@ There is one best map for each party, margin and compactness level (any, 40%, 60
 
 ### Any margin
 
-The map with the most seats won, by any margin. Among maps with the same number of seats, the best has the highest `1.6 × safety + tie-breaker`.
+The map with the most seats won, by any margin. Among maps with the same number of seats won, the best has the highest `1.6 × safety + tie-breaker`.
 
 A seat's safety is `margin ÷ (margin + 10)`: 0 for a tie, 0.5 for a 10-point win and 0.67 for a 20-point win. The map's safety is the average over the seats won. A few more points help a weak seat much more than a safe one.
 
@@ -130,7 +130,7 @@ Each district is one seat, split among its groups by their share of its adults, 
 
 The score is minus the sum over groups of `(seats − fair share)²`, plus the tie-breaker. The fair share is the group's share of the state's adults times the number of seats. Squaring makes one group far from its share worse than several slightly off.
 
-This counts all adults, including those who aren't citizens, so Hispanic representation can look closer to fair than it is.
+This metric counts all adults, including those who aren't citizens.
 
 ### Most compact
 
@@ -144,13 +144,7 @@ The map with the fewest splits. Among maps with the same number, the most compac
 
 When several clearly different maps are nearly as good, the arrows step through up to 5 of them, best first. Each has at least 15% of residents in a different district from every map already listed, is at least 85% as compact as the best, and scores close to it:
 
-- **Gerrymanders at Any:** the same number of seats, and within 0.25 on safety and the tie-breaker.
-- **Proportional to votes, Proportional racial representation:** within 0.1.
-- **Symmetric:** within 0.25.
-- **Highly competitive:** within 0.5.
-- **Most compact:** at least 98% as compact.
-
-Gerrymanders at Any may also list up to 2 safer maps, which win the same seats more safely and are at least 30% as compact as the best. The other U.S. House gerrymanders may list the map with the most seats past the margin, if the best map gave some up for compactness or safety.
+Gerrymanders at Any margin may also list up to 2 safer maps, which win the same seats more safely and are at least 30% as compact as the best. The other U.S. House gerrymanders may list the map with the most seats past the margin, if the best map gave some up for compactness or safety.
 
 ## Where the maps come from
 

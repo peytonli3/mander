@@ -618,6 +618,15 @@ setting and compactness level.
   earlier seats.
 - Exact ties: a district tied to the vote counts for neither party and is shown as tied (2026-12-24).
 
+- 2026-12-26 (user): the Texas House, the Connecticut House and both Hawaii chambers went from a ±10% to a ±5% population limit, like
+  every other statehouse. Random maps were drawn again; the optimized maps were brought within the limit, polished, and
+  rescued where they fell out of their setting. With no compactness minimum, a party's chance of a majority changed by at most 1
+  point (2 for Texas Republicans with counties kept mostly whole). The most compact maps found rose (Texas House 0.263 to
+  0.309, Connecticut House 0.415 to 0.446), and the compactness levels with them. Five Texas House settings lost too much at the
+  strict levels and were searched again at their own level only (optimize.py, MANDER_POWER_LEVELS), from the old maps
+  closest under it. Chance of a majority at ±10%, after the rescue, and after this search: Republican 80% level 79, 66, 74, with
+  counties 79, 64, 75; Democratic 80% level 53, 43, 45, with counties 55, 35, 47; Democratic 60% level with counties 57, 46, 53.
+
 ## Earlier and unused U.S. House maps
 
 - 2026-12-25 (user): the "Before mid-decade redistricting" button in a state became a menu of every U.S. House map
@@ -652,6 +661,16 @@ setting and compactness level.
 - 2026-12-26 (user): Balance & polish never goes back to the starting drawing by itself, whether it finishes or is stopped:
   the closest map found is kept, and the panel says which limit it misses. Balancing is judged by what all the districts are
   past the limit together (was the worst district alone, so one oversized precinct meant no better map was ever kept).
+- 2026-12-26 (user): the View and Draw tabs became one page. Edit copies the map shown, New starts from a blank or random one,
+  Load opens My maps or a file, and Save saves, shares or exports. Exit asks once whether to save a new map; a saved map
+  is saved as it is drawn on, with its undo history. A map left by a closed tab can be reopened, and editing another map
+  in its place gives a warning first.
+- 2026-12-26 (user): files that can be loaded: map files, 2020 block assignment CSVs and exported precinct CSVs. A precinct
+  whose blocks are in several districts goes to the district with most of its people.
+- 2026-12-26 (user): the disconnected-district warning no longer counts parts joined across water, nor pieces where nobody lives.
+  The district table used to call parts joined across water "detached" (2,361 of the 6,606 enacted districts). About 317
+  enacted districts are still marked, most over a piece of under 100 people. The search and Evaluate are unchanged.
+- 2026-12-26 (user): the hover box shows racial shares only while the map is colored by a population group.
 - 2026-12-25 (user): Balance & polish balances population directly first (web/src/optimizer/balance.ts): population flows
   between neighboring districts, moved as border precincts, then single moves and swaps. A protected party's seats are kept,
   or won back while balanced. The staged search runs only when this fails. Tested on 28 drawings (up to 348% off) and on

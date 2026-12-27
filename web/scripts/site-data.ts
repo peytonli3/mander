@@ -11,7 +11,7 @@ import { gunzipSync, gzip } from "node:zlib";
 
 const FORMAT = "2"; // (change it when the stored form below changes)
 const zip = promisify(gzip);
-const STATE_FILES = /^(precincts|enacted|graph|water_edges|lake_borders|links|piece_land_edges|crossings|centroids|demographics|census_extra|elections|election_\w+|representative_congress|optimized_[a-z]+|ensemble_[a-z]+_stats)\.json$|^(optimized|ensemble)_[a-z]+\.bin\.gz$|^precincts\.pmtiles$|^shapes\.topo\.json\.gz$|^blocks\.csv\.gz$/;
+const STATE_FILES = /^(precincts|enacted|graph|water_edges|lake_borders|links|piece_land_edges|crossings|centroids|demographics|census_extra|elections|election_\w+|representative_congress|optimized_[a-z]+|ensemble_[a-z]+_stats)\.json$|^(optimized|ensemble)_[a-z]+\.bin\.gz$|^precincts\.pmtiles$|^shapes\.topo\.json\.gz$|^blocks\.csv\.gz$|^blockpop\.bin\.gz$/;
 const US_FILES = /^(states\.geojson|states_extra\.json|findings\.json|sources\.json|states\.pmtiles)$/;
 
 /** Files to publish, by state folder. */
@@ -87,7 +87,7 @@ export async function writeSiteData(root: string, out: string, cache: string): P
         const b = readFileSync(src);
         raw += b.length;
         put(`${to}.gz`, await packed(b));
-      } else if (/\.bin\.gz$/.test(f)) {
+      } else if (/^(optimized|ensemble)_.*\.bin\.gz$/.test(f)) {
         const b = gunzipSync(readFileSync(src)), n = order!.length;
         const meta = JSON.parse(readFileSync(src.replace(".bin.gz", f.startsWith("ensemble") ? "_stats.json" : ".json"), "utf8")) as { dtype: string; n_precincts: number };
         const w = meta.dtype === "uint16" ? 2 : 1, plans = b.length / (n * w);

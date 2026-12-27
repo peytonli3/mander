@@ -78,6 +78,6 @@ Most reforms are about who draws the districts.
 
 - **Independent commissions** take the job away from the legislature. How well that works depends on who picks the members and what happens when they tie.
 - **Strict criteria** set the rules in advance. Our results suggest that compactness and county rules help, but still allow strong gerrymanders.
-- **Public scrutiny.** Software is now good enough that anyone can draw an alternative and show that a fairer map was possible. You can [do it here](./map.html): open a state and choose Draw.
+- **Public scrutiny.** Software is now good enough that anyone can draw an alternative and show that a fairer map was possible. You can [do it here](./map.html): open a state and press Edit.
 - **Dividing the work.** In one [proposed method](https://arxiv.org/abs/1710.08781), one party draws a map, the other freezes one district and redraws the rest, and they take turns until every district is frozen, so neither side has to trust the other.
 - **A different electoral system.** If each district elected several members by proportional representation, the lines would matter much less. Federal law currently requires single-member House districts, but they are not constitutionally mandated.

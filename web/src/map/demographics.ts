@@ -127,6 +127,7 @@ export function districtShares(d: Demographics, assign: ArrayLike<number>, seats
 /** Tooltip rows (two-column grid): the groups over 5% of the voting-age population here, largest first; the group
  *  the map is colored by (shown) comes first whatever its share, in bold. */
 export function demoRow(d: Demographics, ids: Iterable<number>, shown: Group | null = null): string {
+  if (!shown) return ""; // (only while the map is colored by a group; user, 2026-12-26)
   const list = [...ids];
   let vap = 0;
   for (const i of list) vap += d.vap[i];

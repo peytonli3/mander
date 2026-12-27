@@ -44,7 +44,9 @@ function patchConfiguration(proto: any) {
       const floats: Float32Array | undefined = b.paintVertexArray?.float32, size = (b.paintVertexArray?.bytesPerElement ?? 0) / 4;
       const copy = memo && floats && size > 0 && Number.isInteger(size), seen = new Map<unknown, number>();
       let lo = Infinity, hi = -1;
-      b.expression = layer.paint.get(property).value;
+      const next = layer.paint.get(property).value;
+      if (typeof next?.evaluate !== "function") continue; // (just set to one value for all: the tile is about to be made again)
+      b.expression = next;
       for (const fs of states) {
         const ch = changed[fs.id];
         if (ch && keys.length && !keys.some((k) => k in ch)) continue;

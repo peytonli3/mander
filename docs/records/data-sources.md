@@ -129,6 +129,10 @@ district perimeters.
   last (pipeline/build/check_state.py). Whether an enclosed hole over 5 km wide is part of a bigger body of water comes from the
   USGS National Hydrography Dataset state files (downloaded only where a state has such a hole).
 - **Statewide totals** are checked against the FEC's certified 2024 presidential results.
+- **Block populations for loaded files (2026-12-26):** `blockpop.bin.gz` in each state's folder holds the 2020 population
+  (`POP20`) of every block in `blocks.csv.gz`, in the same order, from the same TIGER/Line block files
+  (`pipeline/build/block_pops.py`). Checked: each state's total equals its precincts' total. The site reads it only when a
+  block assignment CSV is loaded.
 
 ## Maine (ME)
 

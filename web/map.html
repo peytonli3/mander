@@ -8,34 +8,36 @@
   <body>
     <div id="app">
       <aside id="panel">
-        <a id="brand" href="./"></a>
+        <div id="brand"></div>
         <header>
           <button id="back" type="button" class="back" hidden>← United States</button>
           <h1 id="title">Loading…</h1>
           <p class="sub" id="subtitle"></p>
-          <div id="mode-tabs" class="seg tabs" role="tablist" aria-label="Mode" hidden>
-            <button type="button" role="tab" data-mode="view">View</button>
-            <button type="button" role="tab" data-mode="draw">Draw</button>
-          </div>
         </header>
 
         <section>
-          <h2>Map</h2>
-          <div id="view-buttons" class="seg" role="radiogroup" aria-label="Map layer"></div>
-          <p class="planline" id="plan-note"></p>
+          <h2 class="view-only">Map</h2>
+          <div id="view-buttons" class="seg view-only" role="radiogroup" aria-label="Map layer"></div>
+          <p class="planline view-only" id="plan-note"></p>
+          <div class="seg small view-only" id="map-actions" hidden>
+            <button type="button" id="edit-map">Edit</button>
+            <button type="button" id="new-map" aria-haspopup="dialog">New</button>
+            <button type="button" id="load-map" aria-haspopup="dialog">Load</button>
+            <button type="button" id="save-map" aria-haspopup="dialog">Save</button>
+          </div>
+          <p class="planline view-only" id="unsaved-note" hidden></p>
         </section>
 
-        <section id="plan-section" hidden>
+        <section id="plan-section" class="view-only" hidden>
           <h2>Plan</h2>
           <div id="plan-buttons" class="seg" role="radiogroup" aria-label="Plan shown">
             <button type="button" role="radio" data-plan="enacted">Enacted</button>
             <button type="button" role="radio" data-plan="ensemble">Random plans</button>
-            <button type="button" role="radio" data-plan="mine" hidden>My maps</button>
+            <button type="button" role="radio" data-plan="mine" aria-haspopup="dialog">My maps</button>
           </div>
           <div id="plan-buttons-opt" class="seg" role="radiogroup" aria-label="Optimized plans">
             <button type="button" role="radio" data-plan="optimized">Drawn based on 2024 Presidential results</button>
           </div>
-          <select id="mine-menu" aria-label="Your map shown" hidden></select>
           <select id="before-menu" aria-label="Enacted map shown" hidden></select>
           <div id="optimized-box" hidden>
             <div id="opt-kinds" class="seg opt-kinds" role="radiogroup" aria-label="Optimized map type"></div>
@@ -46,15 +48,15 @@
               <div id="margin-section">
               <h2 class="sub-h"><span>Maximize seats won in 2024 by
                 <span class="info" tabindex="0" role="button" aria-label="About seat safety"
-                  data-tip="Seats are counted at the 2024 presidential result. Any: most seats won. +5 to +20: most seats won by at least that margin. In reach: most seats winnable in a 10-point better year (counted by win chance). Ties go to seats actually won, then safer seats and compactness."></span></span></h2>
+                  data-tip="Any margin: most seats won. +5 to +20: most seats won by at least that margin. In reach: most seats winnable in a 10-point better year."></span></span></h2>
               <div class="seg small" id="margin-buttons" role="radiogroup" aria-label="Seat safety">
                 <button type="button" role="radio" data-margin="-0.05">In reach</button>
-                <button type="button" role="radio" data-margin="0">Any</button>
+                <button type="button" role="radio" data-margin="0">Any margin</button>
                 <button type="button" role="radio" data-margin="0.025">+5</button>
                 <button type="button" role="radio" data-margin="0.05">+10</button>
                 <button type="button" role="radio" data-margin="0.075">+15</button>
                 <button type="button" role="radio" data-margin="0.1">+20</button>
-                <button type="button" role="radio" data-margin="9" hidden title="Trial: the best chance of holding the majority and the supermajority">Power</button>
+                <button type="button" role="radio" data-margin="9" hidden title="Best chance of a majority and a supermajority">Power</button>
               </div>
               </div>
             </div>
@@ -80,6 +82,16 @@
         </section>
 
         <section id="draw-section" hidden>
+          <div id="edit-head">
+            <h2>Editing</h2>
+            <p class="planline" id="edit-name"></p>
+            <div class="seg small" id="edit-actions">
+              <button type="button" id="edit-done" class="primary">Exit</button>
+              <button type="button" id="edit-save" aria-haspopup="dialog">Save</button>
+              <button type="button" id="edit-cancel">Cancel</button>
+            </div>
+            <p class="planline" id="edit-line"></p>
+          </div>
           <div id="custom-box" hidden>
             <h2>Size</h2>
             <p class="planline" id="custom-nat" hidden></p>
@@ -93,45 +105,31 @@
             <label class="check"><input type="checkbox" id="custom-multi" /> Multi-member districts</label>
             <p class="planline" id="custom-note"></p>
           </div>
-          <h2>Start from</h2>
-          <div class="seg small" id="draw-start">
-            <button type="button" data-start="current">Plan on View tab</button>
-            <button type="button" data-start="blank">Blank</button>
-            <button type="button" data-start="random" title="Fill the state with random districts of equal population">Random</button>
-          </div>
-          <h2 class="sub-h"><span>Brush <span class="info" tabindex="0" role="button" aria-label="About the brush"
-            data-tip="Paint with the selected district; right-click a precinct to pick its district. Brush size and whole-county painting change how much one stroke covers."></span></span>
+          <h2 class="sub-h" id="brush-head"><span>Brush <span class="info keys" tabindex="0" role="button" aria-label="About the brush"
+            data-tip="Right-click a precinct to select its district."></span></span>
             <span id="brush-label" class="value"></span></h2>
-          <div class="seg small" id="draw-tool">
-            <button type="button" role="radio" data-tool="paint" title="Paint (P switches tools)">Paint</button>
-            <button type="button" role="radio" data-tool="pan" title="Pan (P switches tools; hold Space to pan while painting)">Pan</button>
+          <div class="tool-row"><div class="seg small" id="draw-tool">
+            <button type="button" role="radio" data-tool="paint" title="P switches tools">Paint</button>
+            <button type="button" role="radio" data-tool="pan" title="Or hold Space while painting">Pan</button>
           </div>
-          <input type="range" id="brush" min="0" max="60" step="2" value="0" aria-label="Brush size (pixels)" />
-          <label class="check"><input type="checkbox" id="whole-county" /> Paint whole counties</label>
-          <label class="check"><input type="checkbox" id="auto-clean" checked /> Auto-clean <span class="info" tabindex="0" role="button"
-            aria-label="About auto-clean" data-tip="After each stroke, a detached piece of one or two precincts joins the neighboring district it borders most (population balance is not considered). Undo reverts it with the stroke."></span></label>
-          <h2 class="sub-h">Color by</h2>
-          <div class="seg small" id="draw-color">
-            <button type="button" role="radio" data-color="district" title="Each district in its own color">Districts</button>
-            <button type="button" role="radio" data-color="partisan" title="Each district colored by its total for what &quot;Shown&quot; picks (votes or a group&#39;s share)">District totals</button>
-            <button type="button" role="radio" data-color="precinct" title="Each precinct colored by what &quot;Shown&quot; picks">Precinct totals</button>
-          </div>
-          <p class="planline terms-line">Noncommercial, nonpartisan use only; not for gerrymandering. <a href="./terms.html" target="_blank" rel="noopener">Terms of use</a></p>
           <div class="seg small draw-actions">
             <button type="button" id="undo">Undo</button>
             <button type="button" id="redo">Redo</button>
-            <button type="button" id="share-link">Copy link</button>
-            <button type="button" id="save-json">Save file</button>
-            <button type="button" id="load-json">Load file</button>
-            <button type="button" id="export-plan" aria-haspopup="dialog">Export</button>
-            <button type="button" id="my-maps" aria-haspopup="dialog">My maps</button>
-            <input type="file" id="load-file" accept=".json,application/json" hidden />
+            <span class="info keys" tabindex="0" role="button" aria-label="Keyboard shortcuts"
+              data-tip="Ctrl+Z undoes, Ctrl+Y redoes. Hold Space to pan. [ and ] change district."></span>
+          </div></div>
+          <input type="range" id="brush" min="0" max="60" step="2" value="0" aria-label="Brush size (pixels)" />
+          <label class="check"><input type="checkbox" id="whole-county" /> Paint whole counties</label>
+          <label class="check"><input type="checkbox" id="auto-clean" checked /> Auto-clean <span class="info" tabindex="0" role="button"
+            aria-label="About auto-clean" data-tip="Detached pieces of one or two precincts join a neighboring district after each stroke."></span></label>
+          <h2 class="sub-h">Color by</h2>
+          <div class="seg small" id="draw-color">
+            <button type="button" role="radio" data-color="district">Districts</button>
+            <button type="button" role="radio" data-color="partisan">District totals</button>
+            <button type="button" role="radio" data-color="precinct">Precinct totals</button>
           </div>
-          <p class="planline" id="draw-status"></p>
-          <div id="draw-table"></div>
-          <p class="planline"><button type="button" id="add-district" hidden>Add district</button></p>
-          <h2 class="sub-h"><span>Balance &amp; polish this map <span class="info" tabindex="0" role="button" aria-label="About optimizing"
-            data-tip="Balances population, then polishes your drawing (compactness, fewer detached pieces, fewer county splits), on every processor core of your computer. Protect D / R seats: keeps every seat that party wins in your drawing; only if population can&#39;t be balanced that way may it give up one. If a limit can&#39;t be met, you get the closest map it found. In reach to +20 set which seats count: +10 keeps, and looks for, seats won by 10 points or more, even if a closer seat is lost. Unbiased: protects no seats, only balances population and improves compactness. Empty districts are filled in first. Light keeps your districts&#39; shapes, moving single precincts along the borders and swapping protrusions (after filling in empty districts, it also redraws pairs); Medium also redraws pairs of districts (looking for more seats); Heavy also fills in bays and trims arms, as the optimized maps are. Each stops when it stops improving (at most 1, 2 and 10 minutes). The result is one undoable step."></span></span></h2>
+          <h2 class="sub-h" id="polish-head"><span>Balance &amp; polish this map <span class="info" tabindex="0" role="button" aria-label="About optimizing"
+            data-tip="Evens out population, then improves compactness and county splits. Protect keeps the seats that party holds; Unbiased ignores votes.<br><br>Light adjusts borders (up to 1 minute), Medium also redraws pairs of districts (2 minutes), Heavy also fills bays and trims arms (10 minutes)."></span></span></h2>
           <div class="seg small" id="opt-target">
             <button type="button" role="radio" data-target="dem">Protect D seats</button>
             <button type="button" role="radio" data-target="rep">Protect R seats</button>
@@ -139,7 +137,7 @@
           </div>
           <div class="seg small" id="opt-margin" role="radiogroup" aria-label="Seat safety">
             <button type="button" role="radio" data-margin="-0.05">In reach</button>
-            <button type="button" role="radio" data-margin="0">Any</button>
+            <button type="button" role="radio" data-margin="0">Any margin</button>
             <button type="button" role="radio" data-margin="0.025">+5</button>
             <button type="button" role="radio" data-margin="0.05">+10</button>
             <button type="button" role="radio" data-margin="0.075">+15</button>
@@ -158,29 +156,33 @@
             <button type="button" id="opt-run" class="primary">Balance &amp; polish</button>
           </div>
           <p class="planline" id="opt-status"></p>
-          <p class="planline"><button type="button" id="draw-eval" disabled>Evaluate</button></p>
+          <h2 class="sub-h">Districts</h2>
+          <p class="planline" id="draw-status"></p>
+          <div id="draw-table"></div>
+          <p class="planline"><button type="button" id="add-district" hidden>Add district</button></p>
+          <p class="planline terms-line">Noncommercial, nonpartisan use only; not for gerrymandering. <a href="./terms.html" target="_blank" rel="noopener">Terms of use</a></p>
         </section>
 
-        <section id="metrics-section" hidden>
+        <section id="metrics-section" class="view-only" hidden>
           <div id="gerry-hero" hidden></div>
           <div id="seat-hero"></div>
           <p class="planline" id="group-line" hidden></p>
           <div id="placement"></div>
+          <p class="planline"><button type="button" id="draw-eval" hidden>Evaluate</button></p>
         </section>
 
-        <section id="seats-section">
-          <h2><span>Seats <span class="info" tabindex="0" role="button" aria-label="About seats"
-            data-tip="A district is won by whichever candidate has more of the two-party vote. The tick on each bar marks a majority of the chamber."></span></span></h2>
+        <section id="seats-section" class="view-only">
+          <h2><span>Seats</span></h2>
           <div id="summary"></div>
         </section>
 
-        <section id="districts-section" hidden>
+        <section id="districts-section" class="view-only" hidden>
           <h2><span>Districts</span></h2>
           <div id="district-list"></div>
         </section>
 
 
-        <section id="hist-bottom" hidden></section>
+        <section id="hist-bottom" class="view-only" hidden></section>
 
         <footer id="footer"></footer>
       </aside>
@@ -192,7 +194,7 @@
             <h2>
               <span><label for="election">Shown</label>
                 <span class="info" tabindex="0" role="button" aria-label="About what is shown"
-                  data-tip="Which election colors the map, hovers and seat counts; a group&#39;s share of the voting-age population (Census 2020) to color the map by; or the swing between two elections (the shift in margin from one to the other; votes and seats follow the second). The metrics, random plans and optimized maps always use the 2024 presidential result, and the optimizer ignores race."></span></span>
+                  data-tip="Sets the map&#39;s colors and seat counts. Metrics, random plans and optimized maps always use the 2024 presidential result."></span></span>
             </h2>
             <select id="election" aria-label="Election shown"></select>
             <div id="swing-pair" class="swing-pair" hidden>
@@ -203,7 +205,7 @@
           <h2>
             <span><label for="swing">Uniform margin swing</label>
               <span class="info" tabindex="0" role="button" aria-label="About uniform swing"
-                data-tip="Shifts every precinct&#39;s margin by the same number of points. Applies to the map, hovers and seat counts; the metrics table stays at the 2024 result."></span></span>
+                data-tip="Shifts every precinct&#39;s margin by the same amount. The metrics table stays at the 2024 result."></span></span>
             <span id="swing-label" class="value"></span>
           </h2>
           <input type="range" id="swing" min="-30" max="30" step="0.1" value="0" />
@@ -221,6 +223,7 @@
           <button type="button" id="notice-close">Close</button>
         </div>
       </div>
+      <input type="file" id="load-file" accept=".json,.csv,.txt,application/json,text/csv" hidden />
     </div>
     <script type="module" src="/src/map/main.ts"></script>
     <div id="eval-dialog" class="modal-backdrop" hidden>
@@ -231,13 +234,5 @@
       <div class="modal-actions"><button type="button" id="eval-close">Close</button></div>
     </div>
     </div>
-    <div id="export-dialog" class="modal-backdrop" hidden>
-    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="export-title">
-      <h2 id="export-title">Export plan</h2>
-      <p class="planline">For noncommercial, nonpartisan use only; not for gerrymandering. Credit Mandle. This map was created using data from the Redistricting Data Hub. <a href="./terms.html" target="_blank" rel="noopener">Terms of use</a></p>
-      <div id="export-menu" class="export-menu"></div>
-      <div class="modal-actions"><button type="button" id="export-cancel">Cancel</button></div>
-    </div>
-  </div>
 </body>
 </html>

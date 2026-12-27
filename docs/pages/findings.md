@@ -40,7 +40,7 @@ On the current maps, 76 of the 435 districts are decided by a margin under 10%, 
 
 ## In statehouses, the smaller party can draw itself a majority
 
-In a legislature, what matters most is who holds the majority, and whether it's large enough to override a veto. So for state legislatures, we looked for the map that gives a party the best chance of holding that power as the statewide vote swings, rather than the most seats. We did this for both parties in 89 chambers.
+In a legislature, what matters most is who holds the majority, and whether it's large enough to override a veto. So, for state legislatures, we looked for the map that gives a party the best chance of holding that power as the statewide vote swings, rather than the most seats. We did this for both parties in 89 chambers.
 
 - In 47 of the 89 chambers, the party with fewer votes statewide can win a majority on the 2024 vote. With under 39% of the vote, Democrats could win 20 of the 39 seats in Louisiana's senate. With about 40%, Republicans could win 25 of 49 districts in Washington.
 - These majorities aren't safe. A party with 40 to 45% of the vote typically has about a 50% chance of holding one once we allow for swings. The larger party's own map typically has about a 90% chance.
@@ -69,7 +69,7 @@ For every map, we measure how far it is from giving each racial and ethnic group
 - Most current maps come closer than random maps. In 28 of the 37 states, the map in use is closer than a typical random map, and in 19 it is closer than 9 out of 10 random maps. Georgia, Alabama, Louisiana, South Carolina, Illinois, New York, New Jersey and Virginia are among the closest. Mapmakers draw districts around minority communities on purpose, often because the Voting Rights Act requires it, while random maps tend to split those communities up. Alabama's and Louisiana's second districts where Black voters can choose their representative came out of court cases.
 - Republican gerrymanders are usually further off. In 19 states, our strongest Republican map is further off than 9 out of 10 random maps. Race and party overlap, especially in the South, so a map that splits up or packs in Democratic voters does the same to Black and Hispanic voters.
 - Democratic gerrymanders vary by region. In Maryland, Michigan, Minnesota, New Jersey, New York, Pennsylvania and Virginia, our strongest Democratic map is further off than any random map, because it spreads dense city neighborhoods across several districts. In Alabama, Louisiana and Mississippi it comes closer than the map in use: to win more seats there, Democrats have to draw more districts where Black voters are a majority or close to one.
-- Tennessee's current map is further off than every random map. It divides Nashville's Black population among three districts.
+- Tennessee's current map is further off than every random map: it divides Nashville's and Memphis' Black populations among three districts each.
 
 Our gerrymanders ignore the Voting Rights Act, so many of them couldn't be used. We count adults, not citizens, which makes Hispanic representation look closer to fair than it is where many adults aren't citizens.
 

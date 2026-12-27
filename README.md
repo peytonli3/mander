@@ -28,7 +28,7 @@ come from `pipeline/site/site_findings.py`. [docs/records/methodology.md](docs/r
 - **National map:** 2024 presidential results by state (FEC), the Electoral College, and enacted
   U.S. House districts for built states. Click a state to open it; neighboring states keep showing
   their statewide totals.
-- **State view (View tab):** precinct results, and for each chamber the enacted plan, 1,000 random
+- **State view:** precinct results, and for each chamber the enacted plan, 1,000 random
   plans (ReCom ensembles, with percentile placement) and optimized plans: gerrymanders for either party
   (by seat margin, compactness floor, and with or without keeping counties mostly whole), the most compact
   maps, and fair maps (Proportional to votes, Highly competitive, Symmetric, Proportional racial representation). Symmetric aims for the random plans' seat-vote
@@ -45,15 +45,17 @@ come from `pipeline/site/site_findings.py`. [docs/records/methodology.md](docs/r
 - **Other elections:** where available ("Votes shown"), another 2026 statewide race (e.g. NC and MA
   U.S. Senate) colors the map and decides the district results and seat counts. Optimized and random
   plans and the metrics table stay on the 2024 presidential results.
-- **Draw tab:** paint precincts into districts (brush size, whole counties, right-click to pick a
-  district, `[` `]` to cycle, undo/redo), with live population, deviation, Harris share and contiguity
-  warnings. Color by Districts (each its own color), District totals or Precinct totals; the last two follow the "Shown"
-  choice (any election on file, or a group's share of the voting-age population), as does the district table.
-  Start from the enacted plan, a random plan, any optimized map, or blank. "Balance & polish"
-  runs a search in the browser (Web Worker) from your drawing: it balances population first (giving up a seat only
-  as a fallback), then polishes compactness and removes small county splits. Drawings are saved in the browser
-  automatically; "My maps" keeps named
-  maps in the browser; share them as a link (`web/src/map/plancode.ts`) or a JSON file.
+- **Editing:** Edit copies the map on the screen, whichever it is, and New starts from a blank or random one. Paint precincts
+  into districts (brush size, whole counties, right-click to select a district, `[` `]` to cycle, undo/redo), with live
+  population, deviation, Harris share and warnings for disconnected districts. Color by Districts (each its own color),
+  District totals or Precinct totals; the last two follow the "Shown" choice (any election on file, or a group's share of
+  the voting-age population), as does the district table. "Balance & polish" runs a search in the browser (Web Worker)
+  from the drawing: it balances population first (giving up a seat only as a fallback), then polishes compactness and
+  removes small county splits. Exit goes back to viewing and asks once whether to save a new map.
+- **Saving:** Save puts a map in "My maps" (kept in the browser), copies a link (`web/src/map/plancode.ts`), downloads a map
+  file (JSON) or exports to other formats. A saved map is saved again as it is edited, undo history included
+  (`web/src/map/history.ts`). Load opens My maps or a file: a map file, a 2020 Census block assignment CSV or an exported
+  precinct CSV (`web/src/map/importplan.ts`). A map left unsaved by a closed tab can be reopened.
 
 ## Building the site
 
@@ -131,7 +133,7 @@ short rounds of searches on them:
 | `--tidy STEPS --tidy-compact` | re-polish the most compact maps (the compactness levels are set from them) |
 | `--coarsen UNITS` | search on merged precincts (about UNITS per district) before precinct-level polishing |
 | `--loose-tol`, `--hops`, `--weights` | experiments: staged population tolerance, basin hopping, extra terms |
-| `--merge DIR... --add-plans PLAN.json` | pool outputs and plans saved from the Draw tab |
+| `--merge DIR... --add-plans PLAN.json` | pool outputs and map files downloaded from the site |
 | `--only-submissions` | gerrymander sweeps starting from `data/submissions/<STATE>/<chamber>*.json` |
 | `--only-base` | rerun only the compact / competitive / proportional searches |
 | `refine.py --all-ranks --tidy-only` | polish every map, alternatives included, for compactness |
@@ -162,7 +164,7 @@ Outputs go to `web/public/data/<STATE>/` (trial: `data/trial/<STATE>/`); validat
    (one for the U.S. House, two or more for legislatures), then `refine.py` and `--merge`. Compare
    seats per setting with the previous output: no setting may get worse.
 5. **Check the viewer:** national view, the state, each chamber's enacted / random / optimized maps and
-   alternatives, and Draw mode.
+   alternatives, and editing a map.
 
 ## Web viewer
 

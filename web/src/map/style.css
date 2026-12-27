@@ -33,8 +33,10 @@ html, body { margin: 0; height: 100%; }
 #brand { position: sticky; top: -16px; z-index: 5; display: flex; justify-content: space-between; margin: -16px -18px 12px; padding: 10px 18px;
   background: var(--surface); border-bottom: 1px solid var(--line); color: var(--ink); text-decoration: none; font-weight: 600; }
 #brand .logo { width: 16px; height: 16px; margin-right: 7px; vertical-align: -3px; }
-#brand .go { font-weight: 400; color: var(--ink-2); }
-#brand:hover .go { color: var(--ink); text-decoration: underline; }
+#brand a, #brand button { color: inherit; text-decoration: none; }
+#brand .go { display: flex; gap: 14px; font-weight: 400; color: var(--ink-2); }
+#brand button { border: 0; background: none; padding: 0; font: inherit; cursor: pointer; }
+#brand .go > :hover { color: var(--ink); text-decoration: underline; }
 
 h1 { font-size: 20px; margin: 0 0 2px; }
 h2 {
@@ -100,7 +102,7 @@ input[type="range"] { width: 100%; accent-color: var(--ink); }
 .seg.small button { font-size: 12.5px; padding: 5px 6px; }
 #gerry-controls { margin-top: 12px; }
 #gerry-controls .sub-h { margin: 12px 0 4px; }
-#margin-buttons button { flex: 1 1 0; }
+#margin-buttons button { flex: 1 1 auto; white-space: nowrap; }
 #seat-hero { margin: 2px 0 12px; }
 #gerry-hero { display: flex; align-items: baseline; gap: 8px; margin: 2px 0 14px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
 #gerry-hero[hidden] { display: none; }
@@ -170,27 +172,42 @@ footer a { color: inherit; }
 .tt-note { font-size: 11px; margin: 3px 0 6px; }
 .statewide { margin: 0 0 10px; }
 .statewide-h { font-size: 12px; color: var(--ink-2); margin-bottom: 3px; }
-.tt-grid { display: grid; grid-template-columns: auto auto; gap: 3px 12px; font-variant-numeric: tabular-nums; }
+.tt-grid { display: grid; grid-template-columns: 1fr auto; gap: 3px 16px; font-variant-numeric: tabular-nums; }
+.tt-votes + .tt-grid, .tt-grid + .tt-grid { margin-top: 8px; }
+.tt-grid > span:nth-child(even) { text-align: right; }
 .tt-grid > span:nth-child(odd) { color: var(--ink-2); }
+/* (a heading row takes one place, so the labels after it are the even ones) */
+.tt-sub ~ span:nth-child(even) { text-align: left; color: var(--ink-2); }
+.tt-sub ~ span:nth-child(odd) { text-align: right; color: var(--ink); }
 
 @media (max-width: 760px) {
   #app { flex-direction: column-reverse; }
   #panel { width: auto; height: 45vh; border-right: none; border-top: 1px solid var(--line); }
+  .info.keys, #draw-chip .keys { display: none; } /* (mouse and keyboard hints) */
 }
 
 .back { border: 0; background: none; padding: 0 0 6px; color: var(--ink-2); cursor: pointer; font: inherit; }
 .back:hover { color: var(--ink); text-decoration: underline; }
 
 /* ---- drawing mode */
-.tabs { margin-top: 10px; }
-#mode-tabs[hidden] { display: none; } /* (.seg sets display: flex, which beat the hidden attribute: the tabs showed on the national screen) */
-.tabs button { flex: 1 1 0; }
-.tabs button[aria-selected="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
-#panel.drawing #view-buttons button[data-view="precincts"], #panel.drawing #view-buttons button[data-view="counties"] { display: none; }
+#panel.drawing .view-only { display: none; } /* (editing: the tools only) */
+#panel.drawing section:has(> #plan-note) { display: none; }
+#map-actions { margin-top: 8px; }
+#map-actions[hidden] { display: none; }
+#map-actions button, #edit-actions button { flex: 1 1 0; }
+#map-actions button:disabled { color: var(--ink-3); cursor: default; }
+#edit-head { position: sticky; top: -16px; z-index: 3; margin: 0 -18px 12px; padding: 12px 18px 8px; background: var(--surface); border-bottom: 1px solid var(--line); }
+#edit-head h2 { margin-top: 0; }
+#edit-line { margin: 8px 0 0; font-variant-numeric: tabular-nums; }
+#edit-line .warn, #plan-note .warn { color: #b3261e; font-weight: 600; }
+#edit-line [data-piece] { cursor: pointer; text-decoration: underline dotted; }
+#edit-name { overflow-wrap: anywhere; }
+.seg button.primary { background: var(--ink); color: #fff; border-color: var(--ink); font-weight: 600; }
+.tool-row { display: flex; gap: 10px; }
+.tool-row > .seg { flex: 1 1 0; margin: 0; }
+.tool-row button { flex: 1 1 0; }
 .check { display: flex; gap: 6px; align-items: center; margin: 6px 0 2px; color: var(--ink-2); }
 #brush { width: 100%; margin-top: 8px; }
-.draw-actions { margin-top: 12px; }
-.draw-actions button { flex: 1 1 auto; }
 .draw-actions button:disabled { color: var(--ink-3); cursor: default; }
 #draw-table table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 13px; }
 #draw-table th { text-align: right; font-weight: 500; color: var(--ink-2); padding: 2px 2px; }
@@ -226,9 +243,8 @@ footer a { color: inherit; }
 #draw-chip .warn { color: #b3261e; font-weight: 600; }
 #draw-chip .muted { color: var(--ink-2); }
 .seg button[hidden] { display: none; }
-#before-menu, #mine-menu { font: inherit; padding: 4px 6px; margin-bottom: 12px; width: 100%; }
-#before-menu[hidden], #mine-menu[hidden], #view-buttons[hidden], #mode-tabs[hidden] { display: none; }
-#draw-table td.detached { color: #a15c00; }
+#before-menu { font: inherit; padding: 4px 6px; margin-bottom: 12px; width: 100%; }
+#before-menu[hidden], #view-buttons[hidden] { display: none; }
 #draw-table td[data-focus] { cursor: pointer; text-decoration: underline dotted; }
 #draw-table td[data-focus]:hover { text-decoration: underline; }
 #draw-table td.focused { font-weight: 600; text-decoration: underline; }
@@ -334,6 +350,7 @@ footer a { color: inherit; }
 .modal { background: var(--surface); border-radius: 8px; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.25); padding: 16px;
   width: min(420px, calc(100vw - 32px)); }
 .modal h2 { margin: 0 0 10px; font-size: 16px; }
+#notice-body .export-menu { margin-bottom: 14px; }
 .export-menu { display: flex; flex-direction: column; gap: 6px; }
 .export-menu button { font: inherit; text-align: left; padding: 8px 10px; border: 1px solid var(--line);
   background: var(--surface); border-radius: 6px; cursor: pointer; }
@@ -383,7 +400,6 @@ footer a { color: inherit; }
 .mymaps-h { margin: 14px 0 2px; font-size: 13px; color: var(--ink-2); font-weight: 600; }
 .mymaps-tools { display: flex; gap: 6px; margin: 10px 0 4px; }
 .mymaps-tools button { font: inherit; font-size: 13px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); cursor: pointer; }
-.nat-draw-h { margin: 0 0 6px; font-size: 15px; color: var(--ink); }
 #custom-nat { margin: 0 0 8px; }
 #custom-nat .linkish { padding: 0; }
 #plan-note .nat-form input[type="text"] { width: 100%; box-sizing: border-box; }
@@ -391,3 +407,18 @@ footer a { color: inherit; }
 .nat-form input[type="text"], .nat-form input[type="number"] { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; }
 .nat-form input[type="number"] { width: 110px; }
 .nat-form label { display: flex; gap: 6px; align-items: center; }
+.mymaps-tools select { font: inherit; font-size: 13px; padding: 5px 8px; flex: 1; min-width: 0; }
+.link-out { width: 100%; box-sizing: border-box; font: inherit; font-size: 12px; padding: 5px 8px; margin-top: 6px; border: 1px solid var(--line); border-radius: 6px; }
+
+/* the first visit's tour (user, 2026-12-27) */
+#tour-shade { position: fixed; inset: 0; z-index: 12; background: rgba(0,0,0,.4); } /* (its cut-out parts let clicks through) */
+#tour-card { position: fixed; z-index: 13; width: min(330px, calc(100vw - 16px)); background: var(--surface); border-radius: 10px;
+  padding: 14px 16px 12px; box-shadow: 0 8px 30px rgba(0,0,0,.3); }
+#tour-shade[hidden], #tour-card[hidden], #tour-card [hidden] { display: none; }
+#tour-card p { margin: 0 0 12px; line-height: 1.45; }
+.tour-row { display: flex; align-items: center; gap: 6px; }
+.tour-n { flex: 1; font-size: 12px; color: var(--ink-2); }
+.tour-row button { font: inherit; font-size: 13px; padding: 5px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); cursor: pointer; }
+.tour-row button:hover { background: var(--surface-2); }
+.tour-row button.primary { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 600; }
+.draw-actions .info { flex: none; align-self: center; }

@@ -26,7 +26,7 @@ export function adjacency(d: StateData): Adjacency {
 
 type Change = [pid: number, from: number, to: number];
 /** One undo step: the precincts changed, and the number of districts if that changed too (custom maps). */
-interface Step { c: Change[]; seats?: [from: number, to: number] }
+export interface Step { c: Change[]; seats?: [from: number, to: number] }
 
 export class Drawing {
   seats: number;
@@ -127,6 +127,10 @@ export class Drawing {
     this.stroke = null;
     return changed;
   }
+
+  /** The undo and redo steps, to keep with a saved map and to put back on the same plan. */
+  get history() { return { undo: this.undoStack.slice(), redo: this.redoStack.slice() }; }
+  set history(h: { undo: Step[]; redo: Step[] }) { this.undoStack = h.undo.slice(); this.redoStack = h.redo.slice(); }
 
   get canUndo() { return this.undoStack.length > 0; }
   get canRedo() { return this.redoStack.length > 0; }

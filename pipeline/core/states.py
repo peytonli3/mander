@@ -423,7 +423,7 @@ STATES["TX"] = _state("Texas", "48", "TX", "EPSG:3083", 29_145_505, {
     "senate": _chamber("TX Senate", 31, "2021 Senate plan (PLANS2168)", "2021-10-25", _BEF22, _SLDU22,
                        r"48_TX_SLDU22\.txt$", 0.05),
     "house": _chamber("TX House", 150, "2021 House plan (PLANH2316)", "2021-10-25", _BEF22, _SLDL22,
-                      r"48_TX_SLDL22\.txt$", 0.10),
+                      r"48_TX_SLDL22\.txt$", 0.05),
 }, _ens(38, 71, senate=31, house=150))
 
 # Connecticut: districts "consist of contiguous territory" (Conn. Const. art. III secs. 3-4); towns are not
@@ -437,7 +437,7 @@ STATES["CT"] = _state("Connecticut", "09", "CT", "EPSG:26918", 3_605_944, {
     "senate": _chamber("CT Senate", 36, "2021 Senate plan (Reapportionment Commission)", "2021-11-23", _BEF22, _SLDU22,
                        r"09_CT_SLDU22\.txt$", 0.05),
     "house": _chamber("CT House", 151, "2021 House plan (Reapportionment Commission)", "2021-11-18", _BEF22, _SLDL22,
-                      r"09_CT_SLDL22\.txt$", 0.10),
+                      r"09_CT_SLDL22\.txt$", 0.05),
 }, _ens(5, 81, senate=36, house=151), split_by_plans=True, block_groups=True, estimated_all=True, estimate_note={"subtitle": "Votes estimated by precinct", "info": "The precincts shown here are not the ones Connecticut reports results by. Each reported precinct's votes are shared among them by adult population (Redistricting Data Hub).", "tooltip": "Votes estimated: shared out from the precincts Connecticut reports results by."}, county_names={  # (2026-12-22: block groups, were towns)
     "09110": "Capitol Planning Region", "09120": "Greater Bridgeport Planning Region",
     "09130": "Lower Connecticut River Valley Planning Region", "09140": "Naugatuck Valley Planning Region",
@@ -454,9 +454,9 @@ STATES["HI"] = _state("Hawaii", "15", "HI", "EPSG:26904", 1_455_271, {
     "congress": _chamber("U.S. House", 2, "2022 congressional plan (Reapportionment Commission)", "2022-01-28",
                          _BEF118, _CD118, r"15_HI_CD118\.txt$", 0.01, strict=True),
     "senate": _chamber("HI Senate", 25, "2022 Senate plan (Reapportionment Commission)", "2022-01-28", _BEF22, _SLDU22,
-                       r"15_HI_SLDU22\.txt$", 0.10),
+                       r"15_HI_SLDU22\.txt$", 0.05),
     "house": _chamber("HI House", 51, "2022 House plan (Reapportionment Commission)", "2022-01-28", _BEF22, _SLDL22,
-                      r"15_HI_SLDL22\.txt$", 0.10),
+                      r"15_HI_SLDL22\.txt$", 0.05),
 }, _ens(2, 91, senate=25, house=51), split_by_plans=True, block_groups=True, estimated_all=True, estimate_note={"subtitle": "Votes estimated by precinct", "info": "The precincts shown here are not the ones Hawaii reports results by. Each reported precinct's votes are shared among them by adult population (Redistricting Data Hub).", "tooltip": "Votes estimated: shared out from the precincts Hawaii reports results by."})  # (2026-12-22: block groups, were NYT precincts)
 
 # Washington: "Land areas may be deemed contiguous if they share a common land border or are connected by a

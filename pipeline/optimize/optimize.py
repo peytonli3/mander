@@ -32,7 +32,7 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
 from ensemble import rustrecom_binary  # noqa: E402
-from metrics import (EXPECTED_SPREAD, PlanContext, absolute_tidy, gerry_key, tidy_terms, seat_bound, reach_bound, expected_count, shown_wins, metrics_json, plan_difference, plan_metrics,  # noqa: E402
+from metrics import (EXPECTED_SPREAD, PlanContext, absolute_tidy, gerry_key, tidy_terms, seat_bound, reach_bound, expected_count, hard_wins, shown_wins, metrics_json, plan_difference, plan_metrics,  # noqa: E402
                      compactness, polsby_popper, relabel_like, tidy_from_meta, water_crossings, water_edge_mask)
 from states import STATES  # noqa: E402
 
@@ -1226,10 +1226,13 @@ def assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov=None
                         keys[k] = gerry_key(share_all[k], target, margin, pp_all[k], tw_abs, cross_all[k])
                     best_k = max(keys, key=keys.get)
                     best_key = keys[best_k]
-                    # near-optimal alternatives: same seats, tidy value within the slack, clearly different
-                    # from every map already kept
-                    near = sorted((k for k, key in keys.items() if k != best_k and key[0] == best_key[0] and key[1] == best_key[1]
-                                   and key[2] >= best_key[2] - alt["value_slack"]
+                    # near-optimal alternatives: at least as many districts past the setting's line ("Any": seats won) and a
+                    # score within the slack, clearly different from every map already kept. One rule for every setting (user,
+                    # 2026-12-25; the others had to match the best score exactly, so they had almost none)
+                    past = {k: hard_wins(share_all[k], target, margin) for k in keys}
+                    level = 2 if margin == 0 else 0  # ("Any": the tie-breaker; the others: one sum, seat score and tie-breaker)
+                    near = sorted((k for k, key in keys.items() if k != best_k and past[k] >= past[best_k]
+                                   and key[level] >= best_key[level] - alt["value_slack"]
                                    # nearly as compact on average over all districts (the least compact ones
                                    # are already weighed by the tidy value)
                                    and pp_all[k].mean() >= alt.get("min_pp_ratio", 0) * pp_all[best_k].mean()),
@@ -1273,8 +1276,8 @@ def assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov=None
                     # meet it are in `keys`); e.g. In reach style maps under Any
                     sf = alt.get("safer", {"max": 2, "min_pp_ratio": 0.3})
                     n_regular = len(kept)
-                    safer = sorted((k for k, key in keys.items() if k not in kept and key[0] == best_key[0]
-                                    and key[1] == best_key[1] and key[3] > best_key[3] + 0.01
+                    safer = sorted((k for k, key in keys.items() if k not in kept and past[k] >= past[best_k]
+                                    and key[3] > best_key[3] + 0.01
                                     and pp_all[k].mean() >= sf["min_pp_ratio"] * pp_all[best_k].mean()),
                                    key=lambda k: (keys[k][3], keys[k][2]), reverse=True)
                     for k in safer:
@@ -1308,8 +1311,7 @@ def assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov=None
                     if not ok_k:
                         continue
                     best_k = max(ok_k, key=lambda k: score[k])
-                    near = sorted((k for k in ok_k if k != best_k and score[k] == score[best_k]
-                                   and tie_all[k] >= tie_all[best_k] - alt["value_slack"]
+                    near = sorted((k for k in ok_k if k != best_k and score[k] >= score[best_k] - alt["value_slack"]
                                    and pp_all[k].mean() >= alt.get("min_pp_ratio", 0) * pp_all[best_k].mean()),
                                   key=lambda k: score[k], reverse=True)
                     kept = [best_k]
@@ -2036,7 +2038,35 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
         meta_on = json.loads((web / f"optimized_{chamber}.json").read_text())
         with gzip.open(web / f"optimized_{chamber}.bin.gz") as fh:
             plans_on = np.frombuffer(fh.read(), dtype=np.uint8).reshape(len(meta_on["plans"]), p["n"])
-        for target in targets:
+        # MANDER_POWER_LEVELS="rep|0|3,dem|1|2" (user, 2026-12-26: search only the levels that lost their map): party|county|level;
+        # each is searched at that compactness level alone, from the maps ever served closest under it that no other
+        # beats on both chance of power and compactness
+        only_lv = [x.split("|") for x in os.environ.get("MANDER_POWER_LEVELS", "").split(",") if x]
+        if only_lv:
+            pw = np.asarray(p["pop"], float)
+            ever = [pl for pl in load_archive(code, chamber, p["n"]) if pl.min() >= 1 and pl.max() == seats and
+                    np.abs(np.bincount(pl, weights=pw, minlength=seats + 1)[1:] / (pw.sum() / seats) - 1).max() <= tol + 1e-9]
+            mt = plan_metrics(ever, seats, ctx)
+        for t_, c_, l_ in only_lv:
+            county, floor = c_ == "1", levels[c_ == "1"][int(l_)]
+            obj = {"objective": "mander", **power.objective(t_, seats, sup, cfg["proportional"]["swing_range"])}
+            if county:
+                obj.update(county_obj, max_splits=split_cap)
+            val = [power.seat_units(np.bincount(pl, weights=ctx.dem, minlength=seats + 1)[1:] /
+                                    np.maximum(np.bincount(pl, weights=ctx.tp, minlength=seats + 1)[1:], 1e-9),
+                                    t_, sup, cfg["proportional"]["swing_range"]) for pl in ever]
+            front, top = [], -1e18
+            for k in np.argsort(-np.asarray(mt["pp_mean"])):  # (most compact first: kept if better than every more compact one)
+                if mt["pp_mean"][k] + 1e-9 >= floor or (county and mt["county_splits"][k] > split_cap) or val[k] <= top:
+                    continue
+                if _valid(ever[k], g, seats, tol):
+                    front.append(int(k))
+                    top = val[k]
+            for r, k in enumerate(front[:3]):
+                print(f"[{chamber}] {t_} county {int(county)} level {floor}: from a map at {mt['pp_mean'][k]:.4f}, score {val[k]:.1f}", flush=True)
+                jobs.append({**base, "id": f"power|{t_}|{int(county)}#L{l_}-{r}", "objective": obj, "levels": [floor],
+                             "region_weight": rw if county else 0, "start": ever[k].astype(np.uint8), "seed": 8000 + 1000 * len(jobs)})
+        for target in () if only_lv else targets:
             for county in county_modes:
                 obj = {"objective": "mander", **power.objective(target, seats, sup, cfg["proportional"]["swing_range"])}
                 if county:
