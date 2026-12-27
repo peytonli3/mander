@@ -354,6 +354,7 @@ let tourOpened = false; // the tour unfolded the box
 const tourPage: TourPage = {
   where: () => (mode === "us" || !current?.built ? "us" : !STATE ? "loading" : drawing ? "edit" : tourChamber() ? "state" : "us"),
   showDistricts: () => {
+    focus?.hide(); // (a district clicked in step 2)
     if (isRaw(view) || (view !== CUSTOM && data.enacted[view].seats < 2)) setView(tourChamber()!);
     const b = document.querySelector<HTMLButtonElement>('[data-plan="enacted"]')!;
     if (b.getAttribute("aria-checked") !== "true") b.click();
@@ -1387,9 +1388,35 @@ function renderSwingLabel() {
 /** After a swing change: national colors always; the open state's panel. */
 function onSwing() {
   recomputeUS();
-  if (mode === "state" && STATE) recompute();
+  if (mode === "state" && STATE) {
+    recompute();
+    if (focus?.district && !swingFrom) { const v = swungVotes(); focus.update(v.dem, v.rep, precinctMargin(v)); } // (user, 2026-12-27: the circles follow the swing)
+  }
   else renderUsPanel();
 }
+
+/** The shown votes after the uniform swing. */
+function swungVotes(): { dem: ArrayLike<number>; rep: ArrayLike<number> } {
+  if (!swing) return vp;
+  const n = vp.n, dem = new Float64Array(n), rep = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const tp = vp.dem[i] + vp.rep[i];
+    if (tp > 0) { dem[i] = shares[i] * tp; rep[i] = tp - dem[i]; }
+  }
+  return { dem, rep };
+}
+
+/** A precinct's circle: the votes its winner won it by, in the winner's color. */
+const precinctMargin = (v: { dem: ArrayLike<number>; rep: ArrayLike<number> }) => {
+  const sw = swingFrom, t = third;
+  return (i: number) => {
+    const dem = v.dem[i], rep = v.rep[i], x = t ? t[i] : 0, top = Math.max(dem, rep);
+    // (a swing map: the votes the margin moved by)
+    if (sw) { const net = dem - rep - (sw.dem[i] - sw.rep[i]); return { votes: Math.abs(net), color: net >= 0 ? DEM : REP }; }
+    if (x > top) return { votes: x - top, color: DEM_BLUE };
+    return { votes: top - Math.max(Math.min(dem, rep), x), color: dem >= rep ? DEM : REP };
+  };
+};
 
 /** Runs f once in the next screen frame, however often it is called before (dragging a slider sends many events a frame). */
 function oncePerFrame(f: () => void): () => void {
@@ -1680,19 +1707,13 @@ function focusAssignment(): ArrayLike<number> | null {
 /** Open district d's circles view (user, 2026-12-22): the swing's arrows on a swing map, else the vote circles (the
  *  population views too, after a short try of population circles). */
 function focusShow(assign: ArrayLike<number>, d: number) {
+  const v = swungVotes(), scale = swing ? vp : undefined;
   if (view === "precincts") {
-    const sw = swingFrom, t = third;
-    return focus.showPrecincts(STATE, { dem: vp.dem, rep: vp.rep, total: vp.total, county: vp.county, area: data.precincts.area },
-      { a: bA, b: bB, id: bId }, (i) => {
-        const dem = vp.dem[i], rep = vp.rep[i], x = t ? t[i] : 0, top = Math.max(dem, rep);
-        // (a swing map: the votes the margin moved by)
-        if (sw) { const net = dem - rep - (sw.dem[i] - sw.rep[i]); return { votes: Math.abs(net), color: net >= 0 ? DEM : REP }; }
-        if (x > top) return { votes: x - top, color: DEM_BLUE };
-        return { votes: top - Math.max(Math.min(dem, rep), x), color: dem >= rep ? DEM : REP };
-      });
+    return focus.showPrecincts(STATE, { dem: v.dem, rep: v.rep, total: vp.total, county: vp.county, area: data.precincts.area },
+      { a: bA, b: bB, id: bId }, precinctMargin(v), scale && precinctMargin(scale));
   }
   const spec: FocusSpec = swingFrom ? { kind: "swing", from: swingFrom } : { kind: "votes" };
-  return focus.show(STATE, assign, d, { dem: vp.dem, rep: vp.rep, total: vp.total, county: vp.county,
+  return focus.show(STATE, assign, d, { dem: v.dem, rep: v.rep, scale, total: vp.total, county: vp.county,
     area: data.precincts.area, county_names: data.precincts.county_names }, { a: bA, b: bB, id: bId }, spec);
 }
 
@@ -1705,7 +1726,7 @@ function refocus() {
 /** A circles-view part's hover rows, for the view shown. */
 function focusPartRows(c: CountyPart): string {
   if (swingFrom) return voteRows(c.dem, c.rep, c.total, false, true, undefined, thirdOf(c.ids)) + `<div class="tt-grid">${swingRows(c.ids)}</div>`;
-  return voteRows(c.dem, c.rep, c.total, false, true, undefined, thirdOf(c.ids));
+  return voteRows(c.dem, c.rep, c.total, swing !== 0, true, undefined, thirdOf(c.ids));
 }
 
 // ------------------------------------------------------------------ plan selection

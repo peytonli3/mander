@@ -15,6 +15,8 @@ export interface FocusPrecincts {
   county: ArrayLike<string>;
   area: ArrayLike<number>;
   county_names?: Record<string, string>;
+  /** The votes the circle sizes are measured against, when a uniform swing moved dem and rep. */
+  scale?: { dem: ArrayLike<number>; rep: ArrayLike<number> };
 }
 
 /** Every precinct of the state as a circle (user, 2026-12-25: the precinct view), as the county circles: its area the votes the
@@ -68,6 +70,7 @@ export class DistrictFocus {
   precincts = false; // showing every precinct (showPrecincts)
   parts: CountyPart[] = []; // circle feature id -> its county part
   private arrowSpec: { id: number; x: number; y: number; pts: number }[] = []; // swing arrows: base and shift (points)
+  private spots: { id: number; at: [number, number] }[] = []; // where the circles sit (update)
   constructor(map: MLMap, src: string) { this.map = map; this.src = src; }
 
   /** The wash and line layers, added once per state (after its own layers; call uninstall before removing the
@@ -112,12 +115,13 @@ export class DistrictFocus {
     const n = assign.length;
     // every district's county parts: votes (for one circle scale across the whole state's map)
     const key = (i: number) => `${assign[i]}|${p.county[i]}`;
-    const votes = new Map<string, { dem: number; rep: number; total: number; fd: number; fr: number; w: number }>();
+    const votes = new Map<string, { dem: number; rep: number; total: number; fd: number; fr: number; w: number; net0: number }>();
     const ids = new Map<string, number[]>(); // (this district's parts: their precincts)
     for (let i = 0; i < n; i++) {
       const k = key(i);
-      const v = votes.get(k) ?? { dem: 0, rep: 0, total: 0, fd: 0, fr: 0, w: 0 };
+      const v = votes.get(k) ?? { dem: 0, rep: 0, total: 0, fd: 0, fr: 0, w: 0, net0: 0 };
       v.dem += p.dem[i]; v.rep += p.rep[i]; v.total += p.total[i];
+      if (p.scale) v.net0 += p.scale.dem[i] - p.scale.rep[i];
       if (spec.kind === "swing") { v.fd += spec.from.dem[i]; v.fr += spec.from.rep[i]; }
       if (spec.kind === "size") v.w += spec.weight[i] || 0;
       votes.set(k, v);
@@ -128,7 +132,7 @@ export class DistrictFocus {
     const sizeOf = (v: { dem: number; rep: number; w: number }) => Math.sqrt(spec.kind === "size" ? v.w : Math.abs(v.dem - v.rep));
     let maxS = 1e-9; // (one scale for the whole state's map: circle sizes, or the largest shift)
     for (const v of votes.values()) {
-      const x = spec.kind === "swing" ? Math.abs(shiftOf(v)) : sizeOf(v);
+      const x = spec.kind === "swing" ? Math.abs(shiftOf(v)) : p.scale ? Math.sqrt(Math.abs(v.net0)) : sizeOf(v);
       if (Number.isFinite(x)) maxS = Math.max(maxS, x);
     }
     // this district's parts: the circle at the area-weighted center of the part's largest connected piece
@@ -185,6 +189,7 @@ export class DistrictFocus {
         this.arrowSpec.push({ id, x: pos.x, y: pos.y, pts: sh * 100 }); // (drawn by drawArrows, for the zoom shown)
         continue;
       }
+      if (spec.kind === "votes") this.spots.push({ id, at: [pos.x, pos.y] });
       feats.push({ type: "Feature", id, geometry: { type: "Point", coordinates: [pos.x, pos.y] },
         properties: { s: sizeOf(v), c: spec.kind === "size" ? spec.color(mine) : net >= 0 ? DEM : REP } });
     }
@@ -236,7 +241,8 @@ export class DistrictFocus {
   }
 
   /** Every precinct as a circle: margin(i) its size in votes and its color. */
-  async showPrecincts(state: string, p: FocusPrecincts, edges: Edges, margin: (i: number) => { votes: number; color: string }) {
+  async showPrecincts(state: string, p: FocusPrecincts, edges: Edges, margin: (i: number) => { votes: number; color: string },
+    scale = margin) { // scale: the margins the sizes are measured against (without the uniform swing)
     if (!centroids.has(state)) centroids.set(state, getJSON<([number, number] | null)[]>(dataUrl(state, "centroids.json")).catch(() => null));
     const pts = await centroids.get(state)!, n = p.total.length;
     if (!pts || pts.length !== n) return false;
@@ -248,8 +254,9 @@ export class DistrictFocus {
     for (let i = 0; i < n; i++) {
       area += p.area[i] || 0;
       const m = margin(i);
-      votes += m.votes;
+      votes += scale === margin ? m.votes : scale(i).votes;
       if (!pts[i]) continue;
+      this.spots.push({ id: i, at: pts[i]! });
       lat += pts[i]![1]; seen++;
       if (m.votes > 0) feats.push({ type: "Feature", id: i, geometry: { type: "Point", coordinates: pts[i] }, properties: { s: Math.sqrt(m.votes), c: m.color } });
     }
@@ -268,6 +275,26 @@ export class DistrictFocus {
         // (the rim a share of the radius: one px would hide the small circles)
         "circle-stroke-color": ["get", "c"] as never, "circle-stroke-width": radius(0.12), "circle-stroke-opacity": 0.85 } });
     return true;
+  }
+
+  /** The open circles with other votes (the uniform swing's slider), on the same scale; not the swing's arrows. */
+  update(dem: ArrayLike<number>, rep: ArrayLike<number>, margin: (i: number) => { votes: number; color: string }) {
+    const src = this.map.getSource("focus-circles") as unknown as { setData(d: unknown): void } | undefined;
+    if (!src || !this.spots.length) return;
+    const feats = [];
+    for (const { id, at } of this.spots) {
+      let m: { votes: number; color: string };
+      if (this.precincts) m = margin(id);
+      else {
+        const c = this.parts[id];
+        c.dem = c.rep = 0;
+        for (const i of c.ids) { c.dem += dem[i]; c.rep += rep[i]; }
+        m = { votes: Math.abs(c.dem - c.rep), color: c.dem >= c.rep ? DEM : REP };
+      }
+      if (m.votes > 0) feats.push({ type: "Feature", id, geometry: { type: "Point", coordinates: at }, properties: { s: Math.sqrt(m.votes), c: m.color } });
+    }
+    feats.sort((a, b) => b.properties.s - a.properties.s);
+    src.setData({ type: "FeatureCollection", features: feats });
   }
 
   /** The county part (circle feature id) precinct i belongs to, if it is in the shown district; else null. */
@@ -343,6 +370,7 @@ export class DistrictFocus {
     this.district = 0;
     this.precincts = false;
     this.parts = [];
+    this.spots = [];
     this.assign = null; this.p = null; this.edges = null;
     for (const id of ["focus-circles", "focus-heads", "focus-arrows"]) {
       if (this.map.getLayer(id)) this.map.removeLayer(id);

@@ -150,7 +150,7 @@ export function startTour(page: TourPage) {
         const from = shown;
         shown = step;
         page.openBox(step === BOX);
-        if (step === DISTRICTS || step === PLANS || (step > 0 && step < DRAW && from < 0)) { own = true; page.showDistricts(); own = false; }
+        if ((step >= DISTRICTS && step <= PLANS) || (step === EDIT && from < 0)) { own = true; page.showDistricts(); own = false; }
         page.pulse(step === DRAW);
         const s = STEPS[step];
         q("p").textContent = s.touch && matchMedia(TOUCH).matches ? s.touch : s.text;
