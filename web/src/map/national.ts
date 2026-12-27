@@ -1,11 +1,12 @@
 // National view: every built state's own precinct tiles, colored by the districts of one plan per state, picked by
 // one universal setting (enacted, or an optimized kind with party, margin, compactness level and county mode).
 import type { Map as MLMap, AddLayerObject } from "maplibre-gl";
-import { BUILT, dataUrl, getJSON, swingShares } from "../shared/data";
-import { tilesUrl } from "../shared/tiles";
+import { BUILT, TRIAL_DATA, dataUrl, getJSON, swingShares } from "../shared/data";
+import { type PackedShapes, type Shapes, unpackShapes } from "../shared/packed";
+import { tileSource } from "../shared/tiles";
 import { encodeShift, marginShift, shareColorExpression, swingColorExpression } from "../shared/colors";
 import { type Demographics, type Group, EXTRAS, LARGEST_ORDER, demoRow, loadExtra, groupColorExpression, groupCount, groupShare, largestCode, loadDemographics } from "./demographics";
-import { findPlans, floorLevels, forgetOptimized, loadOptimized, optAssignment } from "./optimized";
+import { findPlans, floorLevels, forgetOptimized, loadOptPlans, loadOptimized, optAssignment } from "./optimized";
 import { dhondt } from "../shared/members";
 import { isTied } from "../shared/metrics";
 import type { Optimized } from "./optimized";
@@ -82,17 +83,24 @@ type NatChamber = { seats: number; district: number[] | null; before?: { distric
 const states = new Map<string, StateNat>();
 const loading = new Map<string, Promise<StateNat | null>>();
 
+type NatVotes = { n: number; dem: number[]; rep: number[]; n_tile_edges?: number; county: string[]; county_names?: Record<string, string>; geoid?: string[]; unit_label?: string };
+/** The built site has every state's part of this map in two files (scripts/site-data.ts): votes and House districts, and the
+ *  current districts' shapes by file name. */
+const together = BUILT && !TRIAL_DATA;
+let allStates: Promise<Record<string, { votes: NatVotes; enacted: Record<string, NatChamber>; coarse: Record<string, string> | null }> | null> | undefined;
+let allShapes: Promise<Record<string, Record<string, Shapes>> | null> | undefined;
+
 async function load(abbr: string): Promise<StateNat | null> {
-  const p = await getJSON<{ n: number; dem: number[]; rep: number[]; n_tile_edges?: number; county: string[];
-    county_names?: Record<string, string>; geoid?: string[]; unit_label?: string }>(dataUrl(abbr, BUILT ? "votes.json" : "precincts.json")).catch(() => null);
+  const all = together ? (await (allStates ??= getJSON<never>(dataUrl("US", "national.json")).catch(() => null)))?.[abbr] : undefined;
+  const p = all?.votes ?? await getJSON<NatVotes>(dataUrl(abbr, BUILT ? "votes.json" : "precincts.json")).catch(() => null);
   if (!p) return null;
-  const enacted = await getJSON<Record<string, NatChamber>>(dataUrl(abbr, "enacted.json")).catch(() => ({} as Record<string, NatChamber>));
+  const enacted = all?.enacted ?? await getJSON<Record<string, NatChamber>>(dataUrl(abbr, "enacted.json")).catch(() => ({} as Record<string, NatChamber>));
   // (no House chamber: an at-large state, one district -- except D.C., which has no voting seat: precincts only)
   const ch: NatChamber = enacted.congress ?? { seats: abbr === "DC" ? 0 : 1, district: null };
   return { abbr, n: p.n, dem: p.dem, rep: p.rep, v24: { dem: p.dem, rep: p.rep }, county: p.county, countyNames: p.county_names ?? {}, geoid: p.geoid ?? null,
     unit: p.unit_label ?? "precinct", nTile: p.n_tile_edges, pairs: [], ids: [], enacted: ch.district, before: ch.before?.district ?? null, opt: undefined, assign: null, note: "",
     seats: ch.seats, house: ch.seats, cut: new Uint8Array(0),
-    coarseIndex: await getJSON<Record<string, string>>(dataUrl(abbr, "coarse/index.json")).catch(() => null),
+    coarseIndex: all ? all.coarse : await getJSON<Record<string, string>>(dataUrl(abbr, "coarse/index.json")).catch(() => null),
     countyIds: new Map(), demo: undefined };
 }
 
@@ -234,7 +242,7 @@ export class National {
   private addLayers(abbr: string) {
     const src = `nat-${abbr}`;
     if (this.map.getSource(src)) return;
-    this.map.addSource(src, { type: "vector", url: tilesUrl(abbr, "precincts.pmtiles"),
+    this.map.addSource(src, { ...tileSource(abbr, "precincts.pmtiles", this.boxOf(abbr)),
       promoteId: { precincts: "pid", edges: "eid" } });
     const firstSymbol = this.map.getStyle().layers.find((l) => l.type === "symbol")?.id;
     const layers: AddLayerObject[] = [
@@ -298,7 +306,9 @@ export class National {
       if (token !== this.token) return;
       if (st) { st.seats = own ? own.seats : st.house; st.reps = own?.reps; st.undrawn = mine && !own?.assign; }
       if (st?.undrawn) { st.assign = null; hideLayers(a); tick(); return; }
-      if (st && s.plan === "optimized" && st.seats > 1 && st.opt === undefined) st.opt = await loadOptimized(a, "congress").catch(() => null);
+      if (st && s.plan === "optimized" && st.seats > 1 && st.opt === undefined) {
+        st.opt = await loadOptimized(a, "congress").then(async (o) => { if (o) await loadOptPlans(o, a); return o; }).catch(() => null);
+      }
       if (st) await useYear(st);
       if (st) await needExtra(st);
       if (st && st.seats > 1 && s.plan === "random" && !st.random) {
@@ -345,8 +355,10 @@ export class National {
    *  shapes; the precinct tiles take over from COARSE_ZOOM. Falls back to precincts when no shapes exist. */
   private async setCoarse(st: StateNat, key: string | undefined): Promise<boolean> {
     const a = st.abbr, src = `natc-${a}`;
-    const file = this.view === "counties" ? "counties" : key && st.coarseIndex ? st.coarseIndex[key] : undefined;
-    const fc = file ? await getJSON<{ features: { id: number; properties: { county?: string } }[] }>(dataUrl(a, `coarse/${file}.json`)).catch(() => null) : null;
+    const file = this.view === "counties" ? "counties" : key && st.coarseIndex ? st.coarseIndex[key] ?? (key === "atlarge" ? st.coarseIndex.enacted : undefined) : undefined; // (Alaska's one district is filed as enacted)
+    const ready = together && (key === "enacted" || key === "atlarge") && this.view === "house"
+      ? (await (allShapes ??= getJSON<PackedShapes>(dataUrl("US", "national_shapes.json")).then(unpackShapes).catch(() => null)))?.[a]?.[file ?? ""] : undefined;
+    const fc = ready ?? (file ? await getJSON<Shapes>(dataUrl(a, `coarse/${file}.json`)).catch(() => null) : null);
     const prec = [`nat-${a}-fill`, `nat-${a}-plines`, `nat-${a}-lines`, `nat-${a}-outline`];
     if (!fc || this.view === "precincts") {
       for (const id of prec) this.map.setLayerZoomRange(id, 0, 24);

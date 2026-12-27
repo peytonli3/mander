@@ -10,10 +10,14 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFile
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { gunzipSync, gzip } from "node:zlib";
+import { pack, packShapes } from "./pack.ts";
 
-const FORMAT = "3"; // (change it when the stored form below changes)
-/** Bytes in each part of a tile file (src/shared/tiles.ts). */
-export const TILE_PART = 128 * 1024;
+const FORMAT = "5"; // (change it when the stored form below changes)
+/** Bytes in each part of a tile file (src/shared/tiles.ts): small, since a view needs a little of many places. Hosts limit the
+ *  number of files (Cloudflare: 20,000). */
+export const TILE_PART = { US: 32 * 1024, state: 64 * 1024 };
+/** Files with long lists, stored packed (pack.ts). */
+const PACKED = /^(precincts|graph|demographics|census_extra|centroids|enacted|election_\w+|ensemble_[a-z]+_stats)\.json$/;
 const zip = promisify(gzip);
 const STATE_FILES = /^(precincts|enacted|graph|water_edges|lake_borders|links|piece_land_edges|crossings|centroids|demographics|census_extra|elections|election_\w+|representative_congress|optimized_[a-z]+|ensemble_[a-z]+_stats)\.json$|^(optimized|ensemble)_[a-z]+\.bin\.gz$|^precincts\.pmtiles$|^shapes\.topo\.json\.gz$|^blocks\.csv\.gz$|^blockpop\.bin\.gz$/;
 const US_FILES = /^(states\.geojson|states_extra\.json|findings\.json|sources\.json|states\.pmtiles)$/;
@@ -42,6 +46,7 @@ export function dataVersions(root: string): Record<string, string> {
   for (const [st, files] of listFiles(root)) {
     out[st] = hashOf(FORMAT, ...files.flatMap((f) => [f, readFileSync(join(root, st, f))])).slice(0, 10);
   }
+  out.US = hashOf(...Object.values(out)).slice(0, 10); // (its files hold parts of every state's)
   return out;
 }
 
@@ -90,6 +95,9 @@ export async function writeSiteData(root: string, out: string, cache: string): P
     renameSync(`${f}.new`, f);
     return z;
   };
+  const json = (f: string) => JSON.parse(readFileSync(f, "utf8"));
+  const text = async (path: string, x: unknown) => put(`${path}.gz`, await packed(pack(x)));
+  const national: Record<string, unknown> = {}, shapes: Record<string, Record<string, unknown>> = {}; // (what the national map opens with, all states)
   for (const [st, files] of listFiles(root)) {
     const dir = join(root, st);
     const votes = st === "US" ? null : JSON.parse(readFileSync(join(dir, "precincts.json"), "utf8")) as { dem: number[]; rep: number[] };
@@ -98,14 +106,23 @@ export async function writeSiteData(root: string, out: string, cache: string): P
       put(join(out, st, "order.bin.gz"), await packed(new Uint8Array(order.buffer)));
       // votes.json: the part of precincts.json the national page needs from every state
       const { n, dem, rep, county, county_names, unit_label, n_tile_edges } = JSON.parse(readFileSync(join(dir, "precincts.json"), "utf8"));
-      put(join(out, st, "votes.json.gz"), await packed(Buffer.from(JSON.stringify({ n, dem, rep, county, county_names, unit_label, n_tile_edges }))));
+      const v = { n, dem, rep, county, county_names, unit_label, n_tile_edges };
+      await text(join(out, st, "votes.json"), v);
+      const house = existsSync(join(dir, "enacted.json")) ? json(join(dir, "enacted.json")).congress : undefined;
+      const coarse = existsSync(join(dir, "coarse/index.json")) ? json(join(dir, "coarse/index.json")) as Record<string, string> : null;
+      national[st] = { votes: v, coarse, enacted: house ? { congress: { seats: house.seats, district: house.district, ...(house.before ? { before: { district: house.before.district } } : {}) } } : {} };
+      for (const h of coarse ? [coarse.enacted, coarse.atlarge] : []) {
+        if (h && existsSync(join(dir, `coarse/${h}.json`))) (shapes[st] ??= {})[h] = json(join(dir, `coarse/${h}.json`));
+      }
+      await text(join(out, st, "rest.json"), Object.fromEntries(["water_edges", "lake_borders", "links", "piece_land_edges", "crossings"].map((f) => `${f}.json`)
+        .filter((f) => existsSync(join(dir, f))).map((f) => [f, json(join(dir, f))])));
     }
     const one = async (f: string) => {
       const src = join(dir, f), to = join(out, st, f);
       if (/\.(geo)?json$/.test(f)) {
         const b = readFileSync(src);
         raw += b.length;
-        put(`${to}.gz`, await packed(b));
+        put(`${to}.gz`, await packed(PACKED.test(f) ? pack(JSON.parse(b.toString("utf8"))) : b));
       } else if (/^(optimized|ensemble)_.*\.bin\.gz$/.test(f)) {
         const b = gunzipSync(readFileSync(src)), n = order!.length;
         const meta = JSON.parse(readFileSync(src.replace(".bin.gz", f.startsWith("ensemble") ? "_stats.json" : ".json"), "utf8")) as { dtype: string; n_precincts: number; seats: number };
@@ -123,11 +140,14 @@ export async function writeSiteData(root: string, out: string, cache: string): P
       } else {
         const b = readFileSync(src);
         raw += b.length;
-        if (f.endsWith(".pmtiles")) for (let k = 0; k * TILE_PART < b.length; k++) put(`${to}.${k}`, b.subarray(k * TILE_PART, (k + 1) * TILE_PART));
+        const part = st === "US" ? TILE_PART.US : TILE_PART.state;
+        if (f.endsWith(".pmtiles")) for (let k = 0; k * part < b.length; k++) put(`${to}.${k}`, b.subarray(k * part, (k + 1) * part));
         else put(to, b);
       }
     };
     for (let i = 0; i < files.length; i += 4) await Promise.all(files.slice(i, i + 4).map(one));
   }
+  await text(join(out, "US/national.json"), national);
+  await text(join(out, "US/national_shapes.json"), packShapes(shapes));
   console.log(`site data: ${count} files, ${(raw / 1e6).toFixed(0)} MB stored as ${(sent / 1e6).toFixed(0)} MB`);
 }

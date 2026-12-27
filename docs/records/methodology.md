@@ -668,6 +668,9 @@ setting and compactness level.
   pipeline/build/finish_state.py now reads each piece's own blocks for every map.
 - 2026-12-27 (user): the line with districts credited to each racial group was removed from the state pages; the racial
   representation gap stays in the metrics table. The creation times of optimized maps are no longer shown.
+- 2026-12-27 (user): faster loading. The national map reads every state's votes and House shapes from two files, and a state's
+  precinct tiles only once zoomed in on it; its zoomed-out shapes are rounded to 0.001 degrees (about 100 m). Optimized maps
+  are read when shown or evaluated. The largest data files are packed before compression, without loss.
 - 2026-12-27 (user): the built site cuts map tiles into parts and downloads random maps only when one is shown (their
   districts' vote shares come in a small file), so it can be hosted free as plain static files.
 - 2026-12-26 (user): the View and Draw tabs became one page. Edit copies the map shown, New starts from a blank or random one,

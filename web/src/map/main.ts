@@ -10,7 +10,7 @@ import { type Demographics, type Extra, type ExtraData, type Group, EXTRAS, extr
 import { mapMaker } from "./mapmakers";
 import { LOGO, SITE } from "../shared/brand";
 import { firstVisit, startTour, type TourPage } from "./tour";
-import { tilesUrl } from "../shared/tiles";
+import { tileSource } from "../shared/tiles";
 import { DATA_QS, TRIAL, TRIAL_DATA, dataUrl, getJSON, tryJSON, loadState, precinctShares, statewideShare } from "../shared/data";
 import type { ElectionMeta, ElectionVotes, Precincts, StateData } from "../shared/data";
 import { histogramSvg, loadEnsemble, loadPlans, percentileOfPlan, planAssignment, planAtPercentile } from "./ensemble";
@@ -22,7 +22,7 @@ import { type RankRanges, districtOrderSvg, orderPlans, rangesOf, rankRanges } f
 import { marginHistogram } from "./marginhist";
 import { type CountyPart, DistrictFocus, type FocusSpec } from "./focus";
 import type { NatSetting, NatYear, SeatRow } from "./national";
-import { COUNTY_KINDS, OPT_KINDS, POWER_MARGIN, choiceLabel, findPlan, findPlans, floorLevels, forgetOptimized, gerryEntry, loadOptimized, optAssignment } from "./optimized";
+import { COUNTY_KINDS, OPT_KINDS, POWER_MARGIN, choiceLabel, findPlan, findPlans, floorLevels, forgetOptimized, gerryEntry, loadOptPlans, loadOptimized, optAssignment } from "./optimized";
 import type { OptChoice, OptEntry, Optimized } from "./optimized";
 import { dhondt, evenReps, membersOf, planReps } from "../shared/members";
 import { CUSHION, DEFAULT_TIDY, capped, compareKeys, evaluatePlan, isTied, gerryKey, withReps, makeContext, median, percentileOf, waterCrossings, winChance } from "../shared/metrics";
@@ -297,7 +297,15 @@ let focus: DistrictFocus; // a clicked district's precincts as circles
 const builtStates = () => usStates.features.filter((f) => f.properties.built).map((f) => f.properties.abbr);
 let stateHandlersWired = false;
 
+/** The state in the page's address, read while the map starts. */
+let early: { code: string; data: Promise<StateData> } | null = null;
+
 async function main() {
+  const want0 = new URLSearchParams(location.search).get("state")?.toUpperCase();
+  if (want0 && /^[A-Z]{2}$/.test(want0) && want0 !== "US") { early = { code: want0, data: loadState(want0) }; early.data.catch(() => {}); }
+  // offline (user, 2026-12-23: the local page without wifi): no basemap, a plain background; everything else is local
+  const blank = { version: 8 as const, sources: {}, layers: [{ id: "background", type: "background" as const, paint: { "background-color": "#f2f3f0" } }] };
+  const basemap = fetch(BASEMAP, { signal: AbortSignal.timeout(4000) }).then((r) => (r.ok ? r.json() : blank)).catch(() => blank);
   let usExtra: Record<string, ExtraData> | null;
   [usStates, usExtra] = await Promise.all([
     getJSON<FC<UsState>>(dataUrl("US", "states.geojson")),
@@ -326,13 +334,11 @@ async function main() {
   const homeUrl = TRIAL ? `./?${DATA_QS.slice(0, -1)}` : "./"; // (user, 2026-12-25: an easy way back to the main page)
   $("brand").innerHTML = `<a href="${homeUrl}">${LOGO}${SITE}</a><span class="go"><button type="button" id="tour">Tutorial</button><a href="${homeUrl}">Home</a></span>`;
   $("tour").addEventListener("click", () => startTour(tourPage));
-  // offline (user, 2026-12-23: the local page without wifi): no basemap, a plain background; everything else is local
-  const blank = { version: 8 as const, sources: {}, layers: [{ id: "background", type: "background" as const, paint: { "background-color": "#f2f3f0" } }] };
-  const style = await fetch(BASEMAP, { signal: AbortSignal.timeout(4000) }).then((r) => (r.ok ? r.json() : blank)).catch(() => blank);
-  map = new MLMap({ container: "map", style, bounds: US_BOUNDS, fitBoundsOptions: { padding: 24 } });
+  map = new MLMap({ container: "map", style: await basemap, bounds: US_BOUNDS, fitBoundsOptions: { padding: 24 } });
   map.addControl(new NavigationControl({ showCompass: false }), "top-right");
   if (import.meta.env.DEV) Object.assign(window, { __map: map });
-  map.on("load", () => {
+  foldCredits();
+  map.once("style.load", () => { // (not "load", which waits for the basemap's tiles)
     // about half as many place names zoomed in (user, 2026-12-25): wider empty space around each, bigger places first
     for (const l of ["label_other", "label_village", "label_town", "label_city", "label_city_capital"]) {
       if (map.getLayer(l)) map.setLayoutProperty(l, "text-padding", ["interpolate", ["linear"], ["zoom"], 8, 2, 10, 20, 11, 20, 12, 60, 14, 130]);
@@ -344,6 +350,19 @@ async function main() {
     else showUS(false);
     if (!m && !linkSwing && firstVisit()) startTour(tourPage); // (a link to a shared map: straight to the map)
   });
+}
+
+/** Phones: the map's credits start folded behind their button (user, 2026-12-27). */
+function foldCredits() {
+  const box = document.querySelector<HTMLElement>(".maplibregl-ctrl-attrib");
+  if (!box || !onPhone()) return;
+  const watch = new MutationObserver(() => {
+    if (!box.classList.contains("maplibregl-compact-show")) return;
+    watch.disconnect();
+    box.classList.remove("maplibregl-compact-show");
+    box.removeAttribute("open");
+  });
+  watch.observe(box, { attributes: true, attributeFilter: ["class"] });
 }
 
 /** What the tour (tour.ts) needs of the page. */
@@ -541,7 +560,7 @@ const NO_STATE = ["in", ["get", "abbr"], ["literal", []]] as never;
 function addUsLayers() {
   // state shapes: outlines merged from each state's precincts, as map tiles (user, 2026-12-14: neighbors line up with
   // the open state's precincts); the numbers stay in states.geojson (usStates), joined by feature id (FIPS)
-  map.addSource("us", { type: "vector", url: tilesUrl("US", "states.pmtiles"),
+  map.addSource("us", { ...tileSource("US", "states.pmtiles"),
     attribution: "States: U.S. Census Bureau · Statewide results: FEC" });
   const firstSymbol = map.getStyle().layers.find((l) => l.type === "symbol")?.id;
   const lit = ["boolean", ["feature-state", "lit"], false];
@@ -624,7 +643,7 @@ function addUsLayers() {
     nat.highlightState(null);
     nat.highlight(abbr, pid);
     const title = r.kind === "house" ? (r.seats < 2 ? `${st.name} At Large` : `${st.name}'s ${ordinal(r.d)}`)
-      : r.kind === "counties" ? `${r.name}, ${st.name}` : `${r.unit[0].toUpperCase()}${r.unit.slice(1)} ${r.name}, ${st.name}`;
+      : r.kind === "counties" ? `${r.name}, ${st.name}` : r.name ? `${r.unit[0].toUpperCase()}${r.unit.slice(1)} ${r.name}, ${st.name}` : `${st.name} ${r.unit}`; // (names still loading)
     showTooltip(`<div class="tt-title">${esc(title)}</div>` +
       voteRows(sh * (r.dem + r.rep), (1 - sh) * (r.dem + r.rep), r.dem + r.rep, swing !== 0, false) +
       (r.reps ? `<div class="tt-grid"><span>Reps</span><span>${repsText(dhondt(sh, r.reps))}</span></div>` : "") +
@@ -1093,7 +1112,8 @@ async function enterState(abbr: string, animate = true) {
   // (planMode / optChoice still hold the previous state's setting here: they are reset in setupState below)
   carryState = !fromUs && planMode.congress && optChoice.congress ? { mode: planMode.congress, choice: { ...optChoice.congress } } : null;
   loadBar(0, 2, `Loading ${st.name}`);
-  const d = await loadState(abbr);
+  const d = await (early?.code === abbr ? early.data : loadState(abbr));
+  early = null;
   if (token !== enterToken) { loadBar(-1, 0, ""); return; } // navigated elsewhere meanwhile
   loadBar(1, 2, `Drawing ${st.name}`);
   setupState(d);
@@ -1582,8 +1602,7 @@ function wireControls() {
 
 function addLayers() {
   map.addSource(SRC, {
-    type: "vector",
-    url: tilesUrl(STATE, "precincts.pmtiles"),
+    ...tileSource(STATE, "precincts.pmtiles", bboxOf(STATE)),
     promoteId: { precincts: "pid", edges: "eid" }, // feature-state ids (pid 0 needs this; MVT id 0 = no id)
     attribution: "Precincts: The New York Times · Population: U.S. Census Bureau",
   });
@@ -1870,6 +1889,16 @@ function orderEnsemble() {
   $<HTMLInputElement>("pct").value = String(planPct[view]);
 }
 
+/** The optimized maps themselves, loaded when one is to be shown or compared with. */
+function needOptPlans(then: () => void) {
+  const o = optimized;
+  if (!o) return;
+  loadOptPlans(o, STATE).then(() => { if (optimized === o) then(); }).catch((err) => {
+    console.error(err);
+    if (optimized === o && !drawing) $("plan-note").textContent = "Could not load the optimized plans. Try again.";
+  });
+}
+
 function refreshPlan(forceIndex?: number) {
   focus?.hide();
   if (!isRaw(view) && ensemble && !ensemble.plans && (planMode[view] === "ensemble" || electionId !== BASE_ELECTION)) needPlans();
@@ -1883,7 +1912,8 @@ function refreshPlan(forceIndex?: number) {
     carryFallback = false;
     optChoice[view] = carriedChoice(optimized, optChoice[view]);
   }
-  optIndex = !isRaw(view) && optimized ? findPlan(optimized, optChoice[view]) : -1;
+  optIndex = !isRaw(view) && optimized?.plans ? findPlan(optimized, optChoice[view]) : -1;
+  if (optimized && !optimized.plans && !isRaw(view) && planMode[view] === "optimized") needOptPlans(() => refreshPlan());
   const assign = currentAssignment();
   // district lines: an edge is drawn when its two precincts are in different districts
   districtEdges = new Map();
@@ -3002,7 +3032,7 @@ interface EditStart { chamber: View; plan?: ArrayLike<number>; seats?: number; t
 /** Start editing: a copy of a plan, one of the visitor's saved maps (`link`), or their unsaved one (`cont`). */
 async function startEdit(s: EditStart) {
   const code = STATE, ch = s.chamber;
-  if (drawing || !(await askPhone())) return;
+  if (drawing) return;
   await flushSave();
   if (code !== STATE || drawing) return;
   const cont = drawings.has(ch) && !!s.cont;
@@ -3023,20 +3053,6 @@ async function startEdit(s: EditStart) {
 }
 
 const onPhone = () => matchMedia("(max-width: 760px)").matches;
-let phoneAsked = false;
-/** On a phone, a word before the first editing of a visit (user, 2026-12-27): true to go on. */
-function askPhone(): Promise<boolean> {
-  if (phoneAsked || !onPhone()) return Promise.resolve(true);
-  closeNotice();
-  $("notice-title").textContent = "Edit mode is best experienced on a computer";
-  $("notice-body").innerHTML = `<div class="mymaps-tools"><button type="button" data-act="go">Continue</button></div>`;
-  $("notice-close").textContent = "Cancel";
-  $("notice").hidden = false;
-  return new Promise((done) => {
-    noticeClosed = () => done(false);
-    $("notice-body").querySelector("[data-act]")!.addEventListener("click", () => { phoneAsked = true; noticeClosed = null; closeNotice(); done(true); });
-  });
-}
 
 /** Editing another map takes the place of the unsaved one left by a closed page (user, 2026-12-26: a warning): true to go on. */
 function askReplace(ch: View): Promise<boolean> {
@@ -3057,7 +3073,7 @@ function askReplace(ch: View): Promise<boolean> {
 /** The state's part of a national map. */
 async function editNatPart(natId: string) {
   const code = STATE;
-  if (drawing || !(await askPhone()) || code !== STATE) return;
+  if (drawing) return;
   await openCustom(natId);
   const x = natEntry(natId, code), steps = x && x.n === data?.precincts.n ? await readHistory(x.id, x.plan) : null;
   if (code !== STATE || drawing || !customNat) return;
@@ -4766,6 +4782,7 @@ function renderEval() {
     msel.value = String(evalSel.margin);
   }
   if (!dr || !optimized) { body.textContent = "Nothing to evaluate."; return; }
+  if (!optimized.plans) { body.textContent = "Loading…"; needOptPlans(() => { if (!$("eval-dialog").hidden) renderEval(); }); return; }
   const res = gerry ? evalGerry(target, evalSel.margin, dr.assign, dr.seats) : evalFair(evalSel.option, dr.assign, dr.seats);
   if (typeof res === "string") { body.textContent = res; return; }
   const names = ["Yours", "Best found", ...(data.enacted[view]?.district ? ["Enacted"] : [])];

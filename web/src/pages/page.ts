@@ -43,6 +43,20 @@ if (DATA_QS) for (const a of doc.querySelectorAll<HTMLAnchorElement>('a[href^=".
   a.setAttribute("href", keep(l) + (h ? `#${h}` : ""));
 }
 if (page === "home") drawHome(doc);
+// pointing at a link to the maps starts loading that page's code (user, 2026-12-27)
+let mapsAhead = false;
+for (const kind of ["pointerover", "touchstart", "focusin"]) document.addEventListener(kind, (e) => {
+  if (mapsAhead || import.meta.env.DEV || !(e.target as Element).closest?.('a[href*="map.html"]')) return;
+  mapsAhead = true;
+  void fetch("./map.html").then((r) => r.text()).then((t) => {
+    for (const f of new Set(t.match(/\.\/assets\/[\w.-]+\.(?:m?js|css)/g) ?? [])) {
+      const l = document.createElement("link");
+      l.rel = "prefetch";
+      l.href = f;
+      document.head.appendChild(l);
+    }
+  }).catch(() => {});
+}, { passive: true });
 doc.insertAdjacentHTML("afterend", `<footer id="site-foot"><a href="./terms.html">Terms of use</a>${EMAIL ? ` · <a href="./contact.html">Contact</a>` : ""}</footer>`);
 void drawCharts(doc);
 if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
