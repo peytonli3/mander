@@ -7,8 +7,8 @@
 - **2026 U.S. Senate and governor races:**
   - Redistricting Data Hub, 2026 general election results: Delaware, Florida, Georgia, Louisiana, Maryland, Mississippi, Montana, Nebraska, New Mexico, North Carolina, South Carolina, Vermont and Wyoming.
   - [OpenElections](https://openelections.net/), precinct results from state and county election offices: Alabama, Kansas, Oklahoma, Pennsylvania and South Dakota.
-  - [Call the Map](https://www.callthemap.com/results), precinct results from state election offices ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)): Arizona, Connecticut, Hawaii, Massachusetts (governor), Minnesota, New Hampshire, Rhode Island and Virginia. Its county totals, some of them from [civicAPI](https://civicapi.org/), fill in four Pennsylvania counties.
-  - State election offices: Idaho, Maine, Massachusetts (Senate), [Tennessee](https://sos.tn.gov/elections/results) and [Wisconsin](https://elections.wi.gov/election-result/november-3-2026-general-election-results).
+  - [Call the Map](https://www.callthemap.com/results), precinct results from state election offices ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)): Arizona, Connecticut, Hawaii, Massachusetts, Minnesota, New Hampshire, Rhode Island and Virginia. Its county totals, some of them from [civicAPI](https://civicapi.org/), fill in four Pennsylvania counties.
+  - State election offices: Idaho, Maine (Senate), [Tennessee](https://sos.tn.gov/elections/results) and [Wisconsin](https://elections.wi.gov/election-result/november-3-2026-general-election-results).
   - Texas: precinct results for 167 of 254 counties, from [OpenElections](https://openelections.net/), [OpenData](https://tryopendata.ai/datasets/opendata/tx-county-precinct-results-2026-general) (Dallas and Tarrant) and [Angelina County](https://www.angelinacounty.net/elections/), on the [Texas Legislative Council's 2026 precincts](https://data.capitol.texas.gov/dataset/precincts) ([CC BY](https://creativecommons.org/licenses/by/4.0/)). The other counties are an approximation: their county totals, from Call the Map, are shared over precincts by 2024 votes. That is about 8% of the state's votes.
   - Votes counted by county or town, such as absentee ballots in some states, are shared over precincts by their 2024 votes.
 - **Statewide totals and electoral votes:** [Federal Election Commission](https://www.fec.gov/introduction-campaign-finance/election-results-and-voting-information/), official 2024 and 2020 results. We also check our own totals against these.
@@ -45,10 +45,6 @@ Most enacted plan maps come from the Census Bureau. Maps redrawn in 2025 and 202
 
 [[chart: plans]]
 
-## Maps by others
-
-The compact maps by Brian Olson at [BDistricting](https://bdistricting.com/2020/) were starting points for some of our searches. They are licensed under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).
-
 ## Software
 
 - **Random maps:** [GerryChain](https://github.com/mggg/GerryChain) and [RustReCom](https://github.com/mggg/frcw.rs), from the MGGG Redistricting Lab. We modified RustReCom for our searches.
@@ -66,6 +62,7 @@ Research:
 - Daryl DeFord, Moon Duchin and Justin Solomon, [Recombination: A Family of Markov Chains for Redistricting](https://mggg.org/ReCom), 2021.
 - Christopher T. Kenny and others, [study of the maps drawn after the 2020 census](https://pubmed.ncbi.nlm.nih.gov/37310996/), *PNAS*, 2023.
 - ALARM Project, [50-State Redistricting Simulations](https://alarm-redist.org/fifty-states/), 2022.
+- Brian Olson, [BDistricting](https://bdistricting.com/2020/), compact district maps for the 2020 census ([CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/)). Some early searches started from these maps.
 - Princeton Gerrymandering Project, [Redistricting Report Card methodology](https://gerrymander.princeton.edu/redistricting-report-card-methodology/).
 - Gregory S. Warrington, [A Comparison of Partisan-Gerrymandering Measures](https://arxiv.org/abs/1805.12572) and [Introduction to the Declination Function for Gerrymanders](https://arxiv.org/abs/1803.04799), 2018.
 - Thomas Ratliff, Stephanie Somersille and Ellen Veomett, [Don't Trust a Single Gerrymandering Metric](https://arxiv.org/abs/2409.17186), 2024.

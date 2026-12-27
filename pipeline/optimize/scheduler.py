@@ -1306,7 +1306,7 @@ def _run(log, args, label):
 
 def bootstrap(code, chamber, minutes, tries, rng, log):
     """A new chamber from start to end: compact, county-following, competitive and proportional base maps
-    (optimize.py --only-base), BDistricting's plan and weighted Voronoi starts (voronoi.py, polished for compactness),
+    (optimize.py --only-base), weighted Voronoi starts (voronoi.py, polished for compactness),
     then scheduler rounds for `minutes` (the first rounds mostly from the party's favorable random plans), a full
     polish of every served map, the population equalizing step, and the national map."""
     web = WEB_ROOT / code
@@ -1315,14 +1315,20 @@ def bootstrap(code, chamber, minutes, tries, rng, log):
         if not _run(log, ["pipeline/optimize/optimize.py", code, chamber, "--only-base", "--fresh"], f"[{code} {chamber}] base maps"):
             return
     warm = os.environ.get("MANDER_NO_WARMUP") != "1"  # (MANDER_NO_WARMUP=1: straight to the rounds, no extra starts)
-    if warm:
-        _run(log, ["pipeline/optimize/bdistricting.py", code, chamber], f"[{code} {chamber}] BDistricting")
     vdir = BUILD_ROOT / code / f"voronoi_{chamber}"
     if warm and _run(log, ["pipeline/optimize/voronoi.py", code, chamber, "16", str(vdir), "120"], f"[{code} {chamber}] Voronoi starts"):
         files = sorted(str(f) for f in vdir.glob("*.json"))
         if files:
             _run(log, ["pipeline/optimize/optimize.py", code, chamber, "--merge", str(web), "--add-plans", *files, "--out", str(web)],
                  f"[{code} {chamber}] compact starts merged")
+    # the base maps leave the gerrymander settings off (optimize.py, "gerrymanders"): on, filled from the maps on file, so the
+    # rounds have settings to search (without this they idled for the whole time limit: Hawaii, 2026-12-27)
+    mf = web / f"optimized_{chamber}.json"
+    m0 = json.loads(mf.read_text())
+    if chamber == "congress" and not m0.get("gerrymanders", True):
+        mf.write_text(json.dumps({**m0, "gerrymanders": True}))
+        _run(log, ["pipeline/optimize/optimize.py", code, chamber, "--merge", str(web), "--out", str(web)],
+             f"[{code} {chamber}] gerrymander settings")
     log(f"[{code} {chamber}] bootstrap: base and compact maps in {(time.time() - t0) / 60:.0f} min; scheduler rounds "
         f"for {minutes:.0f} min")
     end = time.time() + 60 * minutes  # (a cap: the rounds stop earlier once the search has stopped improving)

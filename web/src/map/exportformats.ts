@@ -2,7 +2,7 @@
 export type ExportFormat = "blocks" | "units" | "geojson" | "shapefile" | "kml";
 
 export const EXPORT_FORMATS: [ExportFormat, string][] = [
-  ["blocks", "Block assignment CSV (Dave's Redistricting, Districtr, Maptitude)"],
+  ["blocks", "Block assignment CSV (Dave's Redistricting, Maptitude)"],
   ["geojson", "GeoJSON (district shapes)"],
   ["shapefile", "Shapefile (.zip)"],
   ["kml", "KML (Google Earth)"],

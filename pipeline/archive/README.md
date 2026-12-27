@@ -7,6 +7,7 @@ folders that no longer exist.
 |---|---|
 | `add_bridges.py`, `add_ferries.py` | adding missed bridges and hand-approved ferries to built states (the build does both now) |
 | `ai_seed.py` | first drafts of gerrymanders by a language model |
+| `bdistricting.py` | Brian Olson's compact plans as starting maps (not used since 2026-12-27) |
 | `clip_ocean_post.py` | cutting open ocean out of North Carolina's precincts |
 | `compare_ensembles.py` | checking that two random-map engines agree |
 | `drop_broken_random.py` | removing random maps that relied on links no longer allowed |

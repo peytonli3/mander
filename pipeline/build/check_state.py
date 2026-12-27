@@ -35,7 +35,7 @@ def maps_of(d, n):
         for nm, e in ((f"enacted {ch}", v), *(x[:2] for x in earlier_maps(d.name, ch, v))):
             if e.get("district"):
                 out[nm] = np.array([e["district"]])
-    for f in sorted(d.glob("*.bin.gz")):
+    for f in sorted([*d.glob("ensemble_*.bin.gz"), *d.glob("optimized_*.bin.gz")]):
         out[f.name[:-7].replace("ensemble_", "random ").replace("optimized_", "optimized ")] = \
             np.frombuffer(gzip.open(f).read(), np.uint8).reshape(-1, n)
     return out

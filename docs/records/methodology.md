@@ -661,6 +661,7 @@ setting and compactness level.
 - 2026-12-26 (user): Balance & polish never goes back to the starting drawing by itself, whether it finishes or is stopped:
   the closest map found is kept, and the panel says which limit it misses. Balancing is judged by what all the districts are
   past the limit together (was the worst district alone, so one oversized precinct meant no better map was ever kept).
+- 2026-12-27 (user): searches no longer start from BDistricting's plans; Hawaii's U.S. House maps searched again from scratch.
 - 2026-12-27: enacted districts corrected in 88 units of 11 states. Pieces cut along one map's lines had taken their parent
   precinct's district in the state's other maps (North Carolina's District 12 was in two parts because of one). Every unit now
   has the district most of its residents are in by the official block file, except eight units (3 to 30 people) of
@@ -694,6 +695,19 @@ setting and compactness level.
 - 2026-12-25 (user): Montana's 2026 Senate race shows three candidates (Bodnar, independent; Alme, Republican; Bankhead,
   Democrat). Races with an independent opponent are labeled I instead of D, the swing slider included.
 - 2026-12-25 (user): "Symmetric random map" is now called "Symmetric", since no such map is drawn.
+- 2026-12-27 (user), terms of use: rewritten from lawyer-written texts (Creative Commons BY-NC 4.0, GitHub's CC0 site policies, the
+  Redistricting Data Hub's terms). No map from Mandle may be submitted or proposed for adoption without written permission; Massachusetts
+  law; indemnification.
+- 2026-12-27: `scheduler.py --bootstrap` left the gerrymander settings off for a new U.S. House set, so its rounds had nothing to
+  search (found on Hawaii). It now turns them on after the base maps.
+- 2026-12-27 (user), findings, "How the Republican redraws did in 2026": NC, TX, FL, TN, LA, AL. 2026 House results by district from Call the
+  Map (races.csv, 2026-12-27). Swing per state: mean change in the Democratic two-party share against the 2024 presidential vote over
+  districts with both parties (weighted by 2024 votes), added to every precinct; seats on the 1,000 random maps (median), on the map before
+  the redraw and on the current one (37 by this method, as many as were won). With each precinct shifted by its own district's change instead, the random
+  medians are the same except Tennessee's (3, not 2) and Louisiana's (2, not 1). Section removed the same day at the user's request.
+- 2026-12-27: enacted districts in pieces repaired. 157 real borders wrongly barred on 2026-12-19 were given back (`restore_links.py`), and empty
+  blocks between a district's parts were split off their precincts in 11 states (`finish_state.py`). Districts joined only across water stay as they
+  are (user). Random maps the changes had left in pieces were made whole (`repair_random.py`).
 - 2026-12-25 (user), population density colors: steps by density class (10, 1,000, 10,000 and 100,000 people per square
   mile), so towns, suburbs and cities are told apart; one log scale before. Precinct lines fade out when zoomed out in
   every View-mode precinct map; the Draw tab keeps them.

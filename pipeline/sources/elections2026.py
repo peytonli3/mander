@@ -49,7 +49,8 @@ SOURCE_OF = {**{s: "callthemap" for s in ("AZ", "MN", "VA", "MA", "CT", "NH", "R
              **{s: "openelections" for s in ("AL", "KS", "OK", "SD", "PA", "KY", "SC", "TX")}, "GA": "rdh", "ID": "idaho", "WI": "wisconsin", "TN": "tennessee"}
 MAX_UNPLACED = 0.05  # most of a state's votes that may be in precincts not found, besides those reported countywide (Call the Map's own rule: 95% of votes placed)
 
-APPROXIMATE = {"TX"}  # published over that limit, marked approximate on the page (user, 2026-12-27): 87 counties have no precinct results yet
+APPROXIMATE = {"TX", "SD"}  # marked approximate on the page (user, 2026-12-27): TX, over that limit, 87 counties have no precinct
+                             # results yet; SD, about a fifth of the votes are reported countywide or in precincts not found
 
 
 def squash(s):

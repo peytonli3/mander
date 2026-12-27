@@ -3319,7 +3319,7 @@ function showSave() {
     `<h3 class="mymaps-h">Share</h3><div class="mymaps-tools"><button type="button" data-act="link">Copy link</button><button type="button" data-act="file">Download map file</button></div><input type="text" class="link-out" readonly aria-label="Link" hidden />` +
     `<h3 class="mymaps-h">Export</h3><div class="export-menu">` +
     EXPORT_FORMATS.map(([v, l]) => `<button type="button" data-format="${v}">${esc(l)}</button>`).join("") + `</div>` +
-    `<p class="planline">For noncommercial, nonpartisan use only; not for gerrymandering. Credit Mandle. This map was created using data from the Redistricting Data Hub. <a href="./terms.html" target="_blank" rel="noopener">Terms of use</a></p>`;
+    `<p class="planline">By downloading, you agree to the <a href="./terms.html" target="_blank" rel="noopener">terms of use</a>: noncommercial, nonpartisan use only, and no gerrymandering. Maps may not be submitted or proposed for adoption without written permission. Credit Mandle and the <a href="./sources.html" target="_blank" rel="noopener">data sources</a>.</p>`;
   const body = $("notice-body"), say = (t: string) => { body.querySelector(".mymaps-msg")!.textContent = t; };
   const done = (r: string | false | null, name: string) => {
     if (r === null || code !== STATE) return;
@@ -3683,15 +3683,24 @@ function flushSave(): Promise<void> {
 
 /** A drawing saved in this browser as an assignment of the open state's precincts; null if the precincts changed since. */
 async function savedPlan(j: { n: number; seats: number; plan: string }, seats: number): Promise<Uint16Array | null> {
+  if (j.seats !== seats) return null;
+  return carried(j.n === data.precincts.n || carriable(j.n) ? await decodePlan(j.plan, j.n, j.seats) : null);
+}
+
+/** Drawn before the latest precinct pieces were split off (pieces are numbered in the order they were made). */
+function carriable(was: number): boolean {
   const sp = data.precincts.split_pieces, n = data.precincts.n;
-  // saved before precinct pieces were split off: each piece takes its parent's district
-  const carried = sp && sp.parent.length && j.n === sp.n_before && sp.n_before + sp.parent.length === n;
-  if ((j.n !== n && !carried) || j.seats !== seats) return null;
-  const plan = await decodePlan(j.plan, j.n, j.seats);
-  if (!carried) return plan;
-  const full = new Uint16Array(n);
+  return !!sp && was >= sp.n_before && was < n && sp.n_before + sp.parent.length === n;
+}
+
+/** Such a map on today's precincts: each new piece takes its parent's district. Null if it can't be carried over. */
+function carried(plan: Uint16Array | null): Uint16Array | null {
+  const n = data.precincts.n;
+  if (!plan || plan.length === n) return plan;
+  if (!carriable(plan.length)) return null;
+  const sp = data.precincts.split_pieces!, full = new Uint16Array(n);
   full.set(plan);
-  sp.parent.forEach((par, k) => { full[sp.n_before + k] = plan[par]; });
+  for (let i = plan.length; i < n; i++) full[i] = full[sp.parent[i - sp.n_before]];
   return full;
 }
 
@@ -4113,7 +4122,9 @@ function viewUnsaved(ch: string) {
   showMine(hostFor(ch as View));
 }
 function viewShared(m: SharedMap) {
-  if (m.assign.length !== data.precincts.n) { notice("This map couldn't be opened", "This state's precincts have changed since it was saved."); return; }
+  const assign = carried(m.assign as Uint16Array);
+  if (assign) m = { ...m, assign };
+  if (!assign) { notice("This map couldn't be opened", "This state's precincts have changed since it was saved."); return; }
   shared = m;
   minePick = "shared";
   closeNotice();
