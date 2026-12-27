@@ -44,7 +44,7 @@ In a legislature, what matters most is who holds the majority, and whether it's 
 
 - In 47 of the 89 chambers, the party with fewer votes statewide can win a majority on the 2024 vote. With under 39% of the vote, Democrats could win 20 of the 39 seats in Louisiana's senate. With about 40%, Republicans could win 25 of 49 districts in Washington.
 - These majorities aren't safe. A party with 40 to 45% of the vote typically has about a 50% chance of holding one once we allow for swings. The larger party's own map typically has about a 90% chance.
-- On the 2024 vote, the larger party can draw itself a veto-proof majority in 84 of the 89 chambers. The smaller party can do it in only four: both of North Carolina's, where three-fifths of the seats is enough, and the New Hampshire and Nevada senates. The vote is close in all three states.
+- On the 2024 vote, the larger party can draw itself a veto-proof majority in 82 of the 89 chambers. The smaller party can do it in only three: both of North Carolina's, where three-fifths of the seats is enough, and the New Hampshire senate. The vote is close in both states.
 
 These chances come from our model of how votes swing and aren't forecasts.
 

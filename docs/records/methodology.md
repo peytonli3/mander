@@ -661,6 +661,15 @@ setting and compactness level.
 - 2026-12-26 (user): Balance & polish never goes back to the starting drawing by itself, whether it finishes or is stopped:
   the closest map found is kept, and the panel says which limit it misses. Balancing is judged by what all the districts are
   past the limit together (was the worst district alone, so one oversized precinct meant no better map was ever kept).
+- 2026-12-27: enacted districts corrected in 88 units of 11 states. Pieces cut along one map's lines had taken their parent
+  precinct's district in the state's other maps (North Carolina's District 12 was in two parts because of one). Every unit now
+  has the district most of its residents are in by the official block file, except eight units (3 to 30 people) of
+  Alabama, Florida, New York and Tennessee that touch no part of it. No enacted U.S. House seat count changed.
+  pipeline/build/finish_state.py now reads each piece's own blocks for every map.
+- 2026-12-27 (user): the line with districts credited to each racial group was removed from the state pages; the racial
+  representation gap stays in the metrics table. The creation times of optimized maps are no longer shown.
+- 2026-12-27 (user): the built site cuts map tiles into parts and downloads random maps only when one is shown (their
+  districts' vote shares come in a small file), so it can be hosted free as plain static files.
 - 2026-12-26 (user): the View and Draw tabs became one page. Edit copies the map shown, New starts from a blank or random one,
   Load opens My maps or a file, and Save saves, shares or exports. Exit asks once whether to save a new map; a saved map
   is saved as it is drawn on, with its undo history. A map left by a closed tab can be reopened, and editing another map

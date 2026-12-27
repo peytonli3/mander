@@ -1,9 +1,8 @@
-import { Map as MLMap, NavigationControl, addProtocol, setWorkerUrl } from "maplibre-gl";
+import { Map as MLMap, NavigationControl, setWorkerUrl } from "maplibre-gl";
 import type { AddLayerObject, MapLayerMouseEvent } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
-import { Protocol } from "pmtiles";
-import { EXPORT_FORMATS, type ExportFormat, exportPlan } from "./export";
+import { EXPORT_FORMATS, type ExportFormat } from "./exportformats";
 import "./style.css";
 import { DEM, TIED, DEM_BLUE, DEM_LETTER, IND_GOLD, DEM_WORD, LEGEND_MAX, presShareColorExpression, setOpponent, LEGEND_MIN, NO_DATA, REP, encodeShift, legendGradientCss, marginShift, shareColor, shareColorExpression, thirdValue, swingColorExpression } from "../shared/colors";
 import { type Demographics, type Extra, type ExtraData, type Group, EXTRAS, extraCode, GROUP_LABELS, RURAL_HEX, URBAN_HEX, isPacked, loadExtra, LARGEST_COLORS, LARGEST_ORDER, SELECTABLE, largestCode, demoRow, districtShares, groupColorExpression, groupCount,
@@ -11,14 +10,15 @@ import { type Demographics, type Extra, type ExtraData, type Group, EXTRAS, extr
 import { mapMaker } from "./mapmakers";
 import { LOGO, SITE } from "../shared/brand";
 import { firstVisit, startTour, type TourPage } from "./tour";
+import { tilesUrl } from "../shared/tiles";
 import { DATA_QS, TRIAL, TRIAL_DATA, dataUrl, getJSON, tryJSON, loadState, precinctShares, statewideShare } from "../shared/data";
 import type { ElectionMeta, ElectionVotes, Precincts, StateData } from "../shared/data";
-import { histogramSvg, loadEnsemble, percentileOfPlan, planAssignment, planAtPercentile } from "./ensemble";
+import { histogramSvg, loadEnsemble, loadPlans, percentileOfPlan, planAssignment, planAtPercentile } from "./ensemble";
 import type { Ensemble, EnsembleStats } from "./ensemble";
 import { speedUpFeatureState } from "./faststate";
 import { precinctLineOpacity, COARSE_ZOOM, DEFAULT_NAT, National } from "./national";
 import { type GerryScore, gerryGrade, gerryParty, gerryScore } from "../shared/gerryscore";
-import { type RankRanges, districtOrderSvg, orderPlans, rankRanges } from "./districtorder";
+import { type RankRanges, districtOrderSvg, orderPlans, rangesOf, rankRanges } from "./districtorder";
 import { marginHistogram } from "./marginhist";
 import { type CountyPart, DistrictFocus, type FocusSpec } from "./focus";
 import type { NatSetting, NatYear, SeatRow } from "./national";
@@ -40,8 +40,6 @@ import { CUSTOM, MAX_HOUSE, MAX_SEATS, MAX_TOL, MIN_TOL, type MyMap, type NatMap
 
 // MapLibre 6 loads its worker from a separate module; let Vite serve/bundle it.
 setWorkerUrl(workerUrl);
-const protocol = new Protocol();
-addProtocol("pmtiles", protocol.tile);
 
 let STATE = ""; // code of the built state whose precinct data is loaded ("" = none)
 const SRC = "state";
@@ -543,7 +541,7 @@ const NO_STATE = ["in", ["get", "abbr"], ["literal", []]] as never;
 function addUsLayers() {
   // state shapes: outlines merged from each state's precincts, as map tiles (user, 2026-12-14: neighbors line up with
   // the open state's precincts); the numbers stay in states.geojson (usStates), joined by feature id (FIPS)
-  map.addSource("us", { type: "vector", url: `pmtiles://${dataUrl("US", "states.pmtiles")}`,
+  map.addSource("us", { type: "vector", url: tilesUrl("US", "states.pmtiles"),
     attribution: "States: U.S. Census Bureau · Statewide results: FEC" });
   const firstSymbol = map.getStyle().layers.find((l) => l.type === "symbol")?.id;
   const lit = ["boolean", ["feature-state", "lit"], false];
@@ -1493,13 +1491,16 @@ function wireControls() {
     histSeats.forEach((d, k) => { if (d === seats) ks.push(k); });
     if (!ks.length) return;
     const k = ks[Math.floor(Math.random() * ks.length)];
-    planMode[view] = "ensemble";
-    planPct[view] = percentileOfPlan(ensemble, k);
-    pctSlider.value = String(planPct[view]);
-    refreshPlan(k);
+    needPlans(() => {
+      orderEnsemble();
+      planMode[view] = "ensemble";
+      planPct[view] = percentileOfPlan(ensemble!, k);
+      pctSlider.value = String(planPct[view]);
+      refreshPlan(k);
+    });
   });
   $("random-plan").addEventListener("click", () => {
-    if (!ensemble) return;
+    if (!ensemble?.plans) return;
     const k = Math.floor(Math.random() * ensemble.stats.n_plans);
     planPct[view] = percentileOfPlan(ensemble, k);
     pctSlider.value = String(planPct[view]);
@@ -1582,7 +1583,7 @@ function wireControls() {
 function addLayers() {
   map.addSource(SRC, {
     type: "vector",
-    url: `pmtiles://${dataUrl(STATE, "precincts.pmtiles")}`,
+    url: tilesUrl(STATE, "precincts.pmtiles"),
     promoteId: { precincts: "pid", edges: "eid" }, // feature-state ids (pid 0 needs this; MVT id 0 = no id)
     attribution: "Precincts: The New York Times · Population: U.S. Census Bureau",
   });
@@ -1781,7 +1782,7 @@ function setView(v: View) {
         const p = data.precincts;
         orderPlans(e, data.enacted[v].seats, shares0, Float64Array.from({ length: p.n }, (_, i) => p.dem[i] + p.rep[i]));
         ensemble = e;
-        ensembleOrderFor = { ens: e, key: `${STATE}|${v}|${BASE_ELECTION}` }; // (in 2024 order now)
+        if (e.plans) ensembleOrderFor = { ens: e, key: `${STATE}|${v}|${BASE_ELECTION}` }; // (in 2024 order now)
         refreshPlan();
       })
       .catch((err) => {
@@ -1838,8 +1839,26 @@ function currentAssignment(): ArrayLike<number> | null {
 /** The random maps in slider order for the election shown (user, 2026-12-23; a swing map: its second election, whose
  *  votes the page uses; a population view: the election shown before it). */
 let ensembleOrderFor: { ens: Ensemble; key: string } | null = null;
+/** The random maps themselves, loaded when something needs them (user, 2026-12-27): Random plans, or another election's votes. */
+let plansWait: Ensemble | null = null; // (asked for already)
+function needPlans(then?: () => void) {
+  const e = ensemble, v = view, code = STATE;
+  if (!e || e.plans) { then?.(); return; }
+  if (!then && plansWait === e) return;
+  plansWait = e;
+  loadPlans(e, code).then(() => {
+    if (ensemble !== e || view !== v || STATE !== code) return;
+    const p = data.precincts;
+    orderPlans(e, data.enacted[v].seats, shares0, Float64Array.from({ length: p.n }, (_, i) => p.dem[i] + p.rep[i]));
+    ensembleOrderFor = { ens: e, key: `${STATE}|${v}|${BASE_ELECTION}` };
+    if (then) then(); else refreshPlan();
+  }).catch((err) => {
+    console.error(err);
+    if (ensemble === e && planMode[v] === "ensemble") $("plan-note").textContent = "Could not load the random plans. Try again.";
+  }).finally(() => { if (plansWait === e) plansWait = null; });
+}
 function orderEnsemble() {
-  if (!ensemble) return;
+  if (!ensemble?.plans) return;
   const key = `${STATE}|${view}|${electionId}`;
   if (ensembleOrderFor?.ens === ensemble && ensembleOrderFor.key === key) return;
   const kept = planAtPercentile(ensemble, planPct[view]); // (the same random map stays; the slider moves: user, 2026-12-23)
@@ -1853,7 +1872,8 @@ function orderEnsemble() {
 
 function refreshPlan(forceIndex?: number) {
   focus?.hide();
-  if (!isRaw(view) && ensemble) {
+  if (!isRaw(view) && ensemble && !ensemble.plans && (planMode[view] === "ensemble" || electionId !== BASE_ELECTION)) needPlans();
+  if (!isRaw(view) && ensemble?.plans) {
     orderEnsemble();
     ensembleIndex = forceIndex ?? planAtPercentile(ensemble, planPct[view]);
   } else {
@@ -2092,7 +2112,7 @@ function renderPlanNote() {
     const e = optimized && optIndex >= 0 ? optimized.meta.plans[optIndex] : null;
     note.innerHTML = e ? `Optimized: ${esc(choiceLabel(optChoice[view]))} ${info(`${((x) => x[0].toUpperCase() + x.slice(1))(describeOpt(e))}.`)}` : "Loading optimized plans…";
   } else if (planMode[view] === "ensemble") {
-    note.innerHTML = ensemble
+    note.innerHTML = ensemble && ensembleIndex >= 0
       ? `Random plan (#${ensembleIndex + 1} of ${int(ensemble.stats.n_plans)}) ${info(labels)}`
       : "Loading random plans…";
   } else if (!ch.plan) {
@@ -2214,12 +2234,12 @@ function renderPlanSection() {
     if (a && !undrawn) plans.push(["Your map", withReps(evaluatePlan(ctx, a, ch.seats, shares0), repsTotal()), a]);
   }
   renderSeatHero(ch.seats);
-  renderGroupLine(ch.seats);
   renderMetricsTable(plans);
   if (mode === "mine" && !whole && mineAssignment()) $("placement").insertAdjacentHTML("beforeend", `<p class="planline">Assign every precinct to see the metrics.</p>`);
   updateEvalButton(whole);
-  renderServedNote();  // TEMPORARY (user, 2026-12-21: creation time shown for now; remove when asked)
-  if (!ensemble || !st) {
+  const waits = !!ensemble && !ensemble.plans && electionId !== BASE_ELECTION; // (every random map is recounted)
+  if (waits) needPlans();
+  if (!ensemble || !st || waits) {
     $("ensemble-box").hidden = true;
     $("hist-bottom").hidden = true;
     return;
@@ -2244,7 +2264,7 @@ function renderPlanSection() {
   $("hist").innerHTML = histogramSvg({ ...st, dem_seats: histSeats }, { enacted: enactedE, ...(oldShown ? { before: shownE, beforeLabel: oldShown.label } : { shown: shownE }),
     voteNote: `Two-party vote: ${(vote0 * 100).toFixed(1)}% ${DEM_LETTER} (${(ch.seats * vote0).toFixed(1)} of ${ch.seats} seats)` });
   if (mode === "ensemble") {
-    $("pct-label").textContent = `${ordinal(planPct[view])} · ${DEM_LETTER} ${histSeats[ensembleIndex]} seats`;
+    $("pct-label").textContent = `${ordinal(planPct[view])} · ${DEM_LETTER} ${histSeats[ensembleIndex] ?? "…"} seats`;
     $("pct-info").innerHTML = info(
       `Ordered by ${DEM_WORD} seats, then by how safe they are.`,
       "About the percentile slider");
@@ -2332,48 +2352,6 @@ function renderMetricsTable(plans: PlanRow[]) {
 
 }
 
-/** TEMPORARY (user, 2026-12-21): when the optimized map on screen first went on the site. */
-function renderServedNote() {
-  const el = $("served-note");
-  const e = !drawing && planMode[view] === "optimized" && optimized && optIndex >= 0
-    ? optimized.meta.plans[optIndex] : null;
-  el.hidden = !e?.served_since;
-  if (e?.served_since) {
-    el.textContent = `Created ${new Date(e.served_since).toLocaleString(undefined,
-      { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`;
-  }
-}
-
-/** Majority districts per group and each group's proportional target (states with the proportional racial representation setting;
- *  user, 2026-12-21): for every map shown, enacted and random included. */
-function renderGroupLine(seats: number) {
-  const el = $("group-line");
-  const assign = currentAssignment();
-  const on = !!demo && !!assign && !!optimized?.meta.plans.some((e) => (e.kind as string).startsWith("minority"));
-  el.hidden = !on;
-  if (!on) return;
-  const d = demo!, s = districtShares(d, assign!, seats);
-  let vap = 0;
-  for (const x of d.vap) vap += x;
-  const parts: string[] = [];
-  // credit per district (2026-12-21, as pipeline/optimize/optimize.py minority_counts): each group's share cubed over the sum of cubes
-  const groups = ["hisp", "black", "asian", "native", "pacific", "white"] as Group[];
-  const credit = groups.map(() => 0);
-  for (let k = 1; k <= seats; k++) {
-    const w = groups.map((g) => Math.max(s[g][k] || 0, 0) ** 3);
-    const t = w.reduce((a, b) => a + b, 0);
-    if (t > 0) w.forEach((x, i) => (credit[i] += x / t));
-  }
-  groups.forEach((g, i) => {
-    let tot = 0;
-    for (const x of d[g as "hisp"]) tot += x;
-    const target = (tot / vap) * seats;
-    if (credit[i] >= 0.05 || target >= 0.05)
-      parts.push(`${g === "white" ? "White" : GROUP_LABELS[g]} ${credit[i].toFixed(1)} (target ${target.toFixed(1)})`);
-  });
-  el.innerHTML = `Districts by group: ${parts.join(" · ")} ${info("Each district is split among its groups, with larger groups counting extra. The target is a group's share of adults.", "About districts by group")}`;
-}
-
 /** Big Democratic vs Republican seat numbers for the plan on the map (at the current swing). */
 function renderSeatHero(seats: number) {
   if (!result) {
@@ -2412,11 +2390,13 @@ let rangesTimer = 0;
 function currentRanges(): RankRanges | null {
   clearTimeout(rangesTimer);
   if (!ensemble || (drawing && drawings.get(view)!.count[0] > 0)) return null;
+  if (!ensemble.plans && electionId !== BASE_ELECTION) return null; // (until they are loaded)
   const key = `${STATE}|${view}|${electionId}|${ensemble.stats.n_plans}`;
   if (ranges?.key === key && ranges.swing === swing) return ranges.r;
+  if (!ensemble.plans && ranges?.key !== key) ranges = { key, swing: 0, r: rangesOf(ensemble.sorted!, data.enacted[view].seats) };
   if (ranges?.key === key) {
     const by = swing - ranges.swing, move = (v: number[]) => v.map((x) => Math.min(1, Math.max(0, x + by)));
-    rangesTimer = window.setTimeout(() => { if (mode === "state" && !isRaw(view) && data) { ranges = null; renderSeatHero(data.enacted[view].seats); } }, 200);
+    if (ensemble.plans) rangesTimer = window.setTimeout(() => { if (mode === "state" && !isRaw(view) && data) { ranges = null; renderSeatHero(data.enacted[view].seats); } }, 200);
     return { ...ranges.r, lo: move(ranges.r.lo), mid: move(ranges.r.mid), hi: move(ranges.r.hi) };
   }
   const tp = Float64Array.from({ length: vp.n }, (_, i) => vp.dem[i] + vp.rep[i]);
@@ -3345,7 +3325,7 @@ function showSave() {
     if (!b || !now) return;
     b.disabled = true;
     say("Preparing the file…");
-    void exportPlan({ state: STATE, chamber: now.chamber, label: now.chamber === CUSTOM ? "Custom" : data.enacted[now.chamber].label, seats: now.seats, assign: now.assign, precincts: data.precincts }, b.dataset.format as ExportFormat)
+    void import("./export").then(({ exportPlan }) => exportPlan({ state: STATE, chamber: now.chamber, label: now.chamber === CUSTOM ? "Custom" : data.enacted[now.chamber].label, seats: now.seats, assign: now.assign, precincts: data.precincts }, b.dataset.format as ExportFormat))
       .then(say, (err) => say(`Could not make the file: ${err instanceof Error ? err.message : err}`)).finally(() => { b.disabled = false; });
   });
   $("notice").hidden = false;

@@ -59,10 +59,10 @@ come from `pipeline/site/site_findings.py`. [docs/records/methodology.md](docs/r
 
 ## Building the site
 
-`cd web && npm run build` writes the site to `web/dist` (about 0.8 GB, 2 minutes the first time). `web/scripts/site-data.ts`
+`cd web && npm run build` writes the site to `web/dist` (about 0.8 GB in 7,500 files, 2 minutes the first time). `web/scripts/site-data.ts`
 copies only the files visitors use, compressed, and adds each state's version to its files' addresses, so a host can let
-browsers keep everything under `data/` for good. The host must support range requests (for the `.pmtiles` map tiles); three
-of those files are over 25 MB (California, Texas, Alaska). `web/public/data-trial`, a link to `data/trial` made for trial
+browsers keep everything under `data/` for good. Map tiles (`.pmtiles`) are cut into 128 KB parts (`web/src/shared/tiles.ts`),
+so any static host works: no range requests needed and no file is over 25 MB. `web/public/data-trial`, a link to `data/trial` made for trial
 work, is left out.
 
 ## Data pipeline
@@ -175,7 +175,10 @@ npm run dev      # http://localhost:5173/  (or ?state=NC)
 npm run build    # static site in web/dist/ (relative paths; host anywhere)
 ```
 
-Needs Node.js (developed with v26 LTS). The host must support HTTP range requests (for `.pmtiles`).
+Needs Node.js (developed with v26 LTS).
+
+To publish on Cloudflare: `SITE_URL=https://<address> npm run build`, then `npx wrangler deploy` (`web/wrangler.jsonc`). Only static
+files are sent, which are free with no limit on visits; `web/public/_headers` sets how long browsers keep them.
 
 ## Data and licenses
 

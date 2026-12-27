@@ -3,13 +3,17 @@
 // compresses them. Random and optimized maps are stored with the precincts in order of place (a Hilbert curve; order.bin.gz
 // holds the order), which halves them. Each state gets a version, added to its files' addresses, so browsers can
 // keep files for good and still see new data at once.
+// Map tiles are cut into parts (TILE_PART), and each set of random maps gets its districts' shares in a file of their own, so
+// the maps themselves are only downloaded when one is shown (user, 2026-12-27; free hosting, faster pages).
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { gunzipSync, gzip } from "node:zlib";
 
-const FORMAT = "2"; // (change it when the stored form below changes)
+const FORMAT = "3"; // (change it when the stored form below changes)
+/** Bytes in each part of a tile file (src/shared/tiles.ts). */
+export const TILE_PART = 128 * 1024;
 const zip = promisify(gzip);
 const STATE_FILES = /^(precincts|enacted|graph|water_edges|lake_borders|links|piece_land_edges|crossings|centroids|demographics|census_extra|elections|election_\w+|representative_congress|optimized_[a-z]+|ensemble_[a-z]+_stats)\.json$|^(optimized|ensemble)_[a-z]+\.bin\.gz$|^precincts\.pmtiles$|^shapes\.topo\.json\.gz$|^blocks\.csv\.gz$|^blockpop\.bin\.gz$/;
 const US_FILES = /^(states\.geojson|states_extra\.json|findings\.json|sources\.json|states\.pmtiles)$/;
@@ -59,6 +63,20 @@ function placeOrder(pts: ([number, number] | null)[]): Uint16Array {
   return Uint16Array.from(Array.from(pts, (_, i) => i).sort((a, b) => key[a] - key[b] || a - b));
 }
 
+/** Each random map's Democratic shares by district in 2024, in order, as 1 + share x 65534 (0: a district without votes). */
+function sortedShares(plans: Uint8Array | Uint16Array, n: number, seats: number, dem: number[], rep: number[]): Uint16Array {
+  const N = plans.length / n, out = new Uint16Array(N * seats), s = new Float64Array(seats);
+  const d = new Float64Array(seats + 1), t = new Float64Array(seats + 1);
+  for (let k = 0; k < N; k++) {
+    d.fill(0); t.fill(0);
+    for (let i = 0; i < n; i++) { const x = plans[k * n + i]; d[x] += dem[i]; t[x] += dem[i] + rep[i]; }
+    let ok = true;
+    for (let x = 1; x <= seats; x++) { if (!(t[x] > 0)) ok = false; s[x - 1] = d[x] / t[x]; }
+    if (ok) s.sort().forEach((v, r) => (out[k * seats + r] = 1 + Math.round(v * 65534)));
+  }
+  return out;
+}
+
 export async function writeSiteData(root: string, out: string, cache: string): Promise<void> {
   mkdirSync(cache, { recursive: true });
   let raw = 0, sent = 0, count = 0;
@@ -74,6 +92,7 @@ export async function writeSiteData(root: string, out: string, cache: string): P
   };
   for (const [st, files] of listFiles(root)) {
     const dir = join(root, st);
+    const votes = st === "US" ? null : JSON.parse(readFileSync(join(dir, "precincts.json"), "utf8")) as { dem: number[]; rep: number[] };
     const order = st === "US" ? null : placeOrder(JSON.parse(readFileSync(join(dir, "centroids.json"), "utf8")));
     if (order) {
       put(join(out, st, "order.bin.gz"), await packed(new Uint8Array(order.buffer)));
@@ -89,19 +108,23 @@ export async function writeSiteData(root: string, out: string, cache: string): P
         put(`${to}.gz`, await packed(b));
       } else if (/^(optimized|ensemble)_.*\.bin\.gz$/.test(f)) {
         const b = gunzipSync(readFileSync(src)), n = order!.length;
-        const meta = JSON.parse(readFileSync(src.replace(".bin.gz", f.startsWith("ensemble") ? "_stats.json" : ".json"), "utf8")) as { dtype: string; n_precincts: number };
+        const meta = JSON.parse(readFileSync(src.replace(".bin.gz", f.startsWith("ensemble") ? "_stats.json" : ".json"), "utf8")) as { dtype: string; n_precincts: number; seats: number };
         const w = meta.dtype === "uint16" ? 2 : 1, plans = b.length / (n * w);
         if (meta.n_precincts !== n || !Number.isInteger(plans)) throw new Error(`${st}/${f}: ${b.length} bytes don't fit ${n} precincts`);
         const v = w === 2 ? new Uint16Array(b.buffer, b.byteOffset, b.length / 2) : b;
         const o = w === 2 ? new Uint16Array(v.length) : new Uint8Array(v.length);
         for (let k = 0; k < plans; k++) for (let j = 0; j < n; j++) o[k * n + j] = v[k * n + order![j]];
         raw += readFileSync(src).length;
+        if (f.startsWith("ensemble")) {
+          const q = sortedShares(v, n, meta.seats, votes!.dem, votes!.rep);
+          put(to.replace(".bin.gz", "_shares.bin.gz"), await packed(new Uint8Array(q.buffer)));
+        }
         put(to, await packed(new Uint8Array(o.buffer, o.byteOffset, o.byteLength)));
       } else {
-        mkdirSync(dirname(to), { recursive: true });
-        copyFileSync(src, to);
-        const size = readFileSync(src).length;
-        raw += size; sent += size; count++;
+        const b = readFileSync(src);
+        raw += b.length;
+        if (f.endsWith(".pmtiles")) for (let k = 0; k * TILE_PART < b.length; k++) put(`${to}.${k}`, b.subarray(k * TILE_PART, (k + 1) * TILE_PART));
+        else put(to, b);
       }
     };
     for (let i = 0; i < files.length; i += 4) await Promise.all(files.slice(i, i + 4).map(one));

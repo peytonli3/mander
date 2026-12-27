@@ -375,10 +375,23 @@ def joins(S, g, h, u, v, hidden):
     return ln >= MIN_SHARED and not (cf and ln < min(cf * min(shapely.length(g), shapely.length(h)), st.get("corner_max_m", 200.0)))
 
 
+def own_districts(S, plans, units):
+    """New units with residents: the district most of their own residents are in, in every map that doesn't have them yet
+    (plans: (district of each block, {unit: district}))."""
+    for x in units:
+        mine = np.flatnonzero((S.unit == x) & (S.pop > 0))
+        for block, dist in plans:
+            in_ = mine[np.asarray(block)[mine] > 0]
+            if x not in dist and len(in_):
+                dist[x] = int(np.bincount(np.asarray(block)[in_], S.pop[in_]).argmax())
+
+
 def join_enacted(S, plans, say):
     """Step 5 (see the top). plans: {name: (district of each block (-1: none), {unit: district})}, the second one complete for
     the units there are and extended here. Returns (units cut, empty units given to the district, districts still in pieces)."""
     cut, given, left = 0, 0, []
+    # (2026-12-27; new units took their parent's district, which left North Carolina's District 12 in two parts)
+    own_districts(S, plans.values(), range(S.n0, len(S.geom)))
     for name, (bd, dist) in plans.items():
         tried = set()
         while True:
@@ -837,6 +850,7 @@ def main(code, d, arch=None, subs=None, before=None, plan=None, other=None):
             (d / f).write_text(json.dumps(v, separators=(",", ":")))
     (d / "water_cross.json").unlink(missing_ok=True)  # (which links cross: found again for the new numbers)
     # ---- maps
+    own_districts(S, maps.values(), range(n0, n))
     for dist in (v for _, v in maps.values()):
         for x in range(n0, n):
             dist.setdefault(x, dist[par[x - n0]])

@@ -31,8 +31,8 @@ function sortedShares(ens: Ensemble, seats: number, shares: Float64Array, tp: Fl
  *  map, its second election).
  *  pipeline/ensembles/representative.py picks the 50th percentile by the same rule. */
 export function orderPlans(ens: Ensemble, seats: number, shares: Float64Array, tp: Float64Array, setGerry = true): void {
-  const N = ens.stats.n_plans, all = sortedShares(ens, seats, shares, tp);
-  if (setGerry) {  // (the gerrymander score's baseline: the 2024 votes only)
+  const N = ens.stats.n_plans, all = ens.plans ? sortedShares(ens, seats, shares, tp) : ens.sorted!; // (not loaded yet: 2024)
+  if (setGerry && !ens.gerry) {  // (the gerrymander score's baseline: the 2024 votes only)
     let dv = 0, tv = 0;
     for (let i = 0; i < tp.length; i++) if (tp[i] > 0) { dv += shares[i] * tp[i]; tv += tp[i]; }
     ens.gerry = gerryBase(all, seats, dv / tv);
@@ -61,7 +61,12 @@ export interface RankRanges { lo: number[]; mid: number[]; hi: number[]; plans: 
 
 /** shares: each precinct's two-party Democratic share (NaN: no votes); tp: its two-party votes. */
 export function rankRanges(ens: Ensemble, seats: number, shares: Float64Array, tp: Float64Array): RankRanges {
-  const N = ens.stats.n_plans, rows = sortedShares(ens, seats, shares, tp), all = new Float64Array(seats * N);
+  return rangesOf(sortedShares(ens, seats, shares, tp), seats);
+}
+
+/** The same from each random map's shares in order, `seats` at a time. */
+export function rangesOf(rows: Float64Array, seats: number): RankRanges {
+  const N = rows.length / seats, all = new Float64Array(seats * N);
   let m = 0; // plans counted (one with a district without votes is left out)
   for (let k = 0; k < N; k++) {
     if (Number.isNaN(rows[k * seats])) continue;

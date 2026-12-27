@@ -2,6 +2,7 @@
 // one universal setting (enacted, or an optimized kind with party, margin, compactness level and county mode).
 import type { Map as MLMap, AddLayerObject } from "maplibre-gl";
 import { BUILT, dataUrl, getJSON, swingShares } from "../shared/data";
+import { tilesUrl } from "../shared/tiles";
 import { encodeShift, marginShift, shareColorExpression, swingColorExpression } from "../shared/colors";
 import { type Demographics, type Group, EXTRAS, LARGEST_ORDER, demoRow, loadExtra, groupColorExpression, groupCount, groupShare, largestCode, loadDemographics } from "./demographics";
 import { findPlans, floorLevels, forgetOptimized, loadOptimized, optAssignment } from "./optimized";
@@ -233,7 +234,7 @@ export class National {
   private addLayers(abbr: string) {
     const src = `nat-${abbr}`;
     if (this.map.getSource(src)) return;
-    this.map.addSource(src, { type: "vector", url: `pmtiles://${dataUrl(abbr, "precincts.pmtiles")}`,
+    this.map.addSource(src, { type: "vector", url: tilesUrl(abbr, "precincts.pmtiles"),
       promoteId: { precincts: "pid", edges: "eid" } });
     const firstSymbol = this.map.getStyle().layers.find((l) => l.type === "symbol")?.id;
     const layers: AddLayerObject[] = [

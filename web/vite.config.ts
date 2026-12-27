@@ -2,10 +2,50 @@ import { cpSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
-import { dataVersions, writeSiteData } from "./scripts/site-data.ts";
+import { TILE_PART, dataVersions, writeSiteData } from "./scripts/site-data.ts";
 
 const WEB = dirname(fileURLToPath(import.meta.url)), ROOT = resolve(WEB, "..");
 const DATA = resolve(WEB, "public/data");
+
+// The site's address, for link previews, which need full addresses: SITE_URL=https://example.org npm run build
+const SITE_URL = process.env.SITE_URL?.replace(/\/*$/, "/") ?? "";
+/** Each page's description, for search results and link previews. */
+const PAGES: Record<string, string> = {
+  index: "Explore current, random, gerrymandered and fair district maps for the US House and state legislatures, and draw your own.",
+  map: "Current, random, gerrymandered and fair district maps for every state, with tools to draw your own.",
+  findings: "How many seats each party could win by drawing every map, and which rules limit gerrymandering.",
+  detecting: "How people test whether a map is a gerrymander, and ways to draw a fair one.",
+  methodology: "How every map is scored, and how the random, gerrymandered and fair maps were made.",
+  sources: "Credits and data sources for the maps, election results and population data.",
+  terms: "Terms of use for the maps, data and tools.",
+  contact: "How to get in touch.",
+  404: "Page not found.",
+};
+
+/** The icon, description and link preview tags of every page. */
+function pageTags(): Plugin {
+  return {
+    name: "mander-page-tags",
+    transformIndexHtml(html, ctx) {
+      const page = ctx.path.replace(/^.*\//, "").replace(/\.html$/, "") || "index";
+      const title = /<title>(.*?)<\/title>/.exec(html)![1], about = PAGES[page];
+      const at = page === "404" ? "/" : "./"; // (404.html is shown at any address)
+      const meta = (key: string, k: string, content: string) => ({ tag: "meta", attrs: { [key]: k, content }, injectTo: "head" as const });
+      return [
+        { tag: "link", attrs: { rel: "icon", type: "image/svg+xml", href: `${at}icon.svg` }, injectTo: "head" },
+        { tag: "link", attrs: { rel: "apple-touch-icon", href: `${at}icon-180.png` }, injectTo: "head" },
+        ...(page === "404" ? [meta("name", "robots", "noindex")] : [
+          meta("name", "description", about),
+          meta("property", "og:title", title), meta("property", "og:description", about), meta("property", "og:type", "website"),
+          meta("property", "og:image", `${SITE_URL || "./"}preview.png`),
+          meta("property", "og:image:width", "1200"), meta("property", "og:image:height", "630"),
+          ...(SITE_URL ? [meta("property", "og:url", SITE_URL + (page === "index" ? "" : page))] : []),
+          meta("name", "twitter:card", "summary_large_image"),
+        ]),
+      ];
+    },
+  };
+}
 
 /** The built site's data: only what visitors use, compressed (scripts/site-data.ts). */
 function siteData(): Plugin {
@@ -15,7 +55,7 @@ function siteData(): Plugin {
     apply: "build",
     configResolved(c) { out = resolve(c.root, c.build.outDir); },
     async closeBundle() {
-      cpSync(resolve(WEB, "public/home"), resolve(out, "home"), { recursive: true });
+      for (const f of ["home", "icon.svg", "icon-180.png", "preview.png", "_headers"]) cpSync(resolve(WEB, "public", f), resolve(out, f), { recursive: true });
       await writeSiteData(DATA, resolve(out, "data"), resolve(WEB, "node_modules/.cache/mander-data"));
     },
   };
@@ -24,13 +64,13 @@ function siteData(): Plugin {
 // Relative base so the built site works from any static host path.
 export default defineConfig(({ command }) => ({
   base: "./",
-  plugins: [siteData()],
-  define: { __DATA_V__: JSON.stringify(command === "build" ? dataVersions(DATA) : null) },
+  plugins: [pageTags(), siteData()],
+  define: { __TILE_PART__: TILE_PART, __DATA_V__: JSON.stringify(command === "build" ? dataVersions(DATA) : null) },
   server: { fs: { allow: [ROOT] } }, // the text pages read docs/pages/*.md
   build: {
     copyPublicDir: false, // (siteData copies what is needed)
     chunkSizeWarningLimit: 1500, // (the map library)
-    rollupOptions: { input: Object.fromEntries(["index", "map", "findings", "detecting", "methodology", "sources", "terms"]
+    rollupOptions: { input: Object.fromEntries(Object.keys(PAGES)
       .map((p) => [p, resolve(WEB, `${p}.html`)])) },
   },
 }));

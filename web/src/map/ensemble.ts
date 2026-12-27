@@ -1,5 +1,5 @@
 // Random-plan ensembles: loading, ordering, and the seats histogram.
-import { dataUrl, getPlans, tryJSON } from "../shared/data";
+import { BUILT, dataUrl, getBytes, getPlans, tryJSON } from "../shared/data";
 import type { GerryBase } from "../shared/gerryscore";
 
 export interface EnsembleStats {
@@ -30,7 +30,8 @@ export interface EnsembleStats {
 
 export interface Ensemble {
   stats: EnsembleStats;
-  plans: Uint8Array | Uint16Array; // plan-major, n_plans x n_precincts
+  plans: Uint8Array | Uint16Array | null; // plan-major, n_plans x n_precincts; null until loadPlans
+  sorted?: Float64Array; // each plan's Democratic shares by district in 2024, in order (`seats` at a time; NaN: a district without votes)
   order: Int32Array; // plan indices, fewest Democratic seats first (districtorder.ts orderPlans)
   rank: Int32Array; // inverse of order
   gerry?: GerryBase | null; // what the gerrymander score measures against (gerryscore.ts)
@@ -47,18 +48,44 @@ export function loadEnsemble(code: string, chamber: string): Promise<Ensemble | 
 async function fetchEnsemble(code: string, chamber: string): Promise<Ensemble | null> {
   const stats = await tryJSON<EnsembleStats>(dataUrl(code, `ensemble_${chamber}_stats.json`));
   if (!stats) return null;
-  const plans = await getPlans(code, `ensemble_${chamber}.bin.gz`, stats.dtype, stats.n_precincts);
+  const order = Int32Array.from({ length: stats.n_plans }, (_, i) => i);
+  // the built site has the districts' shares apart (scripts/site-data.ts), enough for everything but showing a random map
+  const s = BUILT ? await getBytes(dataUrl(code, `ensemble_${chamber}_shares.bin.gz`)) : null;
+  if (s && s.length === 2 * stats.n_plans * stats.seats) {
+    const q = new Uint16Array(s.buffer, s.byteOffset, s.length / 2);
+    return { stats, plans: null, sorted: Float64Array.from(q, (x) => (x ? (x - 1) / 65534 : NaN)), order, rank: order.slice() };
+  }
+  const plans = await fetchPlans(code, stats);
+  return plans && { stats, plans, order, rank: order.slice() }; // (put in order by districtorder.ts orderPlans, with the votes)
+}
+
+async function fetchPlans(code: string, stats: EnsembleStats): Promise<Uint8Array | Uint16Array | null> {
+  const chamber = stats.chamber, plans = await getPlans(code, `ensemble_${chamber}.bin.gz`, stats.dtype, stats.n_precincts);
   if (!plans) return null;
   if (plans.length !== stats.n_plans * stats.n_precincts) {
     throw new Error(`ensemble_${chamber}: expected ${stats.n_plans}x${stats.n_precincts} values, got ${plans.length}`);
   }
-  const order = Int32Array.from({ length: stats.n_plans }, (_, i) => i);
-  return { stats, plans, order, rank: order.slice() }; // (put in order by districtorder.ts orderPlans, with the votes)
+  return plans;
+}
+
+const loading = new WeakMap<Ensemble, Promise<void>>();
+/** Loads the maps of an ensemble that has only its numbers. */
+export function loadPlans(e: Ensemble, code: string): Promise<void> {
+  if (e.plans) return Promise.resolve();
+  if (!loading.has(e)) {
+    const p = fetchPlans(code, e.stats).then((x) => {
+      if (!x) throw new Error(`${code}: random maps not found`);
+      e.plans = x;
+    });
+    loading.set(e, p);
+    p.catch(() => loading.delete(e));
+  }
+  return loading.get(e)!;
 }
 
 export function planAssignment(e: Ensemble, k: number): Uint8Array | Uint16Array {
   const n = e.stats.n_precincts;
-  return e.plans.subarray(k * n, (k + 1) * n);
+  return e.plans!.subarray(k * n, (k + 1) * n);
 }
 
 /** Plan index shown at a percentile (0–100) of the order. */

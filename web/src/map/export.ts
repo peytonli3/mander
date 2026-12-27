@@ -5,6 +5,7 @@
 import { merge } from "topojson-client";
 import type { Topology, GeometryCollection } from "topojson-specification";
 import { dataUrl, getBytes, type Precincts } from "../shared/data";
+import type { ExportFormat } from "./exportformats";
 
 /** Carried in every file that has room for it (user, 2026-12-17). Block and precinct CSVs have none: a note line would
  *  break imports into other programs, so the export dialog shows the terms instead. */
@@ -17,16 +18,6 @@ export function termsNote(): string {
     "This map was created using data from the Redistricting Data Hub. Precinct boundaries: The New York Times " +
     "(NYT Computational Use of Data Agreement, Non-Commercial).";
 }
-
-export type ExportFormat = "blocks" | "units" | "geojson" | "shapefile" | "kml";
-
-export const EXPORT_FORMATS: [ExportFormat, string][] = [
-  ["blocks", "Block assignment CSV (Dave's Redistricting, Districtr, Maptitude)"],
-  ["geojson", "GeoJSON (district shapes)"],
-  ["shapefile", "Shapefile (.zip)"],
-  ["kml", "KML (Google Earth)"],
-  ["units", "Precinct CSV (spreadsheets)"],
-];
 
 async function gzFile(url: string): Promise<Uint8Array> {
   const b = await getBytes(url);
