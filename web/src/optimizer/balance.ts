@@ -9,6 +9,7 @@
 //   Once what is left is a few precincts' worth, single precincts are moved or swapped between the most uneven neighbors.
 
 import { seatShare } from "../shared/members";
+import { seatSafety } from "../shared/metrics";
 
 export interface Units {
   n: number;
@@ -37,8 +38,15 @@ const safest = (share: (d: number) => number, m: Int32Array, wins: number): Int3
   return out;
 };
 
-/** Seats to keep while evening out: at least `wins` where `own` votes pass `thr` of own + other. */
-export interface Keep { own: Float64Array; other: Float64Array; thr: number; wins: number }
+/** Seats to keep while evening out: at least `wins` where `own` votes pass `thr` of own + other. `aim`: the party's share of each
+ *  district as drawn, where it leads (0: it doesn't), whose safety is given up last (user, 2026-12-29: a district at D+9.5 with
+ *  the margin at +10 was not protected at all). */
+export interface Keep { own: Float64Array; other: Float64Array; thr: number; wins: number; aim: Float64Array }
+
+/** The safety of a district's seats (the site's: margin / (margin + 10 points)), from a tie, or from the line of In reach. */
+const worth = (share: number, m: number, thr: number) => { let s = 0; for (let j = 1; j <= m; j++) s += seatSafety(seatShare(share, j, m) + 0.5 - Math.min(thr, 0.5)); return s; };
+/** How much of that a district has lost since it was drawn. */
+const lost = (keep: Keep, d: number, share: number, m: number) => (keep.aim[d] ? Math.max(0, worth(keep.aim[d], m, keep.thr) - worth(share, m, keep.thr)) : 0);
 
 export const worstDev = (a: ArrayLike<number>, pop: ArrayLike<number>, seats: number, mem?: Int32Array) => {
   const P = new Float64Array(seats + 1);
@@ -170,7 +178,9 @@ export function evenOut(U: Units, from: Int32Array, seats: number, tol: number, 
   let best = Int32Array.from(a), bestDev = dev();
   // the seats to keep: the ones won most safely
   const kept = new Uint8Array(seats + 1);
-  if (keep) safest((d) => W[d] / (W[d] + L[d] || 1), mem, keep.wins).forEach((g, d) => { kept[d] = g ? 1 : 0; });
+  if (keep) safest((d) => W[d] / (W[d] + L[d] || 1), mem, keep.wins).forEach((g, d) => { kept[d] = g || keep.aim[d] ? 1 : 0; });
+  /** How much a district needs the party's voters: not at all, or 1, and 2 while it is less safe than drawn. */
+  const need = (d: number) => (!kept[d] ? 0 : lost(keep!, d, W[d] / (W[d] + L[d] || 1), mem[d]) > 0 ? 2 : 1);
   const note = () => { const w = dev(); if (w < bestDev && (!keep || !strict || wins() >= keep.wins)) { bestDev = w; best = Int32Array.from(a); } };
   const over = () => performance.now() >= until || stop();
 
@@ -224,7 +234,7 @@ export function evenOut(U: Units, from: Int32Array, seats: number, tol: number, 
     const touches = (u: number) => { for (let k = start[u]; k < start[u + 1]; k++) if ((overWater ? usable[k] : land[k]) && a[nbr[k]] === j) return true; return false; };
     const front = new Set<number>();
     for (const u of members[i]) if (touches(u)) front.add(u);
-    const lean = kept[j] - kept[i]; // (from a seat to keep: the other party's voters first)
+    const lean = keep ? need(j) - need(i) : 0; // (from a seat to keep: the other party's voters first)
     const value = (u: number) => {
       let toI = 0, toJ = 0, all = 0, cI = 0, cJ = 0;
       for (let k = start[u]; k < start[u + 1]; k++) {
@@ -356,9 +366,11 @@ export function evenOut(U: Units, from: Int32Array, seats: number, tol: number, 
 }
 
 /** Win back seats at even population: border precincts are traded (simulated annealing) until `keep.wins` districts pass the
- *  line and every district is within `tol`; null if that doesn't come by `until`. */
+ *  line and every district is within `tol`; null if that doesn't come by `until`.
+ *  settle: from a map that has both already, win back the safety the party's districts lost (`lost`), keeping both at every
+ *  step; ends when nothing is left to win back, or after a third of the time without a better map. */
 export function winBack(U: Units, from: Int32Array, seats: number, tol: number, rand: () => number, until: number, keep: Keep,
-  stop: () => boolean = () => false): Int32Array | null {
+  stop: () => boolean = () => false, settle = false): Int32Array | null {
   const { n, start, nbr, elen, usable, land, pop } = U;
   const a = Int32Array.from(from), W = new Float64Array(seats + 1), L = new Float64Array(seats + 1);
   let tot = 0;
@@ -375,7 +387,11 @@ export function winBack(U: Units, from: Int32Array, seats: number, tol: number, 
   };
   const popCost = (p: number) => { const x = Math.max(0, Math.abs(p / ideal - 1) / tol - 0.85); return 4 * x * x + 2 * x; };
   // (1 point of vote share short costs 2 per rep, as a precinct moves a larger district's share less; the aim is a hair past the line, so no seat is left exactly on it)
-  const seatCost = (d: number, w: number, l: number) => (goal[d] ? 200 * mem[d] * Math.max(0, goal[d] + 0.001 - share(w, l)) : 0);
+  // (safety lost: 40 for all of a seat's, so that a point of share costs the same 2 for a seat won by 10)
+  const seatCost = (d: number, w: number, l: number) => (goal[d] ? 200 * mem[d] * Math.max(0, goal[d] + 0.001 - share(w, l)) : 0) + 40 * lost(keep, d, share(w, l), mem[d]);
+  const lostAll = () => { let s = 0; for (let d = 1; d <= seats; d++) s += lost(keep, d, share(W[d], L[d]), mem[d]); return s; };
+  const past = (d: number, w: number, l: number) => seatsPast(share(w, l), mem[d], keep.thr);
+  const inside = (p: number) => Math.abs(p / ideal - 1) <= tol;
   const done = () => {
     let w = 0;
     for (let d = 1; d <= seats; d++) { if (Math.abs(P[d] / ideal - 1) > tol) return false; w += seatsPast(share(W[d], L[d]), mem[d], keep.thr); }
@@ -396,14 +412,20 @@ export function winBack(U: Units, from: Int32Array, seats: number, tol: number, 
     }
     return false;
   };
-  const t0 = performance.now(), hot = 1.5, cold = 0.03;
+  const t0 = performance.now(), hot = settle ? 0.3 : 1.5, cold = 0.03;
+  let best: Int32Array | null = null, bestLost = Infinity, bestAt = t0;
   let T = hot;
   for (let it = 0; ; it++) {
     if (it % 512 === 0) {
       const now = performance.now();
-      if (now >= until || stop()) return null;
+      if (settle) {
+        const x = lostAll();
+        if (x < bestLost - 1e-4) { bestLost = x; best = Int32Array.from(a); bestAt = now; }
+        if (bestLost < 1e-3 || now - bestAt > (until - t0) / 3) return best;
+      }
+      if (now >= until || stop()) return best;
       T = hot * (cold / hot) ** ((now - t0) / (until - t0));
-      if (done()) return a;
+      if (!settle && done()) return a;
       if (it % 8192 === 0) pick();
     }
     const u = Math.floor(rand() * n), g = start[u + 1] - start[u];
@@ -411,6 +433,7 @@ export function winBack(U: Units, from: Int32Array, seats: number, tol: number, 
     const k0 = start[u] + Math.floor(rand() * g), i = a[u], j = a[nbr[k0]];
     if (i === j || !land[k0]) continue;
     const p = pop[u], w = keep.own[u], l = keep.other[u];
+    if (settle && (!inside(P[i] - p) || !inside(P[j] + p) || past(i, W[i] - w, L[i] - l) + past(j, W[j] + w, L[j] + l) < past(i, W[i], L[i]) + past(j, W[j], L[j]))) continue;
     let dE = popCost(P[i] - p) + popCost(P[j] + p) - popCost(P[i]) - popCost(P[j]) +
       seatCost(i, W[i] - w, L[i] - l) + seatCost(j, W[j] + w, L[j] + l) - seatCost(i, W[i], L[i]) - seatCost(j, W[j], L[j]);
     if (per[u] > 0) { let x = 0; for (let k = start[u]; k < start[u + 1]; k++) x += a[nbr[k]] === i ? elen[k] : a[nbr[k]] === j ? -elen[k] : 0; dE += (0.12 * x) / per[u]; }

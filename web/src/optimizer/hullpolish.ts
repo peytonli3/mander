@@ -27,6 +27,7 @@ export interface HullInput {
   floor: number; // compactness level (harmonic mean of the districts' PP; 0 = none)
   tidy: { safety: number; pp_mean: number; pp_cap: number; pp_zero?: number };
   protect: boolean; // keep every seat the party wins now (false: Unbiased)
+  hold?: Float64Array; // shares not to go under while the district is short of that line (the shape stage: as drawn; 0 = none)
   margin: number; // the setting's line above 50% (seats past it are kept past it too)
   rand: () => number;
   kicks: number; // shake-ups in a row without a better map before it ends (0: none)
@@ -76,6 +77,7 @@ export function hullPolish(I: HullInput, a0: Int32Array, until: number, stop: ()
         const hi = 0.5 + Math.max(I.margin, 0), lo = 0.5 + Math.min(I.margin, 0); // (the highest line the seat is past)
         thr[d] = t > hi ? hi + 2e-5 : t > 0.5 ? 0.5 + 2e-5 : t > lo ? lo + 2e-5 : 0;
         if (thr[d]) thr[d] -= line[d];
+        if (I.hold && t > lo && t <= hi) thr[d] = Math.max(thr[d], Math.min(I.hold[d], s)); // (user, 2026-12-29)
       }
     }
     // the ranking's safety term: margin / (margin + 10 points), averaged over won seats (summed here, weight / won);

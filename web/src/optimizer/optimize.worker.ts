@@ -112,6 +112,14 @@ function run(I: OptInput) {
       }
     }
   }
+  // the party's share of each district it leads, as given (In reach: of each in reach): balance.ts and the shape stage give
+  // it up last, also under the margin (user, 2026-12-29)
+  const aim = new Float64Array(seats + 1);
+  if (I.keepSeats && !I.unbiased) {
+    const own = I.target === "dem" ? I.dem : I.rep, W = new Float64Array(seats + 1), V = new Float64Array(seats + 1);
+    for (let i = 0; i < n; i++) if (a[i] > 0) { W[a[i]] += own[i]; V[a[i]] += I.dem[i] + I.rep[i]; }
+    for (let d = 1; d <= seats; d++) if (V[d] > 0 && seatShare(W[d] / V[d], 1, mem[d]) > 0.5 + Math.min(I.margin, 0)) aim[d] = W[d] / V[d];
+  }
   const totalPop = pop.reduce((x, y) => x + y, 0);
   const ideal = totalPop / reps; // (one rep's)
   const base = Float64Array.from(mem, (m) => (m > 1 ? -(m - 1) * ideal : 0));
@@ -124,7 +132,12 @@ function run(I: OptInput) {
   const recount = () => { dPop.set(base); for (let i = 0; i < n; i++) dPop[a[i]] += pop[i]; };
   const units: Units = { n, start, nbr, elen, usable, land: landE, pop, county: I.county, xy: I.xy, mem };
   const filled = fillEmpty(units, a, seats, rand); // (districts not drawn yet)
-  // unassigned -> the neighboring district with the least population (breadth-first from assigned land)
+  // unassigned -> the neighboring district with the least population (breadth-first from assigned land), a district the party
+  // leads counting as fuller by the precinct's margin for the other party, and emptier by one for its own (user, 2026-12-29)
+  const fits = (i: number, d: number) => {
+    const v = aim[d] ? I.dem[i] + I.rep[i] : 0;
+    return dPop[d] / ideal - (v > 0 ? (2 * (I.target === "dem" ? I.dem[i] : I.rep[i])) / v - 1 : 0);
+  };
   let pending = true;
   while (pending) {
     pending = false;
@@ -135,7 +148,7 @@ function run(I: OptInput) {
       let best = 0;
       for (let k = start[i]; k < start[i + 1]; k++) {
         const d = a[nbr[k]];
-        if (d && (!best || dPop[d] < dPop[best])) best = d;
+        if (d && (!best || fits(i, d) < fits(i, best))) best = d;
       }
       if (best) { a[i] = best; dPop[best] += pop[i]; progressed = true; } else pending = true;
     }
@@ -534,9 +547,10 @@ function run(I: OptInput) {
     // time for tries that keep every seat; what it can't do is left to the staged search
     // (a precinct with more people than a district may have: no map is within the limit -- a few seconds, as close as it gets)
     const most = mem.reduce((x, y) => Math.max(x, y), 0), hopeless = pop.some((x) => x > ideal * (most + I.tol));
+    const leads = aim.some((x) => x > 0);
     const direct = (wins: number, until: number) => {
       if (hopeless) until = Math.min(until, performance.now() + 5000);
-      const keep: Keep | null = wins > 0 && !I.unbiased ? { own: I.target === "dem" ? I.dem : I.rep, other: I.target === "dem" ? I.rep : I.dem, thr, wins } : null;
+      const keep: Keep | null = (wins > 0 || leads) && !I.unbiased ? { own: I.target === "dem" ? I.dem : I.rep, other: I.target === "dem" ? I.rep : I.dem, thr, wins, aim } : null;
       let top: { assign: Int32Array; dev: number } | null = null;
       const from = Int32Array.from(best);
       for (let t = 0; t < 40 && performance.now() < until && !stopFlag && !bestOk; t++) {
@@ -574,6 +588,11 @@ function run(I: OptInput) {
       lostOne = bestOk;
     }
     const okBal = bestOk;
+    if (bestOk && leads && !stopFlag) { // (the safety its districts lost: won back as far as it goes, in at most a sixth of the time for balance)
+      const own = I.target === "dem" ? I.dem : I.rep, other = I.target === "dem" ? I.rep : I.dem;
+      const back = winBack(units, best, seats, I.tol, rand, performance.now() + allot / 6, { own, other, thr, wins: balWins, aim }, () => stopFlag, true);
+      if (back) best = Int32Array.from(back);
+    }
     balanceFocus = false;
     popTarget = I.tol; lo = ideal * (1 - I.tol); hi = ideal * (1 + I.tol);
     rescoreBest();
@@ -609,7 +628,7 @@ function run(I: OptInput) {
     best = Int32Array.from(hullPolish({
       n, seats, start, nbr, elen, usable, land: landE, pop, own, tp: tpv, area: I.area, outer: I.outer, county: cty,
       xy: I.xy, lo: ideal * (1 - I.tol), hi: ideal * (1 + I.tol), ideal, base, mem, floor: holdLevel ? I.ppFloor : 0,
-      tidy, protect: !I.unbiased, margin: I.margin, rand, kicks,
+      tidy, protect: !I.unbiased, margin: I.margin, rand, kicks, hold: tidy.safety > 0 ? undefined : aim,
       key: (asg) => { steps++; tally(asg); const [s, , ok] = score(); return ok ? s : null; },
     }, best, until, () => stopFlag || (slows && performance.now() - tRef > SLOW.wait * span), (_, asg) => {
       best = Int32Array.from(asg); rescoreBest(); report(phase);
