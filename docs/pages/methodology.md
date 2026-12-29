@@ -81,7 +81,7 @@ Maps are ranked by three metrics in order:
 2. The most seats won by any margin.
 3. The highest `1.6 × safety + 0.4 × cushion + tie-breaker`.
 
-- **Safety**, like in Any margin, is `margin ÷ (margin + 10)`, but it is capped the chosen margin and is averaged over all districts.
+- **Safety**, like in Any margin, is `margin ÷ (margin + 10)`, but it is capped at the chosen margin and is averaged over all districts.
 - **Cushion** is the safety that seats have beyond the chosen margin, averaged over those seats.
 
 ### In reach
@@ -114,7 +114,7 @@ The gap is averaged over statewide shifts toward either party, with small shifts
 
 ### Highly competitive
 
-The score is here is `district credit + closeness − seat gap + tie-breaker`.
+The score here is `district credit + closeness − seat gap + tie-breaker`.
 
 - **District credit** is 1 for each district between 49.5% and 50.5%. It falls evenly to 0.5 at 45% and 55%, and is 0 outside that range.
 - **Closeness**, up to 0.25, is how near the next closest district is to the 45–55% range. It tells the search which district to work on next.
@@ -150,7 +150,7 @@ The map with the fewest splits. Among maps with the same number, the most compac
 
 When several clearly different maps are nearly as good, the maps page displays up to 5 of them. Each has at least 15% of residents in a different district from every map already listed, is at least 85% as compact as the best, and scores close to it.
 
-Gerrymanders at Any margin may also list up to 2 "safer maps", which win the same seats more safely but only must be at least 30% as compact as the best. The other U.S. House gerrymanders may list the map with the most seats past the margin, if the best map gave some up for compactness or safety.
+Gerrymanders at Any margin may also list up to 2 "safer maps", which win the same seats more safely but only have to be at least 30% as compact as the best. The other U.S. House gerrymanders may list the map with the most seats past the margin, if the best map gave some up for compactness or safety.
 
 ## Where the maps come from
 
