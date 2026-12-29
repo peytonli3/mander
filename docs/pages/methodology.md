@@ -15,13 +15,13 @@ All maps use 2024 presidential results, counting only the two major parties. Mar
 
 Each district gets a Polsby-Popper score, `4π × area ÷ perimeter²`. A circle scores the maximum possible score of 1.
 
-Each map's score is calculated as `1 ÷ average of (1 ÷ district score)`. In a plain average, a few neat districts can hide a terrible one. Using a harmonic mean, one very irregular district significantly lowers the whole map's score.
+Each map's score is calculated as `1 ÷ average of (1 ÷ district score)`. In a plain average, a few neat districts can hide a terrible one. By using a harmonic mean, one irregular district significantly lowers the whole map's score.
 
 Compactness is shown as a percentage. 0% is set as the average score of the least compact 5% of the state's random maps, and 100% is the most compact map found. With counties kept whole, meanwhile, 100% is the most compact map that does so. Coastlines and state shapes limit how compact a map can be, so the raw scores can't be compared between states.
 
 ## Gerrymander grade
 
-The grade compares a map with the state's random maps. A map gets a worse grade the more seats it gives one party beyond what random maps give it, and the fewer competitive districts it has.
+The gerrymander grade compares a map with the state's random maps. A map gets a worse grade the more seats it gives one party beyond what random maps give it, and the fewer competitive districts it has.
 
 ### Extra seats
 
@@ -75,18 +75,18 @@ A seat's safety is `margin ÷ (margin + 10)`: 0 for a tie, 0.5 for a 10-point wi
 
 ### +5, +10, +15 and +20
 
-Maps are ranked by three things, in this order:
+Maps are ranked by three metrics in order:
 
 1. The most seats won by more than the chosen margin.
 2. The most seats won by any margin.
 3. The highest `1.6 × safety + 0.4 × cushion + tie-breaker`.
 
-- **Safety** is the formula above, but it stops growing at the chosen margin and is averaged over all districts.
+- **Safety**, like in Any margin, is `margin ÷ (margin + 10)`, but it is capped the chosen margin and is averaged over all districts.
 - **Cushion** is the safety that seats have beyond the chosen margin, averaged over those seats.
 
 ### In reach
 
-These look for the most seats a party would win in a year 10 points better for it. The score is `0.95 × seats in reach + 0.05 × seats won + 1.6 × safety + 0.4 × cushion + tie-breaker`.
+This setting looks for the most seats a party would win in a year 10 points better for it. The score is `0.95 × seats in reach + 0.05 × seats won + 1.6 × safety + 0.4 × cushion + tie-breaker`.
 
 - **Seats in reach** has a soft edge. A district lost by exactly 10 points counts 0.5, and one lost by 1 point counts 0.99 (a normal curve, 2 points of vote share wide).
 - **Safety** counts from a 10-point loss up to a tie, and **cushion** counts past a tie.
@@ -114,7 +114,7 @@ The gap is averaged over statewide shifts toward either party, with small shifts
 
 ### Highly competitive
 
-The score is `district credit + closeness − seat gap + tie-breaker`.
+The score is here is `district credit + closeness − seat gap + tie-breaker`.
 
 - **District credit** is 1 for each district between 49.5% and 50.5%. It falls evenly to 0.5 at 45% and 55%, and is 0 outside that range.
 - **Closeness**, up to 0.25, is how near the next closest district is to the 45–55% range. It tells the search which district to work on next.
@@ -148,9 +148,9 @@ The map with the fewest splits. Among maps with the same number, the most compac
 
 ## Near-best alternatives
 
-When several clearly different maps are nearly as good, the arrows step through up to 5 of them, best first. Each has at least 15% of residents in a different district from every map already listed, is at least 85% as compact as the best, and scores close to it.
+When several clearly different maps are nearly as good, the maps page displays up to 5 of them. Each has at least 15% of residents in a different district from every map already listed, is at least 85% as compact as the best, and scores close to it.
 
-Gerrymanders at Any margin may also list up to 2 safer maps, which win the same seats more safely and are at least 30% as compact as the best. The other U.S. House gerrymanders may list the map with the most seats past the margin, if the best map gave some up for compactness or safety.
+Gerrymanders at Any margin may also list up to 2 "safer maps", which win the same seats more safely but only must be at least 30% as compact as the best. The other U.S. House gerrymanders may list the map with the most seats past the margin, if the best map gave some up for compactness or safety.
 
 ## Where the maps come from
 

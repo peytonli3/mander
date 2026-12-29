@@ -4,13 +4,13 @@ There's no single test for a gerrymander. These are the methods researchers and 
 
 ## Looking at the shapes
 
-The oldest test is whether a district looks strange. It can be put in numbers: the Polsby–Popper score compares a district's area with that of a circle with the same perimeter, so a circle scores 1 and a long tentacle scores close to 0.
+The oldest test for gerrymandering is whether a district looks strange. This can be put in numbers: the Polsby–Popper score compares a district's area with that of a circle with the same perimeter, so a circle scores 1 and a long tentacle scores close to 0.
 
 Courts have taken shapes seriously. In *Shaw v. Reno* (1993), a case about a winding North Carolina district drawn by race, the Supreme Court wrote that redistricting is an area ["in which appearances do matter."](https://www.law.cornell.edu/supct/html/92-357.ZO.html)
 
-Coastlines, rivers and city limits make ugly districts too, and [tidy maps can still be strong gerrymanders](./findings.html).
+However, coastlines, rivers and city limits also make ugly districts, and [tidy maps can still be strong gerrymanders](./findings.html).
 
-## Comparing seats with votes
+## Comparing seats with vote totals
 
 It seems wrong for a party to get a third of the votes and none of the seats, but single-member districts often don't give proportional results. Massachusetts has nine districts, and Trump won 37% of its two-party vote in 2024. Republican voters there are spread so evenly, though, that 999 of 1,000 random maps give them no seats at all.
 
@@ -18,9 +18,9 @@ It seems wrong for a party to get a third of the votes and none of the seats, bu
 
 Several formulas score a map with a single number.
 
-- **Efficiency gap.** Count each party's wasted votes, or every vote in lost districts plus the votes won over 50% in won districts. Efficiency gap measures the difference in the number of wasted votes between the two parties as a percentage of the total number of votes cast.
-- **Mean–median difference.** Take a party's vote share in each district and compare the average with the middle value. If the median is below the mean, the party's voters may be packed into a few districts.
-- **Partisan bias.** Shift every district by the same amount until the statewide vote is tied, then see whether the seats are tied too.
+- **Efficiency gap.** Count each party's wasted votes, which include votes in lost districts plus votes won over 50% in won districts. Efficiency gap measures the difference in the number of wasted votes between the two parties, as a percentage of the total number of votes cast.
+- **Mean–median difference.** Compare a party's average vote share across districts with its vote share in the median district. If the median is below the mean, the party's voters may be packed into a few districts.
+- **Partisan bias.** Shift every district by the same amount until the statewide vote is tied, and see whether the seats are tied too.
 - **Declination.** Line up the districts from least to most favorable and compare the ones a party wins with the ones it loses. A [sharp bend](https://arxiv.org/abs/1803.04799) at the 50% line suggests that someone was working around it.
 
 These metrics are quick to compute, but can give the wrong answer. [One comparison of these measures](https://arxiv.org/pdf/1805.12572) found the efficiency gap among the more reliable and the mean–median difference and partisan bias among the less reliable.
@@ -39,7 +39,7 @@ The usual way to draw them is called [ReCom](https://mggg.org/ReCom). It picks t
 
 [[chart: examples]]
 
-Each chart shows how many Democratic seats 1,000 random maps give, and where the current map falls. Texas, Florida, California and Illinois sit at or past the edge. Pennsylvania's map was chosen by its state supreme court and sits well inside. Massachusetts elects only Democrats, but so do almost all of its random maps.
+Each chart shows how many Democratic seats 1,000 random maps give, and where the current map falls in a few states. Texas, Florida, California and Illinois sit at or past the edge. Pennsylvania's map, chosen by its state supreme court, sits well inside. Meanwhile, Massachusetts elects only Democrats, but so do almost all of its random maps.
 
 This has become the main kind of statistical evidence used in court:
 
@@ -67,7 +67,7 @@ Diluting the votes of a racial group is a separate legal question with its own t
 
 People who agree that gerrymandering is bad often disagree about what a fair map is, and some of the goals conflict. The maps page has a version of each of the maps below for every state with more than one seat.
 
-- **Most compact.** Ignores politics altogether. It's easy to explain and hard to manipulate, but it keeps whatever advantage geography gives. Nationally these maps give Democrats 213 of 435 seats.
+- **Most compact.** Ignores politics altogether. It's easy to explain and hard to manipulate, but it includes whatever advantages geography gives. Nationally, these maps give Democrats 213 of 435 seats.
 - **Proportional to votes.** Seats track votes as closely as possible, including when the statewide vote shifts. These maps, however, are drawn with reference to election results, have fewer competitive districts than random maps, and some states can't get close.
 - **Symmetric.** Starts from what random maps look like, then evens it out so both parties would get the same number of seats for the same share of the vote.
 - **Highly competitive.** As many close districts as possible. More seats are in play, but a small swing can flip a lot of them at once.
@@ -76,8 +76,8 @@ People who agree that gerrymandering is bad often disagree about what a fair map
 
 Most reforms are about who draws the districts.
 
-- **Independent commissions** take the job away from the legislature. How well that works depends on who picks the members and what happens when they tie.
-- **Strict criteria** set the rules in advance. [Findings](./findings.html) suggests that compactness and county rules help, but still allow strong gerrymanders.
-- **Public scrutiny.** Software is now good enough that anyone can draw an alternative and show that a fairer map was possible. You can [do it here](./map.html): open a state and press Draw.
+- **Independent commissions** take the job away from the legislature. How commissions work depends on who picks the members, and what happens when they cannot come to an agreement.
+- **Strict criteria** set strict, transparent rules in advance. [Findings](./findings.html) suggests that compactness and county rules help, but still allow strong gerrymanders.
+- **Public scrutiny.** Software is now good enough that anyone can draw an alternative and show that a fairer map was possible. You can [do it here](./map.html): open any state and press Draw.
 - **Dividing the work.** In one [proposed method](https://arxiv.org/abs/1710.08781), one party draws a map, the other freezes one district and redraws the rest, and they take turns until every district is frozen, so neither side has to trust the other.
 - **A different electoral system.** If each district elected several members by proportional representation, the lines would matter much less. Federal law currently requires single-member House districts, but they are not constitutionally mandated.

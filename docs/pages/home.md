@@ -6,11 +6,9 @@ Every ten years, each US state redraws their US congressional districts and thei
 
 [[chart: threemaps]]
 
-The maps page has current district plans for US congress and most state legislative chambers. For each chamber covered, you could also see 1,000 random maps, the strongest gerrymanders found for either party, and several kinds of fair maps. You can also draw your own map: open a state, press Draw, and paint precincts into districts. Save your maps in your browser, share them with a link, or export them to other mapping apps.
-
 [[chart: cards]]
 
-- [Findings](./findings.html): what happens when a computer gerrymanders the whole country.
+- [Findings](./findings.html): what we found from having a computer gerrymander the entire US.
 - [Detecting gerrymanders](./detecting.html): how people test whether a map is a gerrymander, and ways to draw a fair one.
 - [Methodology](./methodology.html): how every map is scored, and how the maps were made.
 - [Sources](./sources.html): credits and data sources.
