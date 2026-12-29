@@ -24,7 +24,8 @@ const SEEN = "mander:tour-seen";
 const PHONE = "(max-width: 760px)", TOUCH = `${PHONE}, (pointer: coarse)`;
 const STEPS: { at: string[]; text: string; touch?: string }[] = [
   { at: ["#map"], text: "Click a state to see its maps." },
-  { at: ["#map"], text: "The map shows the current districts. Click one to see how its counties voted." },
+  { at: ["#map"], text: "The map shows the current districts. Click one to see how its counties voted.",
+    touch: "The map shows the current districts. Tap one to see its votes. Hold it to see how its counties voted." },
   { at: ["#float-box"], text: "Pick another election, or move the slider to see how a swing would change the results." },
   { at: ["#plan-buttons, #plan-buttons-opt"], text: "You can also see random maps and gerrymanders here." },
   { at: ["#edit-map", "#mode-tabs"], text: "Click Edit this map to change it. To start from a blank map or another one, click Draw." },

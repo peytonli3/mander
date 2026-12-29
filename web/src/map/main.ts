@@ -2039,21 +2039,59 @@ function addLayers() {
     map.on("mouseout", () => { hoverPoint = null; overUnit = false; if (mode === "state") clearHover(); });
     map.on("moveend", () => { if (hoverPoint && !$("tooltip").hidden) hoverSoon(); }); // (zoomed or moved under a resting mouse)
     // View mode: clicking a district shows its precincts as circles (net votes), the rest washed out; again or Esc
-    // closes it
-    map.on("click", "precinct-fill", (e) => {
-      if (mode !== "state" || (drawing && tool !== "pan")) return; // (Draw mode: with the pan tool, any coloring)
-      if (focus.district && !focus.precincts && map.getLayer("focus-circles") &&
-        map.queryRenderedFeatures(e.point, { layers: ["focus-circles"] }).length) return; // (a circle: its hover shows it)
+    // closes it. On a touch screen a tap shows the popup, and holding opens the circles (user, 2026-12-29)
+    const toggleCircles = (pid: number) => {
       const assign = focusAssignment();
-      const pid = Number(e.features?.[0]?.id);
       if (!assign || Number.isNaN(pid)) return;
       const d = assign[pid];
       if (focus.district === d) { focus.hide(); return; }
       clearHover();
       void focusShow(assign, d);
+    };
+    map.on("click", "precinct-fill", (e) => {
+      if (mode !== "state" || (drawing && tool !== "pan")) return; // (Draw mode: with the pan tool, any coloring)
+      if (byTouch()) { // (a tap outside the open district closes it and shows the popup there)
+        const open = focus.district, pid = Number(e.features?.[0]?.id);
+        if (open && focusAssignment()?.[pid] !== open) { focus.hide(); hoverPoint = e.point; hoverSoon(); }
+        return;
+      }
+      if (focus.district && !focus.precincts && map.getLayer("focus-circles") &&
+        map.queryRenderedFeatures(e.point, { layers: ["focus-circles"] }).length) return; // (a circle: its hover shows it)
+      toggleCircles(Number(e.features?.[0]?.id));
     });
+    wireHold((point) => {
+      if (mode !== "state" || (drawing && tool !== "pan") || !map.getLayer("precinct-fill")) return false;
+      const f = map.queryRenderedFeatures([point.x, point.y], { layers: ["precinct-fill"] })[0];
+      if (!f) return false;
+      toggleCircles(Number(f.id));
+      return true;
+    });
+    map.on("dragstart", () => { if (byTouch() && mode === "state") { hoverPoint = null; overUnit = false; clearHover(); } }); // (no finger resting on the map: the popup would stay behind)
     stateHandlersWired = true;
   }
+}
+
+/** Touch: the mouse events a browser sends after a tap come within a moment of the finger lifting. */
+let touchedAt = -Infinity;
+const byTouch = () => performance.now() - touchedAt < 1000;
+const HOLD_MS = 500, HOLD_SLIP_PX = 10;
+/** One finger held still on the map. `held` returns whether it did something: the tap that would follow is then dropped. */
+function wireHold(held: (point: { x: number; y: number }) => boolean) {
+  let timer = 0, from = { x: 0, y: 0 }, done = false;
+  const stop = () => { clearTimeout(timer); touchedAt = performance.now(); };
+  map.on("touchstart", (e) => {
+    stop();
+    done = false;
+    if (e.points.length !== 1) return;
+    from = e.point;
+    timer = window.setTimeout(() => { done = held(from); }, HOLD_MS);
+  });
+  map.on("touchmove", (e) => {
+    touchedAt = performance.now();
+    if (e.points.length !== 1 || Math.hypot(e.point.x - from.x, e.point.y - from.y) > HOLD_SLIP_PX) stop();
+  });
+  map.on("touchend", (e) => { stop(); if (done && e.originalEvent.cancelable) e.originalEvent.preventDefault(); });
+  map.on("touchcancel", stop);
 }
 
 /** The districts the circles view opens: the map's; in the county view the whole state as one, so a click anywhere shows
@@ -3487,7 +3525,7 @@ async function startEdit(s: EditStart) {
   if (s.random) startRandom();
 }
 
-const onPhone = () => matchMedia("(max-width: 760px)").matches;
+const onPhone = () => matchMedia("(max-width: 760px), (max-height: 500px)").matches; // (or on its side)
 
 /** Editing another map takes the place of the unsaved one left by a closed page (user, 2026-12-26: a warning): true to go on. */
 function askReplace(ch: View): Promise<boolean> {
@@ -5679,6 +5717,7 @@ function wireDrawMap() {
   map.on("contextmenu", (e) => {
     if (!drawing) return;
     e.preventDefault();
+    if (tool === "pan" && byTouch()) return; // (Android sends this for a held finger, which opens the circles)
     noteSwitch();
     pickDistrictAt(e.point.x, e.point.y);
   });
