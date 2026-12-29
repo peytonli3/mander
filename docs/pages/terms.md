@@ -71,7 +71,7 @@ You agree to defend, indemnify and hold us harmless from and against any and all
 
 ## Privacy
 
-The Service has no accounts. The maps you draw are stored in your own browser, and are not sent to us. The hosting provider (Cloudflare) and the background map provider (OpenFreeMap) receive your IP address and standard browser information when you load a page. If you email us, we use your address only to reply. We have no control over, and assume no responsibility for, the content, privacy policies, or practices of any third party websites.
+The Service has no accounts. The maps you draw are stored in your own browser, and are not sent to us. Addresses typed into the map's search box are sent to the U.S. Census Bureau. The hosting provider (Cloudflare) and the background map provider (OpenFreeMap) receive your IP address and standard browser information when you load a page. If you email us, we use your address only to reply. We have no control over, and assume no responsibility for, the content, privacy policies, or practices of any third party websites.
 
 ## Termination
 

@@ -32,6 +32,7 @@ Everything here is from the U.S. Census Bureau and is in the public domain.
 - **Race and Hispanic origin:** [2020 Census Redistricting Data](https://www.census.gov/programs-surveys/decennial-census/about/rdo/summary-files.html) (P.L. 94-171), table P4, voting-age population. Only the proportional racial representation maps use it. Everywhere else it's shown for information.
 - **Age, urban and rural, and land area:** 2020 Census Demographic and Housing Characteristics File, table P12 (sex by age) and the Census urban areas. Shown for information only.
 - **Education and income:** American Community Survey 2019–2023 5-year estimates, tables B15003 (schooling of adults 25 and older) and B19001 (household income). These are estimates for areas of about 1,500 people, spread over their blocks by adult population, so small precincts are rough. Shown for information only.
+- **Search box:** 2020 Census places and ZIP code areas, and the [Census Geocoder](https://geocoding.geo.census.gov/) for addresses.
 - **State outlines, coastline and county names:** Census boundary and reference files.
 
 ## Water, bridges and ferries

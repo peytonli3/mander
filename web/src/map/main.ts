@@ -1,4 +1,4 @@
-import { Map as MLMap, NavigationControl, setWorkerUrl } from "maplibre-gl";
+import { Map as MLMap, Marker, NavigationControl, setWorkerUrl } from "maplibre-gl";
 import type { AddLayerObject, MapLayerMouseEvent } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
@@ -18,6 +18,7 @@ import { histogramSvg, loadEnsemble, loadPlans, percentileOfPlan, planAssignment
 import type { Ensemble, EnsembleStats } from "./ensemble";
 import { speedUpFeatureState } from "./faststate";
 import { precinctLineOpacity, COARSE_ZOOM, DEFAULT_NAT, National } from "./national";
+import { type Found, type SearchBox, addSearch } from "./search";
 import { type StateScore, type StateScores, loadScores, scoreOf, scoreValue, seatValue } from "./statescores";
 import { type GerryScore, gerryGrade, gerryParty, gerryScore } from "../shared/gerryscore";
 import { type RankRanges, districtOrderSvg, orderPlans, rangesOf, rankRanges } from "./districtorder";
@@ -509,6 +510,8 @@ async function main() {
   map = new MLMap({ container: "map", style: await basemap, bounds: US_BOUNDS, fitBoundsOptions: { padding: 24 } });
   map.addControl(new NavigationControl({ showCompass: false }), "top-right");
   if (import.meta.env.DEV) Object.assign(window, { __map: map });
+  search = addSearch($("map"), Object.fromEntries(usStates.features.map((f) => [f.properties.abbr, f.properties.name])), 
+    () => ({ abbr: mode === "state" && current ? current.abbr : null, lon: map.getCenter().lng, lat: map.getCenter().lat }), (f) => void goToPlace(f), clearPin);
   foldCredits();
   map.once("style.load", () => { // (not "load", which waits for the basemap's tiles)
     // about half as many place names zoomed in (user, 2026-12-25): wider empty space around each, bigger places first
@@ -523,6 +526,58 @@ async function main() {
     if (!m && !linkSwing && firstVisit()) startTour(tourPage); // (a link to a shared map: straight to the map)
   });
 }
+
+// ---- the search box's pin (user, 2026-12-29): its district on whichever map is shown is pointed at
+let search: SearchBox | null = null;
+let pin: { found: Found; marker: Marker; unit: number | null } | null = null;
+function clearPin() {
+  if (!pin) return;
+  pin.marker.remove();
+  pin = null;
+  if (mode === "state") { hoverPoint = null; overUnit = false; clearHover(); } // (its popup)
+}
+
+async function goToPlace(f: Found) {
+  clearPin();
+  if (mode === "us" && usView === "statewide" && !usScores) usView = "house"; // (the presidential map by state: its districts)
+  if (mode === "us" || current?.abbr !== f.abbr) await enterState(f.abbr);
+  if (mode !== "state" || STATE !== f.abbr) return; // (stayed on an unsaved map, or went elsewhere)
+  clearPin();
+  const mine = pin = { found: f, unit: f.unit, marker: new Marker({ color: "#1f1f1f" }).setLngLat([f.lon, f.lat]).addTo(map) };
+  mine.marker.getElement().style.pointerEvents = "none";
+  map.flyTo({ center: [f.lon, f.lat], zoom: onPhone() ? f.zoom - 1 : f.zoom, duration: 900 });
+  for (let k = 0; k < 20 && pin === mine; k++) { // (an address: its precinct, once the map there is drawn)
+    await new Promise<void>((done) => { map.once("idle", () => done()); setTimeout(done, 1500); });
+    if (pin !== mine || map.isMoving() || !map.getLayer("precinct-fill")) continue;
+    if (mine.unit === null) mine.unit = unitAt(f.lon, f.lat);
+    if (mine.unit !== null) break;
+  }
+  if (pin === mine) followPin();
+}
+
+/** The precinct at a spot in view (or the closest within a few pixels: along a shore). */
+function unitAt(lon: number, lat: number): number | null {
+  const { x, y } = map.project([lon, lat]), layers = ["precinct-fill"];
+  for (const r of [0, 4, 8, 16]) {
+    const hit = map.queryRenderedFeatures([[x - r, y - r], [x + r, y + r]], { layers })[0];
+    if (hit) return Number(hit.id);
+  }
+  return null;
+}
+
+/** The district, precinct or county at the pin, as if pointed at (its votes, its outline). The circles of a clicked district would
+ *  leave the map blank this close up. */
+function followPin() {
+  if (!pin || pin.unit === null || mode !== "state" || STATE !== pin.found.abbr) return;
+  const { found } = pin, assign = currentAssignment(), units = found.units;
+  const n = assign && units ? new Set(units.map((u) => assign[u]).filter((x) => x > 0)).size : 1;
+  search?.note(n > 1 ? "Enter an exact address for a precise district" : "");
+  if (focus.district) return;
+  hoverPoint = map.project([found.lon, found.lat]);
+  hoverSoon();
+}
+let pinTimer = 0;
+const followPinSoon = () => { if (pin) { clearTimeout(pinTimer); pinTimer = window.setTimeout(followPin, 150); } };
 
 /** Phones: the map's credits start folded behind their button (user, 2026-12-27). */
 function foldCredits() {
@@ -1268,6 +1323,8 @@ function removeStateLayers() {
 function showUS(animate = true) {
   if (needsSave()) { void askSave().then((ok) => { if (ok) showUS(animate); }); return; }
   ++enterToken;
+  clearPin();
+  search?.clear();
   mode = "us";
   // (a one-district state has no U.S. House view and opens on Precincts: that doesn't move the national page off the House)
   const noHouse = usView === "house" && !!current && houseSeats(current) === 1 && current.abbr !== "DC" && view === "precincts";
@@ -1298,6 +1355,7 @@ async function enterState(abbr: string, animate = true) {
   const st = stateByAbbr(abbr);
   if (!st || (mode === "state" && current?.abbr === abbr)) return;
   if (needsSave() && !(await askSave())) return;
+  if (pin && pin.found.abbr !== abbr) { clearPin(); search?.clear(); }
   // (each visit reads the state's saved maps again: the optimizer keeps improving them while the page is open)
   if (import.meta.env.DEV) for (const ch of ["congress", "senate", "house"]) forgetOptimized(abbr, ch);
   const token = ++enterToken;
@@ -2269,6 +2327,7 @@ function refreshPlan(forceIndex?: number) {
   }
   clearHover();
   recompute();
+  followPinSoon();
 }
 
 /** The state view's subtitle: the race shown (user, 2026-12-13: it said 2024 for every race). */
@@ -3186,7 +3245,7 @@ let tipKey = ""; // the district (and the plan shown) the tooltip is about, whil
 function placeTooltip(x: number, y: number) {
   const tip = $("tooltip");
   const tw = tip.offsetWidth, th = tip.offsetHeight;
-  tip.style.left = `${x + 16 + tw > window.innerWidth ? x - tw - 16 : x + 16}px`;
+  tip.style.left = `${x + 16 + tw <= window.innerWidth ? x + 16 : Math.max(8, x - tw - 16)}px`; // (narrow screens: not past the left edge)
   tip.style.top = `${Math.min(y + 16, window.innerHeight - th - 8)}px`;
 }
 
@@ -3479,6 +3538,8 @@ function putEditing(on: boolean) {
   painting = false;
   pieceFocus = null;
   focus?.hide();
+  if (on) { clearPin(); search?.clear(); }
+  $("search").hidden = on; // (user, 2026-12-29)
   $("panel").classList.toggle("drawing", on);
   $("draw-section").hidden = !on;
   syncShownVisible();

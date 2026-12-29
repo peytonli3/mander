@@ -790,3 +790,16 @@ present and voting members), copied by hand from ncsl.org (the site refuses auto
   `web/public/home/gerry-mander-1812.webp`.
 - North Carolina's three maps, precinct patch and random-map counts: the site's own data, drawn by
   `pipeline/site/site_home.py` into `web/src/pages/home-maps.json`. Run again when North Carolina's U.S. House maps change.
+
+### Search box on the map (2026-12-29)
+
+- Cities, towns and their residents: 2020 Census PL 94-171 (`data/raw/<ST>/pl94171.zip`, already used for population). Places everywhere; towns and
+  townships only in CT, MA, ME, MI, MN, NH, NJ, NY, PA, RI, VT and WI, and New York City's boroughs. A few joint city-county names are shortened by hand
+  (Nashville, Louisville, Honolulu and others: `CALLED` in the script).
+- ZIP codes: Census 2020 ZIP Code Tabulation Areas by block
+  (https://www2.census.gov/geo/docs/maps-data/data/rel2020/zcta520/tab20_zcta520_tabblock20_natl.txt, 1 GB; two of its columns kept in
+  `data/raw/US/zcta2020_blocks.csv.gz`). ZIP codes without an area of their own, such as post office boxes, are missing.
+- Built by `pipeline/site/places.py` into `<ST>/places.json` and `US/places.json` (39,253 places, 33,782 ZIP codes by state). Run again after a precinct
+  rebuild; the site build stops if a state's file is older than its blocks.
+- Street addresses: the Census Bureau's geocoder (https://geocoding.geo.census.gov/, current benchmark, no key), asked by the visitor's browser
+  half a second after typing stops, once the text starts like an address; the visitor picks from the matches. It answers web pages only as a script, which runs in a sandboxed frame without access to the page.
