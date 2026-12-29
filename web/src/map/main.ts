@@ -772,15 +772,18 @@ function natControls(): string {
       ${opt("enacted", "Enacted maps", kindVal === "enacted")}
       ${opt("before", "Before mid-decade redistricting", kindVal === "before")}
       ${opt("random", "Median Random Map", kindVal === "random")}
+      <optgroup label="Gerrymanders">
       ${opt("gerry_rep", "Gerrymander for Republicans", kindVal === "gerry_rep")}
       ${opt("gerry_dem", "Gerrymander for Democrats", kindVal === "gerry_dem")}
+      </optgroup><optgroup label="Fair maps">
       ${opt("proportional", "Proportional to votes", kindVal === "proportional")}
       ${opt("symmetric", "Symmetric", kindVal === "symmetric")}
       ${opt("competitive", "Highly competitive", kindVal === "competitive")}
       ${opt("minority", "Proportional racial representation", kindVal === "minority")}
       ${opt("compact", "Most compact", kindVal === "compact")}
       ${opt("fewest_splits", "Fewest county splits", kindVal === "fewest_splits")}
-      ${s.plan === "mine" ? opt(`mine:${s.mine}`, esc(natMap(s.mine)?.name ?? "My map"), true) : "" /* (only the one shown: the rest are in My maps; user, 2026-12-26) */}
+      </optgroup>
+      ${s.plan === "mine" ? `<optgroup label="My maps">${opt(`mine:${s.mine}`, esc(natMap(s.mine)?.name ?? "My map"), true)}</optgroup>` : "" /* (only the one shown: the rest are in My maps; user, 2026-12-26) */}
     </select>
     ${TRIAL ? `<button type="button" data-nat-maps aria-haspopup="dialog">My maps</button>` : ""}</div>
     ${natMineNote()}
@@ -2980,6 +2983,7 @@ interface EditState {
   cont: boolean; // an unsaved map from before is worked on
   nat: string | null; // part of a national map
   start: { assign: Uint16Array; seats: number; tol: number; reps: number };
+  label: string; // what it was started from
   from: ShownMap | null; // the map shown before, offered to start from (its name: what it is)
   before: { host: View; mode: PlanMode; minePick: string; mineHost: View | ""; election: string; group: Group | null };
 }
@@ -3044,7 +3048,7 @@ async function openCustom(natId: string | null) {
   copies.set(CUSTOM, customNat ? { name: nm!.name } : { name: j?.name });
 }
 
-interface EditStart { chamber: View; plan?: ArrayLike<number>; seats?: number; tol?: number; reps?: number; link?: MyMap; name?: string; cont?: boolean; random?: boolean }
+interface EditStart { chamber: View; plan?: ArrayLike<number>; seats?: number; tol?: number; reps?: number; link?: MyMap; name?: string; cont?: boolean; random?: boolean; label?: string } // label: what the map is while nothing is changed on it
 /** Start editing: a copy of a plan, one of the visitor's saved maps (`link`), or their unsaved one (`cont`). */
 async function startEdit(s: EditStart) {
   const code = STATE, ch = s.chamber;
@@ -3064,7 +3068,7 @@ async function startEdit(s: EditStart) {
     if (steps) drawings.get(ch)!.history = steps;
     copies.set(ch, { link: s.link?.id, name: s.link?.name ?? s.name });
   }
-  enterEdit(ch, cont);
+  enterEdit(ch, cont, s.label ?? s.name);
   if (s.random) startRandom();
 }
 
@@ -3096,9 +3100,9 @@ async function editNatPart(natId: string) {
   enterEdit(CUSTOM, false);
 }
 
-function enterEdit(ch: View, cont: boolean) {
+function enterEdit(ch: View, cont: boolean, label = "Current map") {
   const dr = drawings.get(ch)!, nat = ch === CUSTOM ? customNat : null, host = hostView();
-  edit = { chamber: ch, cont, nat, from: exploredMap(),
+  edit = { chamber: ch, cont, nat, label, from: exploredMap(),
     start: { assign: Uint16Array.from(dr.assign), seats: dr.seats, tol: customTol, reps: customReps },
     before: { host, mode: view === CUSTOM ? "mine" : planMode[host], minePick, mineHost, election: shownId(), group: colorGroup } };
   if (ch === CUSTOM) data.enacted[CUSTOM].seats = dr.seats;
@@ -3253,10 +3257,10 @@ const startsOf = (ch: View, from: ShownMap | null): [Start, string][] => [...(fr
 
 async function startFrom(ch: View, what: Start, from: ShownMap | null) {
   if (drawing && !(await leaveForAnother())) { renderStartMenu(); return; }
-  if (what === "shown" && from) { await startEdit({ chamber: from.chamber, plan: from.assign, seats: from.seats }); return; }
-  if (what === "enacted") { await startEdit({ chamber: ch, plan: data.enacted[ch].district! }); return; }
+  if (what === "shown" && from) { await startEdit({ chamber: from.chamber, plan: from.assign, seats: from.seats, label: from.name }); return; }
+  if (what === "enacted") { await startEdit({ chamber: ch, plan: data.enacted[ch].district!, label: START_LABEL.enacted }); return; }
   const multi = ch === CUSTOM && !!customPref().multi, k = ch === CUSTOM ? defaultCustomSeats() : undefined;
-  await startEdit({ chamber: ch, seats: multi ? 1 : k, reps: multi ? k : 0, random: what === "random" });
+  await startEdit({ chamber: ch, seats: multi ? 1 : k, reps: multi ? k : 0, random: what === "random", label: what === "random" ? START_LABEL.random : START_LABEL.blank });
 }
 
 /** The popup: what to start from. */
@@ -3289,11 +3293,11 @@ function renderStartMenu() {
   if (!e) return;
   const at = copies.get(e.chamber), nm = e.nat ? natMap(e.nat) : null, opt = (v: string, l: string) => `<option value="${esc(v)}">${esc(l)}</option>`;
   const label = (ch: string) => data.enacted[ch]?.label ?? ch;
-  const name = nm ? `${data.precincts.name}'s part of "${nm.name}"` : at?.name || `New ${label(e.chamber)} map`;
+  const name = nm ? `${data.precincts.name}'s part of "${nm.name}"` : at?.link ? at.name! : e.cont || edited() ? `${at?.name || "Current map"} (unsaved)` : e.label; // (nothing changed: nothing to save)
   const mine = savedHere().filter((x) => x.id !== at?.link).map((x) => opt(`saved:${x.id}`, `${x.name} (${label(x.chamber)})`));
   const open = unsavedHere().filter((ch) => ch !== e.chamber).map((ch) => opt(`unsaved:${ch}`, `Unsaved ${label(ch)} map`));
   const html = opt("", name) + (mine.length + open.length ? `<optgroup label="My maps">${open.join("")}${mine.join("")}</optgroup>` : "") +
-    `<optgroup label="New ${esc(label(e.chamber))} map">${startsOf(e.chamber, e.from).map(([v, l]) => opt(`new:${v}`, l)).join("")}</optgroup>` +
+    `<optgroup label="Start a new ${esc(label(e.chamber))} map from">${startsOf(e.chamber, e.from).filter(([, l]) => l !== name).map(([v, l]) => opt(`new:${v}`, l)).join("")}</optgroup>` +
     `<optgroup label="Other">${newKinds().length > 1 ? opt("other", "Another chamber") : ""}${opt("file", "Load from file")}</optgroup>`;
   if (html !== startMenuHtml) { menu.innerHTML = html; startMenuHtml = html; }
   menu.value = "";
@@ -3312,12 +3316,12 @@ async function pickStart(v: string) {
   if (x && !(await openSaved(x))) notice("This map couldn't be opened", "This state's precincts have changed since it was saved.");
 }
 
-/** Cancel with something drawn: true to discard it. */
-function askDiscard(): Promise<boolean> {
+/** A question with one red answer: true if it was chosen. */
+function askSure(title: string, yes: string, no: string): Promise<boolean> {
   closeNotice();
-  $("notice-title").textContent = "Discard your changes?";
+  $("notice-title").textContent = title;
   $("notice-body").innerHTML = "";
-  noticeButtons("Keep editing", `<button type="button" data-act="drop" class="danger">Discard</button>`);
+  noticeButtons(no, `<button type="button" data-act="drop" class="danger">${yes}</button>`);
   $("notice").hidden = false;
   return new Promise((done) => {
     noticeClosed = () => done(false);
@@ -3329,7 +3333,7 @@ function askDiscard(): Promise<boolean> {
 async function cancelEdit() {
   const code = STATE, e = edit, ch = e?.chamber;
   if (!e || !ch || autosaved()) return;
-  if ((edited() || optWorkers) && !(await askDiscard())) return;
+  if ((edited() || optWorkers) && !(await askSure("Discard your changes?", "Discard", "Keep editing"))) return;
   if (code !== STATE || edit !== e) return;
   if (optWorkers) { stopOptimizing = null; finishOptimizing(null); }
   savePending = null;
@@ -3345,11 +3349,29 @@ async function cancelEdit() {
   void showAfterEdit(e.before, ch, "");
 }
 
+/** Delete the saved map being drawn, then draw on from the chamber's enacted map (user, 2026-12-29). */
+async function deleteEdited() {
+  const code = STATE, e = edit, x = e && !e.nat ? myMaps().find((y) => y.id === copies.get(e.chamber)?.link) : undefined;
+  if (!e || !x || !(await askSure(`Delete "${x.name}"?`, "Delete", "Cancel"))) return;
+  if (code !== STATE || edit !== e) return;
+  if (optWorkers) { stopOptimizing = null; finishOptimizing(null); }
+  clearTimeout(saveTimer);
+  savePending = null;
+  await saving; // (a save under way would bring it back)
+  if (code !== STATE || edit !== e) return;
+  if (!writeMyMaps(myMaps().filter((y) => y.id !== x.id))) return;
+  void dropHistory(x.id);
+  dropCopy(code, e.chamber);
+  putEditing(false);
+  await showAfterEdit(e.before, e.chamber, "");
+  if (code === STATE && !drawing) await startFrom(e.chamber, e.chamber !== CUSTOM && data.enacted[e.chamber].district ? "enacted" : "blank", null);
+}
+
 /** Edit: the map on the screen. */
 async function editShown() {
   const m = shownMap();
   if (!m || drawing) return;
-  if (planMode[view] !== "mine") { await startEdit({ chamber: m.chamber, plan: m.assign, seats: m.seats }); return; }
+  if (planMode[view] !== "mine") { await startEdit({ chamber: m.chamber, plan: m.assign, seats: m.seats, label: planMode[view] === "enacted" && !earlierShown(view) ? START_LABEL.enacted : "Map shown in Explore" }); return; }
   const x = mineMap()!.saved, { chamber, seats, tol, reps, name } = m;
   if (x?.nat) await editNatPart(x.nat);
   else await startEdit({ chamber, seats, tol, reps, name, plan: m.assign, link: x, cont: minePick.startsWith("draw:") });
@@ -3444,6 +3466,7 @@ function showSave() {
       minePick = r;
       showMine(hostView());
     }
+    if (edit) renderStartMenu(); // (a copy is listed right away)
     showSave();
     $("notice-body").querySelector(".mymaps-msg")!.textContent = `Saved "${name}".`;
   };
@@ -3682,6 +3705,7 @@ function renderEditLine() {
   renderStartMenu();
   const size = sizeText(dr.seats, repsTotal());
   $("edit-cancel").hidden = autosaved();
+  $("edit-delete").hidden = !autosaved() || !!edit?.nat;
   $("edit-name").textContent = view === CUSTOM ? size : `${data.enacted[view].label}, ${size}`;
   const whole = dr.count[0] === 0, ev = $<HTMLButtonElement>("edit-eval");
   ev.disabled = !whole || !optimized;
@@ -4527,6 +4551,7 @@ function wireDraw() {
     if (on) document.querySelector(`#draw-table tr[data-d="${d}"]`)?.scrollIntoView({ block: "center" });
   });
   $("edit-cancel").addEventListener("click", () => void cancelEdit());
+  $("edit-delete").addEventListener("click", () => void deleteEdited());
   for (const b of document.querySelectorAll<HTMLButtonElement>("#draw-tool button")) {
     b.addEventListener("click", () => { tool = b.dataset.tool as "paint" | "pan"; if (tool === "paint") focus.hide(); applyDrawStyle(); });
   }
