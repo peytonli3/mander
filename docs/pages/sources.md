@@ -11,11 +11,11 @@
   - State election offices: Idaho, Maine (Senate), [Tennessee](https://sos.tn.gov/elections/results) and [Wisconsin](https://elections.wi.gov/election-result/november-3-2026-general-election-results).
   - Texas: precinct results for 167 of 254 counties, from [OpenElections](https://openelections.net/), [OpenData](https://tryopendata.ai/datasets/opendata/tx-county-precinct-results-2026-general) (Dallas and Tarrant) and [Angelina County](https://www.angelinacounty.net/elections/), on the [Texas Legislative Council's 2026 precincts](https://data.capitol.texas.gov/dataset/precincts) ([CC BY](https://creativecommons.org/licenses/by/4.0/)). The other counties are an approximation: their county totals, from Call the Map, are shared over precincts by 2024 votes. That is about 8% of the state's votes.
   - Votes counted by county or town, such as absentee ballots in some states, are shared over precincts by their 2024 votes.
-- **Statewide totals and electoral votes:** [Federal Election Commission](https://www.fec.gov/introduction-campaign-finance/election-results-and-voting-information/), official 2024 and 2020 results. We also check our own totals against these.
+- **Statewide totals and electoral votes:** [Federal Election Commission](https://www.fec.gov/introduction-campaign-finance/election-results-and-voting-information/), official 2024 and 2020 results. Precinct totals are also checked against these.
 
 ## Precinct boundaries
 
-Most precinct boundaries start from [The New York Times' 2024 precinct-level election results](https://www.nytimes.com/interactive/2025/us/elections/2024-election-map-precinct-results.html). We rebuilt them from Census blocks, so they don't match the originals exactly.
+Most precinct boundaries start from [The New York Times' 2024 precinct-level election results](https://www.nytimes.com/interactive/2025/us/elections/2024-election-map-precinct-results.html). They were rebuilt from Census blocks, so they don't match the originals exactly.
 
 That data comes under the [NYT Computational Use of Data Agreement](https://github.com/nytimes/presidential-precinct-map-2024/blob/main/LICENSE), which is non-commercial. If you reuse the precinct data, you need to credit The New York Times and follow the same terms.
 
@@ -47,7 +47,7 @@ Most enacted plan maps come from the Census Bureau. Maps redrawn in 2025 and 202
 
 ## Software
 
-- **Random maps:** [GerryChain](https://github.com/mggg/GerryChain) and [RustReCom](https://github.com/mggg/frcw.rs), from the MGGG Redistricting Lab. We modified RustReCom for our searches.
+- **Random maps:** [GerryChain](https://github.com/mggg/GerryChain) and [RustReCom](https://github.com/mggg/frcw.rs), from the MGGG Redistricting Lab. The searches use a modified RustReCom.
 - **Map display:** [MapLibre](https://maplibre.org/), [PMTiles](https://github.com/protomaps/PMTiles) and [Tippecanoe](https://github.com/felt/tippecanoe).
 - **Background map:** [OpenFreeMap](https://openfreemap.org), © [OpenMapTiles](https://openmaptiles.org), with data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
 - **Data processing:** Python, with GeoPandas, Shapely, NumPy, SciPy, pandas and NetworkX.
@@ -72,7 +72,7 @@ Court cases and law:
 
 - [*Shaw v. Reno*](https://www.law.cornell.edu/supct/html/92-357.ZO.html) (1993), [*Gill v. Whitford*](https://www.law.cornell.edu/supremecourt/text/16-1161) (2018) and [*Rucho v. Common Cause*](https://www.law.cornell.edu/supremecourt/text/18-422) (2019), U.S. Supreme Court.
 - *Louisiana v. Callais* (2026), as explained by the [Congressional Research Service](https://www.congress.gov/crs-product/LSB11431) and the [National Conference of State Legislatures](https://www.ncsl.org/state-legislatures-news/details/supreme-court-narrows-voting-rights-act-upending-redistricting-law).
-- Harry Black and Emily Lau, [Status of Partisan Gerrymandering Claims Across the Country](https://statedemocracy.law.wisc.edu/2024-partisan-gerrymandering-explainer/2024/New-York-2/), University of Wisconsin Law School. Our source for the state court cases.
+- Harry Black and Emily Lau, [Status of Partisan Gerrymandering Claims Across the Country](https://statedemocracy.law.wisc.edu/2024-partisan-gerrymandering-explainer/2024/New-York-2/), University of Wisconsin Law School. Source for the state court cases.
 
 How redistricting works, and its history:
 

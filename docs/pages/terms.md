@@ -14,7 +14,7 @@ We grant you permission to use the Service, and to copy and share the maps and d
 
 The Service includes districting plans generated to favor a political party ("Example Maps"). Example Maps are provided solely for research, educational and informational purposes.
 
-You may not submit, propose or advocate for the adoption of any map obtained from or drawn with the Service, including any Example Map, or any plan substantially derived from one, to or by any commission, legislature, court or other governmental body, without our prior written consent. This includes public testimony. To ask for consent, use the [contact page](./contact.html). Our consent does not waive the license or terms of any data source.
+Ask for our written consent before using any map obtained from or drawn with the Service, including any Example Map, or any plan substantially derived from one, in a submission, proposal or testimony to a commission, legislature, court or other governmental body, or in advocating for its adoption by one. You can ask through the [contact page](./contact.html). Our consent does not waive the license or terms of any data source.
 
 You must obtain our prior written consent to use the Service for any other purposes. We reserve all rights that are not expressly granted to you under these terms or by law.
 
@@ -36,7 +36,7 @@ Election results come from the Redistricting Data Hub, The New York Times, Call 
 
 ## Maps you draw
 
-You own the maps you draw. The data they contain remains subject to these terms and to the terms of its sources. Submitting or proposing them for adoption requires our prior written consent, as described under Permitted use. You are responsible for the maps you draw, publish or submit, and for complying with any applicable laws and rules.
+You own the maps you draw. The data they contain remains subject to these terms and to the terms of its sources. Ask for our written consent before submitting or proposing them for adoption, as described under Permitted use. You are responsible for the maps you draw, publish or submit, and for complying with any applicable laws and rules.
 
 ## Information only
 

@@ -1,6 +1,8 @@
 // The tour for first-time visitors (user, 2026-12-27): eight cards, each pointing at one part of the page, the rest dimmed.
 // The parts pointed at stay usable, the dimmed ones take no clicks (user, 2026-12-27). The tour follows what the visitor does.
 
+import { unfold } from "./folds";
+
 export type Where = "us" | "loading" | "state" | "edit";
 export interface TourPage {
   where(): Where;
@@ -22,15 +24,15 @@ const SEEN = "mander:tour-seen";
 const PHONE = "(max-width: 760px)", TOUCH = `${PHONE}, (pointer: coarse)`;
 const STEPS: { at: string[]; text: string; touch?: string }[] = [
   { at: ["#map"], text: "Click a state to see its maps." },
-  { at: ["#map"], text: "Displayed on the map are the current districts. Click one to see how its counties voted." },
-  { at: ["#float-box"], text: "Display the votes from another election, or move the slider to see how a swing would change the results." },
+  { at: ["#map"], text: "The map shows the current districts. Click one to see how its counties voted." },
+  { at: ["#float-box"], text: "Pick another election, or move the slider to see how a swing would change the results." },
   { at: ["#plan-buttons, #plan-buttons-opt"], text: "You can also see random maps and gerrymanders here." },
-  { at: ["#edit-map, #new-map"], text: "Click Edit to change this map. New starts a blank map." },
-  { at: ["#map", "#brush-head, .tool-row, #brush"],
+  { at: ["#edit-map", "#mode-tabs"], text: "Click Edit this map to change it. To start from a blank map or another one, click Draw." },
+  { at: ["#map", "#tools-box"],
     text: "Drag on the map to add precincts to the selected district. Right-click another district to switch to it, and press P to switch to pan mode.",
     touch: "Drag on the map to add precincts to the selected district. Tap another district in the table to switch to it, and tap Pan to move the map." },
-  { at: ["#polish-head, #opt-target, #opt-margin, #opt-floor, #opt-time"], text: "This tool evens out the populations and smooths the borders for you." },
-  { at: ["#edit-actions"], text: "Save keeps the map in this browser. You can also copy a link to it or export it to other mapping apps." },
+  { at: ["#polish-box"], text: "This tool balances populations and cleans up district shapes." },
+  { at: ["#edit-actions"], text: "Save keeps the map in this browser. Share copies a link to it or exports it to other mapping apps." },
 ];
 
 const DISTRICTS = 1, BOX = 2, PLANS = 3, EDIT = 4, DRAW = 5; // places in STEPS
@@ -109,6 +111,7 @@ export function startTour(page: TourPage) {
 
   /** Bring the step's part of the panel into view, below the heading that stays in place. */
   const scrollTo = () => {
+    for (const sel of STEPS[step].at) for (const e of sel === "#map" ? [] : document.querySelectorAll(sel)) unfold(e);
     const el = document.querySelector<HTMLElement>(STEPS[step].at.at(-1)!), panel = el?.closest<HTMLElement>("#panel");
     if (!el || !panel || el.closest("#edit-head")) return;
     const head = document.querySelector<HTMLElement>(step >= DRAW ? "#edit-head" : "#brand")!.offsetHeight + 12;

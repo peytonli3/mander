@@ -1,6 +1,6 @@
 # Detecting gerrymanders and drawing fair maps
 
-There's no single test for a gerrymander. These are the methods researchers and courts use most, and none of them is enough alone.
+There's no single test for a gerrymander. These are the methods researchers and courts use most.
 
 ## Looking at the shapes
 
@@ -8,11 +8,11 @@ The oldest test is whether a district looks strange. It can be put in numbers: t
 
 Courts have taken shapes seriously. In *Shaw v. Reno* (1993), a case about a winding North Carolina district drawn by race, the Supreme Court wrote that redistricting is an area ["in which appearances do matter."](https://www.law.cornell.edu/supct/html/92-357.ZO.html)
 
-A bad score isn't proof of a gerrymander, since coastlines, rivers and city limits make ugly districts too. A good score doesn't rule one out either, because [tidy maps can still be strong gerrymanders](./findings.html).
+Coastlines, rivers and city limits make ugly districts too, and [tidy maps can still be strong gerrymanders](./findings.html).
 
 ## Comparing seats with votes
 
-It seems wrong for a party to get a third of the votes and none of the seats, but single-member districts often don't give proportional results. Massachusetts has nine districts, and Trump won 37% of its two-party vote in 2024. Republican voters there are spread so evenly, though, that 999 of our 1,000 random maps give them no seats at all.
+It seems wrong for a party to get a third of the votes and none of the seats, but single-member districts often don't give proportional results. Massachusetts has nine districts, and Trump won 37% of its two-party vote in 2024. Republican voters there are spread so evenly, though, that 999 of 1,000 random maps give them no seats at all.
 
 ## Formulas based on votes
 
@@ -25,7 +25,7 @@ Several formulas score a map with a single number.
 
 These metrics are quick to compute, but can give the wrong answer. [One comparison of these measures](https://arxiv.org/pdf/1805.12572) found the efficiency gap among the more reliable and the mean–median difference and partisan bias among the less reliable.
 
-Tennessee's current map, for example, splits the Democrats of Memphis and Nashville among several districts, and Harris carries none of the nine. However, the mean–median difference says the map favors Democrats by 2.8 points. Splitting the cities left most districts at 37 to 40% Democratic, which raised the median. The formula assumes the middle district is close to being won, and in a state this lopsided it isn't. On our strongest Democratic gerrymander of Tennessee, which wins four seats, the same measure says the map favors Republicans.
+Tennessee's current map, for example, splits the Democrats of Memphis and Nashville among several districts, and Harris carries none of the nine. However, the mean–median difference says the map favors Democrats by 2.8 points. Splitting the cities left most districts at 37 to 40% Democratic, which raised the median. The formula assumes the middle district is close to being won, and in a state this lopsided it isn't. On the strongest Democratic gerrymander found for Tennessee, which wins four seats, the same measure says the map favors Republicans.
 
 A mapmaker can also draw a gerrymander that gets a good score. [One study](https://arxiv.org/abs/2409.17186) had a computer search for lopsided maps that still looked fine on a given formula. It worked for all four formulas they tried, including the efficiency gap, mean–median and declination.
 
@@ -49,7 +49,7 @@ This has become the main kind of statistical evidence used in court:
 
 Researchers publish their own sets. The [ALARM Project](https://alarm-redist.org/fifty-states/) has 5,000 simulated congressional maps per state that try to follow each state's actual rules. The Princeton Gerrymandering Project [grades maps](https://gerrymander.princeton.edu/redistricting-report-card-methodology/) partly by where they fall among simulated ones.
 
-The answer depends on which rules the computer follows, and ours follow only population and connection. The random average isn't necessarily fair either, since it carries over any advantage that geography gives one side.
+The answer depends on which rules the computer follows. The random maps here follow only population and connection. The random average isn't necessarily fair either, since it carries over any advantage that geography gives one side.
 
 ## Looking at how it was drawn
 
@@ -61,7 +61,7 @@ Courts weigh this too. New York's highest court [looked at](https://statedemocra
 
 Diluting the votes of a racial group is a separate legal question with its own test, from the 1986 case *Thornburg v. Gingles*. Challengers have to show that the group is large and compact enough to be a majority in another district, that its members tend to vote together, and that white voters usually vote as a bloc to defeat their candidates. Experts estimate the voting patterns by comparing precinct results with census data.
 
-*Louisiana v. Callais* made this much harder in 2026. Challengers now [have to separate race from party](https://www.ncsl.org/state-legislatures-news/details/supreme-court-narrows-voting-rights-act-upending-redistricting-law), and in much of the South the two overlap heavily. Our maps and random comparisons don't look at race at all.
+*Louisiana v. Callais* made this much harder in 2026. Challengers now [have to separate race from party](https://www.ncsl.org/state-legislatures-news/details/supreme-court-narrows-voting-rights-act-upending-redistricting-law), and in much of the South the two overlap heavily. The gerrymanders and random maps here don't look at race at all.
 
 # Drawing a fair map
 
@@ -77,7 +77,7 @@ People who agree that gerrymandering is bad often disagree about what a fair map
 Most reforms are about who draws the districts.
 
 - **Independent commissions** take the job away from the legislature. How well that works depends on who picks the members and what happens when they tie.
-- **Strict criteria** set the rules in advance. Our results suggest that compactness and county rules help, but still allow strong gerrymanders.
-- **Public scrutiny.** Software is now good enough that anyone can draw an alternative and show that a fairer map was possible. You can [do it here](./map.html): open a state and press Edit.
+- **Strict criteria** set the rules in advance. [Findings](./findings.html) suggests that compactness and county rules help, but still allow strong gerrymanders.
+- **Public scrutiny.** Software is now good enough that anyone can draw an alternative and show that a fairer map was possible. You can [do it here](./map.html): open a state and press Draw.
 - **Dividing the work.** In one [proposed method](https://arxiv.org/abs/1710.08781), one party draws a map, the other freezes one district and redraws the rest, and they take turns until every district is frozen, so neither side has to trust the other.
 - **A different electoral system.** If each district elected several members by proportional representation, the lines would matter much less. Federal law currently requires single-member House districts, but they are not constitutionally mandated.

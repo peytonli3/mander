@@ -38,25 +38,25 @@ function cartoon(el: HTMLElement) {
 
 // card pictures, 200 x 120
 const svg = (inner: string) => `<svg viewBox="0 0 200 120" aria-hidden="true">${inner}</svg>`;
-const mini = (k: string) => { const s = 184 / W; return `<g transform="translate(8 ${60 - (H * s) / 2}) scale(${s})" stroke="#fff" stroke-width="2">${districts(maps[k])}</g>`; };
+const mini = (k: string) => { const s = 184 / W; return `<g transform="translate(8 ${60 - (H * s) / 2}) scale(${s})" stroke="#14233f" stroke-width="2.4">${districts(maps[k])}</g>`; };
 function histogram(): string {
   const n = data.hist, lo = Math.min(data.enacted, n.findIndex((x) => x > 0)), hi = n.length - 1 - [...n].reverse().findIndex((x) => x > 0);
   const w = 160 / (hi - lo + 1), top = Math.max(...n), x = 20 + (data.enacted - lo + 0.5) * w;
   let s = "";
-  for (let i = lo; i <= hi; i++) if (n[i]) { const h = Math.max(1.5, (82 * n[i]) / top); s += `<rect x="${20 + (i - lo) * w + 1.5}" y="${104 - h}" width="${w - 3}" height="${h}" rx="2" fill="#a9a9a9"/>`; }
-  return `${s}<path d="M16 104H184" stroke="#777"/><path d="M${x} 14V104" stroke="#e76624" stroke-width="3" stroke-dasharray="5 4"/>`;
+  for (let i = lo; i <= hi; i++) if (n[i]) { const h = Math.max(1.5, (82 * n[i]) / top); s += `<rect x="${20 + (i - lo) * w + 1.5}" y="${104 - h}" width="${w - 3}" height="${h}" rx="2" fill="#6f87a6"/>`; }
+  return `${s}<path d="M0 104H200" stroke="#6f87a6"/><path d="M${x} 14V104" stroke="#fff" stroke-width="3" stroke-dasharray="5 4"/>`;
 }
 function grid(): string { // districts assembled from small units
-  const rows = ["1112222", "1113322", "1433352", "4443555", "4446655"], S = 20, X = 30, Y = 10, fill = ["#dbe9fb", "#f7d9d5", "#e9e9e9", "#c5dcf8", "#f2c1bb", "#dcdcdc"];
+  const rows = ["1112222", "1113322", "1433352", "4443555", "4446655"], S = 29, X = -2, Y = -12, fill = ["#33527f", "#7d4350", "#4b5a72", "#426696", "#955261", "#5b6a82"];
   let s = "", l = "";
   rows.forEach((r, y) => [...r].forEach((c, x) => {
-    s += `<rect x="${X + x * S}" y="${Y + y * S}" width="${S}" height="${S}" fill="${fill[+c - 1]}" stroke="#fff"/>`;
+    s += `<rect x="${X + x * S}" y="${Y + y * S}" width="${S}" height="${S}" fill="${fill[+c - 1]}" stroke="#14233f"/>`;
     if (rows[y - 1]?.[x] !== c) l += `M${X + x * S} ${Y + y * S}h${S}`;
     if (r[x - 1] !== c) l += `M${X + x * S} ${Y + y * S}v${S}`;
   }));
-  return `${s}<path d="${l}M${X} ${Y + 5 * S}h${7 * S}v${-5 * S}" fill="none" stroke="#1f1f1f" stroke-width="2" stroke-linecap="square"/>`;
+  return `${s}<path d="${l}M${X} ${Y + 5 * S}h${7 * S}v${-5 * S}" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="square"/>`;
 }
-const patch = () => `<g stroke="#fff" stroke-width=".7">${(data.patch as unknown as District[]).map(([v, p]) => `<path d="${p}" fill="${shareColor(v)}"/>`).join("")}</g>`;
+const patch = () => `<g stroke="#14233f" stroke-width=".8">${(data.patch as unknown as District[]).map(([v, p]) => `<path d="${p}" fill="${shareColor(v)}"/>`).join("")}</g>`;
 const PICTURES: Record<string, () => string> = { findings: () => mini("dem"), detecting: histogram, methodology: grid, sources: patch };
 
 /** The list of links right after "[[chart: cards]]" as cards, each with its picture. */
@@ -71,13 +71,12 @@ function cards(el: HTMLElement) {
   list.remove();
 }
 
-/** Everything above the first heading, with the header, on a pale band: text left, maps right. */
+/** Everything down to the maps, with the header, on a pale band: text left, maps right. */
 export function drawHome(doc: HTMLElement) {
   const band = document.createElement("div"), text = document.createElement("div"), inner = document.createElement("div");
   band.id = "band"; inner.className = "in"; text.className = "text";
-  const first = doc.querySelector("h2");
-  while (doc.firstChild && doc.firstChild !== first) text.append(doc.firstChild);
-  const fig = text.querySelector<HTMLElement>('[data-chart="threemaps"]')!;
+  const fig = doc.querySelector<HTMLElement>('[data-chart="threemaps"]')!;
+  while (doc.firstChild !== fig) text.append(doc.firstChild!);
   inner.append(text, fig);
   band.append(document.getElementById("site")!, inner);
   doc.before(band);

@@ -6,13 +6,11 @@ Every ten years, each US state redraws their US congressional districts and thei
 
 [[chart: threemaps]]
 
-## What you can do
-
-The maps page has current district plans for US congress and most state legislative chambers. For each chamber covered, you could also see 1,000 random maps, the strongest gerrymanders we could find for either party, and several kinds of fair maps. You can also draw your own map: open a state, press Edit, and paint precincts into districts. Save your maps in your browser, share them with a link, or export them to other mapping apps.
+The maps page has current district plans for US congress and most state legislative chambers. For each chamber covered, you could also see 1,000 random maps, the strongest gerrymanders found for either party, and several kinds of fair maps. You can also draw your own map: open a state, press Draw, and paint precincts into districts. Save your maps in your browser, share them with a link, or export them to other mapping apps.
 
 [[chart: cards]]
 
-- [Findings](./findings.html): what we learned from trying to gerrymander the whole country.
+- [Findings](./findings.html): what happens when a computer gerrymanders the whole country.
 - [Detecting gerrymanders](./detecting.html): how people test whether a map is a gerrymander, and ways to draw a fair one.
 - [Methodology](./methodology.html): how every map is scored, and how the maps were made.
 - [Sources](./sources.html): credits and data sources.
@@ -25,7 +23,7 @@ Gerrymandering is drawing districts to help a party, a group or a particular pol
 
 Every ten years, after the US census, the 435 seats of the US House of Representatives are re-divided among the states by population, and new congressional maps are drawn. The maps are drawn at the state level, and each state does so differently: in most states, the legislature passes a map like any other bill. After the 2020 census, commissions had the main responsibility for congressional maps in [11 of the 44 states](https://www.congress.gov/crs_external_products/IN/PDF/IN11053/IN11053.6.pdf) with more than one district. Meanwhile, when a legislature deadlocks or a map is struck down, a court often ends up choosing one.
 
-States can also redraw between censuses, though this was historically a rare practice. Since the summer of 2025, however, [ten have done so](https://www.ncsl.org/redistricting-and-census/changing-the-maps-tracking-mid-decade-redistricting), most of them for partisan advantage.
+States can also redraw between censuses, though this was historically a rare practice. Since the summer of 2025, however, [ten have done so](https://www.ncsl.org/redistricting-and-census/changing-the-maps-tracking-mid-decade-redistricting), most of them for partisan advantage. Missouri's voters [rejected its new map](https://missouriindependent.com/2026/11/03/missouri-voters-reject-trump-backed-congressional-map-dealing-gop-redistricting-defeat/) in November 2026.
 
 There are few laws and rules regarding redistricting:
 
@@ -37,7 +35,7 @@ In 2019, the Supreme Court ruled in [*Rucho v. Common Cause*](https://www.law.co
 
 As a result, in many states where one political party has unilateral control over the redistricting process (usually through controlling the state legislature), district maps are drawn strategically in a way that increases the safety of the seats that they hold, while reducing the number of opponent-held districts and competitive districts. As the redistricting process applies to state legislatures themselves, gerrymandering could effectively lock in partisan advantages long-term.
 
-## How gerrymandering works
+## How does gerrymandering work?
 
 Gerrymandering works by wasting the other side's votes through packing and cracking: You can "pack" their voters into a few districts they win by huge margins, or "crack" a group of them across several districts where they always fall a bit short. Most gerrymanders do both.
 
@@ -47,7 +45,7 @@ Here are fifty voters, 30 blue and 20 red, divided into five districts of ten.
 
 In the third picture, blue has 60% of the voters but only wins two of the five seats. Twenty blue voters are packed into two districts where nobody votes red, while the other ten are cracked across three districts that red wins 6–4 or 8–2.
 
-## Why gerrymandering matters
+## Why does it matter?
 
 The most direct harm of gerrymandering is that it lets politicians choose their voters. With gerrymandered maps, a party may keep all of its seats comfortably even when it loses ground with voters across the state. If the lines are drawn so that districts are safe, individual voters lose much of their influence over elected officials.
 

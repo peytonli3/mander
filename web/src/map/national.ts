@@ -151,7 +151,7 @@ async function useYear(st: StateNat): Promise<void> {
 function pick(st: StateNat, s: NatSetting): { assign: ArrayLike<number> | null; note: string; key?: string } {
   if (s.plan === "before" && st.before) return { assign: st.before, note: "", key: "before" };
   if (s.plan === "random") return st.random ? { assign: st.random, note: "", key: "random" } : { assign: null, note: "no random maps" };
-  if (s.plan !== "optimized") return { assign: st.enacted, note: st.enacted ? "" : "no enacted plan", key: "enacted" };
+  if (s.plan !== "optimized") return { assign: st.enacted, note: st.enacted ? "" : "no enacted map", key: "enacted" };
   const o = st.opt;
   if (!o) return { assign: null, note: "no optimized maps yet" };
   if (s.kind !== "gerrymander") {

@@ -13,8 +13,8 @@ export function termsNote(): string {
   return "For noncommercial, nonpartisan use only, and never for gerrymandering: drawing a plan, district or community of " +
     "interest map to favor or disfavor an incumbent, candidate, donor or political party, or to deny racial or language " +
     "minorities an equal opportunity to participate and elect representatives of their choice. Anyone it is shared with must " +
-    "agree to the same terms; any other use needs written permission. Maps may not be submitted or proposed for adoption to any commission, " +
-    "legislature, court or other governmental body without prior written permission. Credit Mandle in any use. " +
+    "agree to the same terms; any other use needs written permission. Ask for written permission before submitting or proposing a map for " +
+    "adoption to any commission, legislature, court or other governmental body. Credit Mandle in any use. " +
     `Terms of use: ${new URL("./terms.html", location.href).href}. ` +
     "This map was created using data from the Redistricting Data Hub. Precinct boundaries: The New York Times " +
     "(NYT Computational Use of Data Agreement, Non-Commercial).";
