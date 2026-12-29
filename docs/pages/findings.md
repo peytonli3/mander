@@ -6,7 +6,7 @@ Gerrymanders are found and judged solely using voting data from the 2024 preside
 
 ## Results
 
-With random maps, Trump wins about 235 of the 435 House seats and Harris about 200. If Republicans drew every map, they could win 364. Meanwhile, if Democrats did, they could win 353, for an overall swing of approximately 280 seats. However, many of these seats would be extremely fragile and susceptible to flipping.
+With random maps, Trump wins about 235 of the 435 House seats and Harris about 200. If Republicans drew every map, they could win 366. Meanwhile, if Democrats did, they could win 356, for an overall swing of approximately 290 seats. However, many of these seats would be extremely fragile and susceptible to flipping.
 
 The current maps give Democrats 201 seats, almost exactly the random average. Several are strong gerrymanders, but they go in both directions and roughly offset each other.
 
@@ -14,7 +14,7 @@ The current maps give Democrats 201 seats, almost exactly the random average. Se
 
 People usually notice a gerrymander by its odd shapes, but requiring compact districts removes only part of the advantage.
 
-A map's compactness is scored from 0%, about what the messiest random maps get, to 100%, the most compact map found for that state. Requiring 40% compactness only costs Republicans 4 of their 129 extra seats. Requiring 60% still leaves them 117. Even at 80%, where the maps look neat, each party keeps more than two-thirds of its advantage.
+A map's compactness is scored from 0%, about what the messiest random maps get, to 100%, the most compact map found for that state. Requiring 40% compactness only costs Republicans 5 of their 131 extra seats. Requiring 60% still leaves them 117. Even at 80%, where the maps look neat, each party keeps more than two-thirds of its advantage.
 
 [[chart: limits]]
 
@@ -22,7 +22,7 @@ Democrats lose more to compactness restrictions than Republicans do. The likely 
 
 ## Keeping counties whole removes some of the advantage
 
-The other common rule is to avoid splitting counties. With no compactness rule at all, it removes about a third of the Republican advantage and 40% of the Democratic one. Adding the strictest compactness rule on top brings both parties to their lowest totals. Even then, Republicans can still win 70 seats more than random maps give them, and Democrats 74.
+The other common rule is to avoid splitting counties. With no compactness rule at all, it removes about a third of the Republican advantage and 40% of the Democratic one. Adding the strictest compactness rule on top brings both parties to their lowest totals. Even then, Republicans can still win 71 seats more than random maps give them, and Democrats 75.
 
 ## Gerrymanders rely on narrow wins
 
@@ -32,7 +32,7 @@ Narrow wins can easily be lost in a bad year. If the mapmaker wants every seat c
 
 [[chart: margin]]
 
-There is a tradeoff here between more seats and safer seats: if a mapmaker would like to maximize the number of seats that their party holds with a 20-point cushion, Republicans can lock up 240, about what they win on random maps by any margin, and Democrats 229.
+There is a tradeoff here between more seats and safer seats: if a mapmaker would like to maximize the number of seats that their party holds with a 20-point cushion, Republicans can lock up 244, about what they win on random maps by any margin, and Democrats 235.
 
 ## Far more districts could be competitive
 
@@ -67,8 +67,8 @@ Maps drawn by courts, independent commissions or both parties together score far
 Each map is measured by how far it is from giving each racial and ethnic group a share of the districts that matches its share of the state's adults. Each district counts toward the groups that live there, mostly the largest one, and the score adds up how far each group ends up from its fair share. The comparison covers the 37 states with three or more districts.
 
 - Most current maps come closer than random maps. In 28 of the 37 states, the map in use is closer than a typical random map, and in 19 it is closer than 9 out of 10 random maps. Georgia, Alabama, Louisiana, South Carolina, Illinois, New York, New Jersey and Virginia are among the closest. Mapmakers draw districts around minority communities on purpose, often because the Voting Rights Act requires it, while random maps tend to split those communities up. Alabama's and Louisiana's second districts where Black voters can choose their representative came out of court cases.
-- Republican gerrymanders are usually further off. In 19 states, the strongest Republican map is further off than 9 out of 10 random maps. Race and party overlap, especially in the South, so a map that splits up or packs in Democratic voters does the same to Black and Hispanic voters.
-- Democratic gerrymanders vary by region. In Maryland, Michigan, Minnesota, New Jersey, New York, Pennsylvania and Virginia, the strongest Democratic map is further off than any random map, because it spreads dense city neighborhoods across several districts. In Alabama, Louisiana and Mississippi it comes closer than the map in use: to win more seats there, Democrats have to draw more districts where Black voters are a majority or close to one.
+- Republican gerrymanders are usually further off. In 21 states, the strongest Republican map is further off than 9 out of 10 random maps. Race and party overlap, especially in the South, so a map that splits up or packs in Democratic voters does the same to Black and Hispanic voters.
+- Democratic gerrymanders vary by region. In Maryland, Michigan, Minnesota, New Jersey, Pennsylvania and Virginia, the strongest Democratic map is further off than any random map, because it spreads dense city neighborhoods across several districts. In Alabama, Louisiana and Mississippi it comes closer than the map in use: to win more seats there, Democrats have to draw more districts where Black voters are a majority or close to one.
 - Tennessee's current map is further off than every random map: it divides Nashville's and Memphis' Black populations among three districts each.
 
 These gerrymanders ignore the Voting Rights Act, so many of them couldn't be used. The counts are of adults, not citizens, which makes Hispanic representation look closer to fair than it is where many adults aren't citizens.

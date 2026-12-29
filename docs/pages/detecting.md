@@ -67,7 +67,7 @@ Diluting the votes of a racial group is a separate legal question with its own t
 
 People who agree that gerrymandering is bad often disagree about what a fair map is, and some of the goals conflict. The maps page has a version of each of the maps below for every state with more than one seat.
 
-- **Most compact.** Ignores politics altogether. It's easy to explain and hard to manipulate, but it keeps whatever advantage geography gives. Nationally these maps give Democrats 211 of 435 seats.
+- **Most compact.** Ignores politics altogether. It's easy to explain and hard to manipulate, but it keeps whatever advantage geography gives. Nationally these maps give Democrats 213 of 435 seats.
 - **Proportional to votes.** Seats track votes as closely as possible, including when the statewide vote shifts. These maps, however, are drawn with reference to election results, have fewer competitive districts than random maps, and some states can't get close.
 - **Symmetric.** Starts from what random maps look like, then evens it out so both parties would get the same number of seats for the same share of the vote.
 - **Highly competitive.** As many close districts as possible. More seats are in play, but a small swing can flip a lot of them at once.

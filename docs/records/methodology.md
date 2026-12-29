@@ -305,6 +305,17 @@ check (`pipeline/optimize/parity.py`) confirms all three give the same scores.
   the line" alternative is gone, since the best map now always has the most. The searches still climb the old sum (its soft line
   tells them when a seat is close); only the choice between maps uses the levels. `seat_push.py` counts a seat from just past the line
   (0.9 points past it before), and `seat_add.py` searches for one more seat where the votes allow it.
+- 2026-12-28 (user), random U.S. House maps whose districts were in pieces: six states (GA, IN, MD, MO, MS, NY) drawn again from scratch.
+  Random maps are never repaired or edited, and the compactness levels move with the new draws; saved maps that end up under
+  a level that moved are polished back over it (`nudge.py`), without a new search. Every state's set was re-picked on 2026-12-28 and 29.
+- 2026-12-28 and 29 (user), searches under the new ranking, only for settings below the best possible: `seat_past.py` for one more seat past
+  the margin (starting from the In reach and Any maps), `seat_add.py` for one more seat over even, `seat_levels.py` for the compactness
+  levels from the lowest up (a level is skipped when the best map of the level below already meets it). `clean_first.py` polishes on
+  shape alone before the full formula, and its --lift option raises the votes to spare first; the later searches have that cleanup built in.
+  Seats past the margin gained in the last round: MI D+5 (10 to 11); VA D+15 (8 to 9) and D+20 (7 to 8); NJ R+15 (4 to 5) and R+20 (2 to 3);
+  NC D+10 (10 to 11) and R+20 (9 to 10); GA R+15 (11 to 12); OH R+15 (13 to 14), D+15 (6 to 8) and D+20 (5 to 6). Some of these win fewer seats in all, which the ranking allows.
+- 2026-12-28 (user), the web optimizer works in stages: population balance, then shape, then the score. The score stage is skipped when the
+  compactness level isn't reached.
 - 2026-12-21, later: the chance to hold is worth about the same per point from a tie to 8 points, so Georgia's Republican
   map went from 14 seats at R+1.7 to R+4.1 to eight seats under R+1. Safety is now the average of margin / (margin + 10
   points), still at weight 8: over 76 maps, 13 weakest seats 2 points or more safer and 2 weaker than before the day's
