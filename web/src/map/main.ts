@@ -3134,7 +3134,6 @@ function precinctTip(pid: number): string {
     <div class="tt-title">${unitTitle(pid, county, precinctName(pid))}</div>
     ${swing && tp > 0 ? voteRows(share * tp, (1 - share) * tp, p.total[pid], true, true, undefined, t) : voteRows(p.dem[pid], p.rep[pid], p.total[pid], false, true, undefined, t)}
     <div class="tt-grid">${swingRows([pid])}
-      <span>All candidates</span><span>${int(p.total[pid])} votes</span>
       <span>Population</span><span>${int(p.pop[pid])}</span>
       ${demo ? demoRow(demo, [pid], colorGroup) : ""}
     </div>${estimatedNote(pid)}`;
@@ -3219,7 +3218,6 @@ function onHover(e: MapLayerMouseEvent) {
       <div class="tt-title">${esc(p.county_names[c] ?? c)}</div>
       ${swing && tp > 0 && !Number.isNaN(sh) ? voteRows(sh * tp, (1 - sh) * tp, total, true, true, undefined, thirdOf(ids)) : voteRows(dem, rep, total, false, true, undefined, thirdOf(ids))}
       <div class="tt-grid">${swingRows(ids)}
-        <span>All candidates</span><span>${int(total)} votes</span>
         <span>Population</span><span>${int(pop)}</span>
         ${demo ? demoRow(demo, ids, colorGroup) : ""}
       </div>`;
@@ -4105,7 +4103,7 @@ function renderDrawPanel() {
   const overallNote = !Number.isNaN(overall) && optimized ? ` <span class="muted" title="0%: least compact random maps. 100%: most compact map found">(${compactPct(overall)}% compact)</span>` : "";
   $("draw-table").innerHTML = `<table>
     <thead><tr><th>District</th><th>Population</th>${mem ? `<th>Reps</th><th title="People more or fewer than that many reps' share">Off by</th><th>Margin</th><th title="Democratic and Republican reps">Seats</th>`
-      : `<th>Deviation</th><th>Margin</th><th title="Polsby–Popper compactness (1 is a circle)">PP</th>`}<th></th></tr></thead>
+      : `<th>Deviation</th><th>Margin</th><th title="Polsby–Popper compactness (1 is a circle)">Compactness</th>`}<th></th></tr></thead>
     <tbody>${rows.join("")}</tbody>
     <tfoot><tr><td colspan="3">Compactness${filled < n ? " (drawn districts)" : ""}</td>
       <td colspan="${mem ? 4 : 3}" class="overall">${Number.isNaN(overall) ? "" : overall.toFixed(3) + overallNote}</td></tr></tfoot></table>`;
@@ -4203,7 +4201,20 @@ function renderDrawChip() {
     `<span>${int(s.pop)} <span class="${Math.abs(s.dev) > tol ? "warn" : "muted"}">${s.count ? s.devText : "empty"}</span></span>` +
     (Number.isNaN(s.share) ? "" : `<span style="color:${winnerColor(s.share)}"><b>${marginLabel(s.share)}</b></span>${s.reps ? `<span>${repsText(dhondt(s.share, s.reps))}</span>` : ""}`) +
     (s.pieces > 1 ? `<span class="warn">⚠ ${s.pieces} pieces</span>` : "") +
-    `<span class="muted keys">right-click: select · [ ]: cycle</span>`;
+    (switchedBefore() ? "" : `<span class="muted keys">right-click: select · [ ]: cycle</span>`);
+}
+
+/** The hint above goes once the visitor has switched districts that way (user, 2026-12-29); the bubbles by the tools still say how. */
+const SWITCHED = "mander:switched-district";
+let switched: boolean | null = null;
+function switchedBefore(): boolean {
+  if (switched === null) try { switched = localStorage.getItem(SWITCHED) !== null; } catch { switched = false; }
+  return switched;
+}
+function noteSwitch() {
+  if (switchedBefore()) return;
+  switched = true;
+  try { localStorage.setItem(SWITCHED, "1"); } catch { /* (storage off: for this visit) */ }
 }
 
 function selectDistrict(k: number) {
@@ -5042,6 +5053,7 @@ function wireDraw() {
     else if ((e.ctrlKey || e.metaKey) && k === "y") { e.preventDefault(); undoRedo(true); }
     else if ((e.key === "[" || e.key === "]") && drawings.has(view)) {
       const n = drawings.get(view)!.seats + 1; // 0 = unassigned (eraser)
+      noteSwitch();
       selectDistrict((selDistrict + (e.key === "]" ? 1 : n - 1)) % n);
     }
     else if (e.key === " " && !spaceDown) { e.preventDefault(); spaceDown = true; applyDrawStyle(); $("brush-cursor").hidden = true; }
@@ -5667,6 +5679,7 @@ function wireDrawMap() {
   map.on("contextmenu", (e) => {
     if (!drawing) return;
     e.preventDefault();
+    noteSwitch();
     pickDistrictAt(e.point.x, e.point.y);
   });
   map.getCanvas().addEventListener("contextmenu", (ev) => { if (drawing) ev.preventDefault(); });
