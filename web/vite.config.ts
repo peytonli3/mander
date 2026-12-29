@@ -121,11 +121,11 @@ function submitPlan(): Plugin {
             if (!(j?.format === "mander-plan" && /^[A-Z]{2}$/.test(j.state) && /^[a-z]+$/.test(j.chamber) && Array.isArray(j.assignment) &&
               j.assignment.length === j.n_precincts && j.assignment.every((x: unknown) => Number.isInteger(x) && (x as number) >= 1 && (x as number) <= j.seats)))
               return reply(400, { error: "every precinct needs a district" });
-            j.author = String(j.author ?? "").trim().slice(0, 40) || "anonymous";
+            delete j.author; // (names aren't kept; user, 2026-12-29)
             const id = `${j.chamber}-${new Date().toISOString().replace(/[-:]/g, "").replace(/\..*/, "").replace("T", "-")}`;
             const file = resolve(ROOT, "data/submissions", j.state, `${id}.json`), served = resolve(DATA, j.state, "submissions", `${id}.json`);
             for (const f of [file, served]) { mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, JSON.stringify(j)); }
-            save([...entries(), { id, state: j.state, author: j.author, chamber: j.chamber, submitted: new Date().toISOString(),
+            save([...entries(), { id, state: j.state, chamber: j.chamber, submitted: new Date().toISOString(),
               plan: `${j.state}/submissions/${id}.json`, best: [], alternatives: 0 } as Entry]);
             const drop = () => { for (const f of [file, served]) rmSync(f, { force: true }); save(entries().filter((r) => !(r.id === id && r.state === j.state))); };
             const web = `web/public/data/${j.state}`;

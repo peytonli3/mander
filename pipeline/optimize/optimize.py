@@ -1520,31 +1520,10 @@ def merge(code, chamber, folders, out_dir, plan_files=()):
 
 
 def attribute(code, chamber, entries, plans, pop, seats, prov, close=0.05):
-    """Credit served maps to the people who drew them (web/public/data/<STATE>/submissions.json): a map identical
-    to a submission gets "author"; a map derived from one (searched, tidied or refined from it: `prov`) or within
-    `close` of one (share of residents in a different district) gets "based_on"."""
-    for e, pl in zip(entries, plans):
-        if plan_key(pl) in prov:
-            e["based_on"] = prov[plan_key(pl)]
-    data = WEB_ROOT
-    index = data / "submissions.json"  # all states
-    if not index.exists():
-        return
-    subs = []
-    for r in json.loads(index.read_text()):
-        if r.get("state") == code and r.get("chamber") == chamber and (data / r["plan"]).exists():
-            a_ = np.asarray(json.loads((data / r["plan"]).read_text())["assignment"], dtype=np.int64)
-            if len(a_) == len(pop):  # (a submission drawn before the units changed: not comparable)
-                subs.append((r["author"], a_))
-    if not subs:
-        return
-    for e, pl in zip(entries, plans):
-        best = min(((plan_difference(sub, pl, pop, seats), who) for who, sub in subs), key=lambda x: x[0])
-        if best[0] < 1e-9:
-            e["author"] = best[1]
-            e.pop("based_on", None)
-        elif best[0] < close and "based_on" not in e:
-            e["based_on"] = best[1]
+    """No map carries the name of who drew it (user, 2026-12-29): takes out any it came with."""
+    for e in entries:
+        e.pop("author", None)
+        e.pop("based_on", None)
 
 
 def closest_settings(code, chamber, plan, target, cfg, ctx, seats, web):

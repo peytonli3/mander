@@ -325,8 +325,6 @@ let litKey = ""; // which district/precinct is washed by the hover-fill layer ("
 let litPids: number[] = [];
 // borders drawn as district lines: the tile's precinct edges (graph edges with a shared border) and display-only
 // borders through inland water; border k separates precincts bA[k] and bB[k] and is tile feature bId[k]
-// map credits ("drawn by", "based on a map by") hidden for now (user, 2026-12-03); the credits stay in the data
-const SHOW_CREDITS = false;
 let bA = new Int32Array(0), bB = new Int32Array(0), bId = new Int32Array(0);
 // drawing mode
 let drawing = false;
@@ -3044,11 +3042,8 @@ function renderOptimizedControls(show: boolean) {
     step = `<span class="alt-step"><button type="button" data-step="-1" aria-label="Previous map"${k === 0 ? " disabled" : ""}>‹</button>` +
       `${k + 1} of ${alts.length}<button type="button" data-step="1" aria-label="Next map"${k === alts.length - 1 ? " disabled" : ""}>›</button></span>`;
   }
-  const shown = optIndex >= 0 ? meta.plans[optIndex] : null;
-  const credit = !SHOW_CREDITS ? "" : shown?.author ? ` <span class="credit">· drawn by <b>${esc(shown.author)}</b></span>`
-    : shown?.based_on ? ` <span class="credit">· based on a map by <b>${esc(shown.based_on)}</b></span>` : "";
   // the seats line, then the "1 of N" selector (it wraps to the next row if it doesn't fit)
-  $("opt-note").innerHTML = `<span>${line}${credit}</span>${step}`;
+  $("opt-note").innerHTML = `<span>${line}</span>${step}`;
 }
 
 function voteRowsStatewide(state: number): string {
@@ -4910,19 +4905,14 @@ function addSubmit() {
     const dr = drawings.get(view), code = STATE, chamber = view;
     if (!dr || chamber === CUSTOM) { notice("Can't submit this map", "Only maps of the state's own chambers can be submitted."); return; }
     if (dr.count[0] > 0) { notice("Can't submit this map yet", "Every precinct needs a district first."); return; }
-    let author = localStorage.getItem("mander:author") ?? "";
-    if (!author) {
-      author = (window.prompt("Your name, kept with the maps you submit:", "") ?? "").trim();
-      if (!author) return;
-      localStorage.setItem("mander:author", author);
-    }
+    localStorage.removeItem("mander:author"); // (names are no longer kept; user, 2026-12-29)
     const file: PlanFile = { format: "mander-plan", version: 1, state: code, chamber, election: data.precincts.election, seats: dr.seats,
       n_precincts: dr.assign.length, data: stampOf(data), assignment: Array.from(dr.assign) };
     b.disabled = true; b.textContent = "Submitting…";
     try {
       if (optimized) await loadOptPlans(optimized, code);
       const before = STATE === code && view === chamber ? standings(file.assignment, file.seats) : [];
-      const r = await fetch("/__submit-plan", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...file, author }) });
+      const r = await fetch("/__submit-plan", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(file) });
       const j = await r.json() as { error?: string; log?: string; settings?: (OptEntry & { rank: number })[] };
       if (!r.ok) { if (j.log) console.error(j.log); notice("Couldn't submit", `${j.error ?? "The merge failed"}.`); return; }
       forgetOptimized(code, chamber);

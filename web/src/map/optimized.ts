@@ -13,8 +13,6 @@ export interface OptEntry {
   pp_floor?: number;
   wins?: number;
   rank?: number; // 0/absent = best map for the setting; 1.. = near-optimal alternatives
-  author?: string; // drawn by a user (submitted from the Draw tab)
-  based_on?: string; // a polished version of a user's submitted map
   differs?: number; // share of residents in a different district than in the best map
   target_seats?: number;
   swing_range?: number;
