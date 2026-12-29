@@ -314,6 +314,23 @@ check (`pipeline/optimize/parity.py`) confirms all three give the same scores.
   shape alone before the full formula, and its --lift option raises the votes to spare first; the later searches have that cleanup built in.
   Seats past the margin gained in the last round: MI D+5 (10 to 11); VA D+15 (8 to 9) and D+20 (7 to 8); NJ R+15 (4 to 5) and R+20 (2 to 3);
   NC D+10 (10 to 11) and R+20 (9 to 10); GA R+15 (11 to 12); OH R+15 (13 to 14), D+15 (6 to 8) and D+20 (5 to 6). Some of these win fewer seats in all, which the ranking allows.
+- 2026-12-29 (user), 2026 results by district: in Shown while a chamber's current enacted map is on screen, for display only. Margin colors where
+  the two leading candidates are a Democrat and a Republican (Arizona's two-seat house districts: votes per candidate; two contests in a district: their
+  average), else the winner's party in a flat color, the scale's deepest where only that party ran. The swing slider moves the Democrat-Republican
+  races; the grade, metrics and random maps stay on 2024.
+- 2026-12-29 (user), swing maps can have the 2026 results of the current enacted map's chamber on either side: each district's shift in two-party
+  margin, only where the two leading candidates were a Democrat and a Republican (else gray). U.S. House districts open to arrows by county.
+- 2026-12-29 (user), saved maps, share links and map files carry a stamp of the state's precincts (`web/src/map/versions.ts`). After a rebuild,
+  `pipeline/build/precinct_versions.py ST <copy from before>` writes the file that carries older maps over; each precinct takes the district
+  of the earlier precinct most of its people lived in.
+- 2026-12-29 (user), Statewide totals view: besides the presidential vote, the seats of one map type (the U.S. House menu's). States are colored
+  by the Democratic share of their seats (even: middle of the scale, all: its end), or by gerrymander grade: blue or red for the party
+  favored, deeper in proportion to the points; no party favored: white for an A+, light grays below it; one-seat states: a darker gray.
+  Points are not shown, only grades. Seats follow the election shown and the swing; grades are always from 2024 votes. The numbers are worked out ahead by `web/scripts/state-scores.mjs` (`US/statescores.json`) with the site's own code; run it again
+  after any U.S. House map, random maps or votes change (the site build stops if the file is older than the maps).
+- 2026-12-29 (user), Montana's Democratic seat past +5 brought back: a D+5.9 map from the precincts before the 2026-12-24 rebuild had not
+  come through it. Carried over by blocks and mended (`repair_maps.py`, 0.5% of residents moved), it wins the seat by 5.2 points. Every
+  backup on file with its precincts was then compared with the served U.S. House maps: no other setting had fewer seats past its margin.
 - 2026-12-28 (user), the web optimizer works in stages: population balance, then shape, then the score. The score stage is skipped when the
   compactness level isn't reached.
 - 2026-12-21, later: the chance to hold is worth about the same per point from a tie to 8 points, so Georgia's Republican

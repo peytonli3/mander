@@ -488,3 +488,8 @@ table, .seat-nums, .close-row, #opt-status, input[type="number"] { font-variant-
 #edit-actions [hidden] { display: none; }
 .notice-box .planline + .mymaps-save { margin-top: 10px; }
 @media (max-width: 760px) { #opt-kinds button { font-size: 12px; padding-left: 3px; padding-right: 3px; } } /* (both gerrymander names on one line) */
+
+/* The 2026 results by district (user, 2026-12-29) */
+.results-note { margin: 6px 0 0; font-size: 12px; }
+.tt-seat { font-size: 12px; margin: 6px 0 2px; }
+#float-body [hidden] { display: none; } /* (the slider's title and ends, on swing maps) */

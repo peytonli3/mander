@@ -286,6 +286,7 @@ export interface PlanFile {
   election: string;
   seats: number;
   n_precincts: number;
+  data?: string; // the stamp of the data it was drawn on (versions.ts)
   assignment: number[]; // per precinct, in precincts.json order; 0 = unassigned
   tol?: number; // custom maps: the population limit
   name?: string; // saved from My maps

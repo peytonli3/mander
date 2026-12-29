@@ -11,6 +11,7 @@
   - State election offices: Idaho, Maine (Senate), [Tennessee](https://sos.tn.gov/elections/results) and [Wisconsin](https://elections.wi.gov/election-result/november-3-2026-general-election-results).
   - Texas: precinct results for 167 of 254 counties, from [OpenElections](https://openelections.net/), [OpenData](https://tryopendata.ai/datasets/opendata/tx-county-precinct-results-2026-general) (Dallas and Tarrant) and [Angelina County](https://www.angelinacounty.net/elections/), on the [Texas Legislative Council's 2026 precincts](https://data.capitol.texas.gov/dataset/precincts) ([CC BY](https://creativecommons.org/licenses/by/4.0/)). The other counties are an approximation: their county totals, from Call the Map, are shared over precincts by 2024 votes. That is about 8% of the state's votes.
   - Votes counted by county or town, such as absentee ballots in some states, are shared over precincts by their 2024 votes.
+- **2026 U.S. House and state legislature results by district:** [Call the Map](https://www.callthemap.com/results) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), some of them from [civicAPI](https://civicapi.org/) and, for Ohio, [Wikipedia](https://www.wikipedia.org/).
 - **Statewide totals and electoral votes:** [Federal Election Commission](https://www.fec.gov/introduction-campaign-finance/election-results-and-voting-information/), official 2024 and 2020 results. Precinct totals are also checked against these.
 
 ## Precinct boundaries

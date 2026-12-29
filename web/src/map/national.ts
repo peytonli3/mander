@@ -4,7 +4,7 @@ import type { Map as MLMap, AddLayerObject } from "maplibre-gl";
 import { BUILT, TRIAL_DATA, dataUrl, getJSON, swingShares } from "../shared/data";
 import { type PackedShapes, type Shapes, unpackShapes } from "../shared/packed";
 import { tileSource } from "../shared/tiles";
-import { encodeShift, marginShift, shareColorExpression, swingColorExpression } from "../shared/colors";
+import { encodeShift, marginShift, resultColorExpression, shareColorExpression, swingColorExpression } from "../shared/colors";
 import { type Demographics, type Group, EXTRAS, LARGEST_ORDER, demoRow, loadExtra, groupColorExpression, groupCount, groupShare, largestCode, loadDemographics } from "./demographics";
 import { findPlans, floorLevels, forgetOptimized, loadOptPlans, loadOptimized, optAssignment } from "./optimized";
 import { dhondt } from "../shared/members";
@@ -36,7 +36,10 @@ let group: Group | null = null; // a group's share of the voting-age population 
 // the 2020 -> 2024 swing map (user, 2026-12-12): colored by each area's shift in margin; votes and seats stay 2024
 let swingMap = false;
 let swingRev = false; // (user, 2026-12-22: 2024 -> 2020 too; its shifts flip sign)
-const fillColor = () => (swingMap ? swingColorExpression("v") : group ? groupColorExpression("v", group) : shareColorExpression("v")) as never;
+/** 2026 results by district: the map value of a state's district (house view), or null. */
+let results: ((abbr: string, d: number, dem: number, rep: number) => number) | null = null; // (dem, rep: the district's votes in the year shown)
+let resultsShift = false; // (the values are shifts, not shares)
+const fillColor = () => (results && !resultsShift ? resultColorExpression("v") : results ? swingColorExpression("v") : swingMap ? swingColorExpression("v") : group ? groupColorExpression("v", group) : shareColorExpression("v")) as never;
 export const COARSE_ZOOM = 6; // below it: whole districts / counties; from it: precincts
 // the hovered district or county shows lighter (the basemap shows through), as states do when hovered
 // (0.82: as inside a state)
@@ -148,7 +151,7 @@ async function useYear(st: StateNat): Promise<void> {
 
 /** The plan a setting picks in one state: compactness kept first; a margin with no map falls back to the next lower
  *  margin, and a level with none at any margin to the next lower level. */
-function pick(st: StateNat, s: NatSetting): { assign: ArrayLike<number> | null; note: string; key?: string } {
+export function pick(st: Pick<StateNat, "enacted" | "before" | "random" | "opt">, s: NatSetting): { assign: ArrayLike<number> | null; note: string; key?: string } {
   if (s.plan === "before" && st.before) return { assign: st.before, note: "", key: "before" };
   if (s.plan === "random") return st.random ? { assign: st.random, note: "", key: "random" } : { assign: null, note: "no random maps" };
   if (s.plan !== "optimized") return { assign: st.enacted, note: st.enacted ? "" : "no enacted map", key: "enacted" };
@@ -233,6 +236,8 @@ export class National {
     return demoRow(st.demo, ids, group);
   }
 
+  /** The 2026 results in place of votes, or null; takes effect at the next recolor(). */
+  setResults(f: typeof results, shift = false) { results = f; resultsShift = shift; }
   /** Show 2024 or 2020 results; takes effect at the next show(). */
   setYear(y: NatYear) { year = y; }
   /** The 2020 -> 2024 swing map on or off; takes effect at the next show(). */
@@ -530,6 +535,16 @@ export class National {
   private recolorState(st: StateNat, swing: number) {
     const src = `nat-${st.abbr}`;
     for (const id of [`${src}-fill`, `natc-${st.abbr}-fill`]) if (this.map.getLayer(id)) this.map.setPaintProperty(id, "fill-color", fillColor());
+    if (results && this.view === "house") {
+      const D = new Float64Array(st.seats + 1), R = new Float64Array(st.seats + 1);
+      if (st.assign && !st.noYear) for (let i = 0; i < st.n; i++) { D[st.assign[i]] += st.dem[i]; R[st.assign[i]] += st.rep[i]; }
+      const val = Array.from({ length: st.seats + 1 }, (_, d) => (d ? results!(st.abbr, d, D[d], R[d]) : -1));
+      for (let i = 0; i < st.n; i++) {
+        this.map.setFeatureState({ source: src, sourceLayer: "precincts", id: i }, { v: st.undrawn || !st.assign ? -1 : val[st.assign[i]] ?? -1 });
+      }
+      if (st.coarse && this.map.getSource(`natc-${st.abbr}`)) val.forEach((v, id) => { if (id) this.map.setFeatureState({ source: `natc-${st.abbr}`, id }, { v }); });
+      return;
+    }
     if (swingMap && st.v20) { this.recolorSwing(st); return; }
     const { D, T } = group && st.demo ? this.groupSums(st, group, st.demo) : this.sums(st, swing);
     let sd = 0, st_ = 0;

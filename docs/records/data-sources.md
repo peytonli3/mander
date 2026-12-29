@@ -622,6 +622,18 @@ Built by `pipeline/sources/elections2026.py <STATE> sen2026|gov2026` (`--check` 
   last one left on each side. Alabama has 16 pairs by hand (`BY_HAND`).
 - **Sharing votes.** A result covering several map precincts is shared by their 2024 votes with one shift in lean (`elections.allocate`). Votes
   counted countywide (absentee, vote centers) go to the whole county; a precinct not found, to the parts of its county no other result covers.
+- **2026 U.S. House winners** (user, 2026-12-29; `pipeline/site/house_winners.py` -> `web/src/map/house2026.json`, shown in the current
+  districts' popups): Call the Map's races.csv as of 2026-12-26 (CC BY 4.0; 136 of the 435 rows civicAPI's, 13 of Ohio's from Wikipedia's
+  table). Winners only: 260 D, 175 R. Checked: 435 districts, the seat counts, and each district's 2026 share against its 2024 one, so that the numbers
+  are those of the maps on the site. Names shortened to the ones in common use. Vacancies since the election aren't tracked.
+- **2026 results by district** (user, 2026-12-29; `pipeline/site/results_2026.py` -> `<ST>/results2026.json`, `US/results2026.json`): Call the
+  Map's races.csv (U.S. House) and legislatures.csv (read 2026-12-28; CC BY 4.0; state election offices, 1,868 rows civicAPI's). Not used:
+  chambers with only special elections (KS, NM and SC senates, VA house, LA, MS), Nebraska's legislature (no parties on its ballot), and the lower
+  chambers of MD, ND, NH, SD and all of VT (not on the site). Numbers matched by hand: Massachusetts' senate (D01-D40), Alaska's senate (letters),
+  Minnesota's house (1A = 1, 1B = 2). U.S. House by county for the
+  district click view (`<ST>/results2026_counties.json`): its counties.csv, all 435 races but the unopposed ones without votes; Alaska by state house
+  district. Short of the certified totals where the county count is older: Ohio 1-2.5%, Kansas 1.4-1.9%, CT-2 3%, CT-3 8%. Checked against each district's 2024 share; Massachusetts also by county names. No winner yet in the source:
+  Georgia house 161, Texas house 61 and 93.
 - **Rule for publishing** (Claude's choice, after Call the Map's own): at most 5% of votes in precincts that can't be found, not counting
   votes the office itself reports countywide.
 - **Checks.** Statewide totals equal the official ones, except Kansas (0.04% short), Pennsylvania (under 0.01% over) and Rhode Island (0.3% short).
