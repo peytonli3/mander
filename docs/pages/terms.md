@@ -1,6 +1,6 @@
 # Terms of use
 
-Effective date: December 27, 2026
+Effective date: December 29, 2026
 
 These terms are an agreement between you and the operators of mandlemaps.org ("Mandle", "we" and "us"). They cover the website at mandlemaps.org, and the maps, data, files and tools made available through it (together, the "Service"). By using the Service, or by downloading anything from it, you agree to these terms. If you do not agree to any of these terms, please do not use the Service.
 
