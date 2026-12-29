@@ -81,7 +81,7 @@ function siteData(): Plugin {
     apply: "build",
     configResolved(c) { out = resolve(c.root, c.build.outDir); },
     async closeBundle() {
-      for (const f of ["home", "icon.svg", "icon-180.png", "preview.png", "_headers"]) cpSync(resolve(WEB, "public", f), resolve(out, f), { recursive: true });
+      for (const f of ["home", "art", "icon.svg", "icon-180.png", "preview.png", "_headers"]) cpSync(resolve(WEB, "public", f), resolve(out, f), { recursive: true });
       await writeSiteData(DATA, resolve(out, "data"), resolve(WEB, "node_modules/.cache/mander-data"));
     },
   };
