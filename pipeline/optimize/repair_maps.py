@@ -116,7 +116,8 @@ def value_fn(e):
     if kind == "gerrymander":
         def f(s, pp, sp):
             key = gerry_key(s, e["target"], e["margin"], pp, tidy)
-            return key[0] if e["margin"] != 0 else key[0] + 0.5 + 0.5 * key[2] / (1 + abs(key[2]))
+            tie = 0.5 + 0.5 * key[2] / (1 + abs(key[2]))
+            return key[0] if e["margin"] < 0 else key[0] + tie if e["margin"] == 0 else key[0] + (key[1] + tie) / (k + 2)
         return f
     tgt = opt.fair_target(kind, W["profs"])
     return lambda s, pp, sp: opt.fair_value(kind, s, W["statewide"], pc, tgt) + tidy_terms(pp, tidy, 0, k)

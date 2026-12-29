@@ -1230,8 +1230,10 @@ def assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov=None
                     # score within the slack, clearly different from every map already kept. One rule for every setting (user,
                     # 2026-12-25; the others had to match the best score exactly, so they had almost none)
                     past = {k: hard_wins(share_all[k], target, margin) for k in keys}
-                    level = 2 if margin == 0 else 0  # ("Any": the tie-breaker; the others: one sum, seat score and tie-breaker)
+                    # ("Any" and +5..+20: the same seats and a near tie-breaker (user, 2026-12-28); In reach: one sum)
+                    level = 2 if margin >= 0 else 0
                     near = sorted((k for k, key in keys.items() if k != best_k and past[k] >= past[best_k]
+                                   and (margin < 0 or key[:2] == best_key[:2])
                                    and key[level] >= best_key[level] - alt["value_slack"]
                                    # nearly as compact on average over all districts (the least compact ones
                                    # are already weighed by the tidy value)
@@ -1243,40 +1245,25 @@ def assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov=None
                             break
                         if all(plan_difference(pool[j], pool[k], pop_arr, seats) >= alt["min_difference"] for j in kept):
                             kept.append(k)
-                    # the map with the most expected seats in the best map's level (settings other than "Any"), when
-                    # the tie-breaker preferred a more compact one: always kept as an alternative, however much less
-                    # compact (e.g. a map that sits just under 50% in many districts)
+                    # In reach: the map with the most expected seats, when the tie-breaker preferred a more compact one:
+                    # always kept as an alternative, however much less compact
                     fullest = None
-                    if margin != 0:
+                    if margin < 0:
                         t_of = (lambda k: share_all[k]) if target == "dem" else (lambda k: 1 - share_all[k])
                         ex = {k: expected_count(t_of(k), margin) for k in keys}
                         kx = max(ex, key=ex.get)
                         # (In reach: the map with the most seats in the better year, whatever it holds today, is
                         # always shown, as the first alternative, however similar to the best)
-                        if kx not in kept and ex[kx] > ex[best_k] + 0.005 and (margin < 0 or
-                                all(plan_difference(pool[j], pool[kx], pop_arr, seats) >= alt["min_difference"] for j in kept)):
-                            if margin < 0:
-                                kept.insert(1, kx)
-                            else:
-                                kept.append(kx)
+                        if kx not in kept and ex[kx] > ex[best_k] + 0.005:
+                            kept.insert(1, kx)
                             fullest = kx
-                    # +5..+20: the map with the most districts actually over the setting's line (the old hard-count
-                    # ranking), if no map kept so far has that many -- a map that wins everywhere by a hair beside the
-                    # expected-seat choice (ties: the most expected seats)
-                    most_over = None
-                    if margin > 0:
-                        t_of = (lambda k: share_all[k]) if target == "dem" else (lambda k: 1 - share_all[k])
-                        over_n = {k: int((t_of(k) > 0.5 + margin).sum()) for k in keys}
-                        top = max(over_n.values())
-                        if all(over_n[j] < top for j in kept):
-                            most_over = max((k for k in keys if over_n[k] == top), key=lambda k: expected_count(t_of(k), margin))
-                            kept.insert(1, most_over)  # the first alternative
                     # safer maps, listed last: the same seats, safer won seats than the best, average compactness
                     # (all districts) at least a fraction of the best map's, and the setting's floor (only maps that
                     # meet it are in `keys`); e.g. In reach style maps under Any
                     sf = alt.get("safer", {"max": 2, "min_pp_ratio": 0.3})
                     n_regular = len(kept)
                     safer = sorted((k for k, key in keys.items() if k not in kept and past[k] >= past[best_k]
+                                    and (margin < 0 or key[1] >= best_key[1])
                                     and key[3] > best_key[3] + 0.01
                                     and pp_all[k].mean() >= sf["min_pp_ratio"] * pp_all[best_k].mean()),
                                    key=lambda k: (keys[k][3], keys[k][2]), reverse=True)
@@ -1291,8 +1278,6 @@ def assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov=None
                             extra["safer"] = True
                         if k == fullest:
                             extra["most_expected"] = True
-                        if k == most_over:
-                            extra["most_over"] = True
                         add("gerrymander", pool[k], target=target, margin=margin, county=county,
                             pp_floor=floor, wins=shown_wins(share_all[k], target, margin), **extra)
     # power gerrymanders (trial; chambers with a "supermajority" in states.py): per party, county setting and compactness
@@ -1410,6 +1395,8 @@ def record_fallen(code, chamber, out_dir, levels, ctx, seats):
     pp = plan_metrics(list(old_plans), seats, ctx)["pp_mean"]
     out_f = BUILD_ROOT / code / f"fallen_{chamber}.npz"
     have = dict(np.load(out_f, allow_pickle=True)) if out_f.exists() else {"plans": np.zeros((0, len(ctx.dem)), np.uint8), "keys": np.array([])}
+    if have["plans"].shape[1] != len(ctx.dem):  # (listed before the precincts were re-cut: no longer usable)
+        have = {"plans": np.zeros((0, len(ctx.dem)), np.uint8), "keys": np.array([])}
     plans_l, keys_l = list(have["plans"]), list(have["keys"])
     seen = {(k, np.asarray(pl, np.uint8).tobytes()) for k, pl in zip(keys_l, plans_l)}
     added = 0

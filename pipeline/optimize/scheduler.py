@@ -965,7 +965,7 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
             if not e["pp_floor"] or e["county"]:
                 continue
             t = D / T if e["target"] == "dem" else 1 - D / T
-            w = np.array([expected_count(row, e["margin"]) if e["margin"] else first_level(row, 0) for row in t])
+            w = np.array([expected_count(row, e["margin"]) if e["margin"] < 0 else first_level(row, e["margin"]) for row in t])
             near = np.flatnonzero((am["pp_mean"] < e["pp_floor"]) & (am["pp_mean"] >= 0.95 * e["pp_floor"]) & (w > e["wins"]))
             # (a map that failed to reach the level twice at this setting is given up, 2026-12-04)
             near = [j for j in near if near_fail.get(f"{k}|{_h(A[j])}", 0) < 2]

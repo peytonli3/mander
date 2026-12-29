@@ -253,7 +253,8 @@ page; tooltips on the site stay short and point here.
 
 ## Ranking maps within a setting
 
-In "Any": 1. **seats won**, 2. **a tie-breaker**, always less than one seat (below). Every other setting: **the seat
+In "Any": 1. **seats won**, 2. **a tie-breaker** (below). In "+5" to "+20" (since 2026-12-28): 1. **seats won by more
+than the margin**, 2. **all seats won**, 3. **the tie-breaker**. In reach: **the seat
 score plus the same tie-breaker terms, as one straight sum** (no rounding to seats, so compactness and expected
 seats trade at one fixed rate everywhere). The terms:
    - compactness (weight 3.0) with smoothly diminishing returns: m × (1 − e^(−c/m)), where c is the map's
@@ -274,16 +275,7 @@ check (`pipeline/optimize/parity.py`) confirms all three give the same scores.
 
 - Up to 5 clearly different maps per setting: same seats, tie-breaker within 0.25 of the best, average compactness
   at least 85% of the best's, and at least 15% of residents in a different district from every map already shown.
-- Then, outside "Any", the map with the most seats past the line at the best map's level, if the best map gave some of
-  that up to be more compact (kept however much less compact it is).
-- In "+5" to "+20", listed first: the map with the most districts actually over the setting's line (the old way of
-  counting: some only barely over), if no map shown already has that many, however many seats past the line it gives up.
-  Besides every map the search finds, each round "parks" the best maps of the setting and of the lower margins (same
-  party, county mode and compactness level): votes move from districts with room to spare toward those just under
-  the line, through chains of districts, population first, never pushing a district over the line back under. A
-  map built for a lower margin often has spare votes spread more widely, so it can clear more districts at +N.
-  Submitted maps compete for this slot too, and one at or near the most districts over a line triggers a quick search
-  there.
+- Then, in In reach, the map with the most seats past the line, if the best map gave some of that up to be more compact.
 - Then up to 2 safer maps: same seats, safer won seats than the best, average compactness at least 30% of the
   best's, and still meeting the setting's compactness level.
 
@@ -306,6 +298,13 @@ check (`pipeline/optimize/parity.py`) confirms all three give the same scores.
   over seats in reach only would lower the score when a weak seat is added (up to 1.2 expected seats lost on 240 saved
   settings; three Kentucky seats at R+5 would rank below two won ones). Over all districts: 51 picks safer, none less
   safe, at most 0.2 expected seats lost.
+- 2026-12-28 (user), +5 to +20 ranked by levels instead of one sum: seats won by more than the margin, then all seats won, then
+  safety, cushion, compactness and detached pieces as before. In the sum a seat won short of the line was worth 0.05 and safety paid
+  for getting nearer the line, so in a state like Utah a Democratic map at D+11 and D+1 lost to one at D+30 with one seat. Weights such as
+  0.85 + 0.15 were considered and dropped: any weight lets compactness buy a seat somewhere. The "most districts over
+  the line" alternative is gone, since the best map now always has the most. The searches still climb the old sum (its soft line
+  tells them when a seat is close); only the choice between maps uses the levels. `seat_push.py` counts a seat from just past the line
+  (0.9 points past it before), and `seat_add.py` searches for one more seat where the votes allow it.
 - 2026-12-21, later: the chance to hold is worth about the same per point from a tie to 8 points, so Georgia's Republican
   map went from 14 seats at R+1.7 to R+4.1 to eight seats under R+1. Safety is now the average of margin / (margin + 10
   points), still at weight 8: over 76 maps, 13 weakest seats 2 points or more safer and 2 weaker than before the day's

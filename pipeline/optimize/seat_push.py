@@ -37,6 +37,7 @@ from metrics import expected_count, reach_count  # noqa: E402
 
 G = climb.G
 _lib = None
+WLEV = 40.0  # a point of compactness under the level costs as much as a point of votes under the line (seat_push.c's WV)
 GIVE_UP = 0.05  # a try still more than 5 points short (summed over the wanted seats) after its first `stall` seconds stops
 DONE = mp.get_context("fork").Value("q", 0)  # the last step (its seed) one of the tries has solved: the others stop
 
@@ -54,15 +55,17 @@ def lib():
         _lib = ctypes.CDLL(str(out))
         i, d, l, u = ctypes.c_int32, ctypes.c_double, ctypes.c_int64, ctypes.c_uint64
         _lib.push.restype = d
+        _lib.set_level.argtypes = [d, d]
         _lib.push.argtypes = [i, i, I32, I32, F64, I32, I32, I32, I32, F64, F64, F64, F64, F64, I32, i, i, d, d, F64, U8, d, d, d, U8, I32,
                               l, d, d, u]
     return _lib
 
 
 def line(margin):
-    """The share a seat needs to count: for "Any" just over 50%; else where its win chance in the seat score is 99%."""
-    if margin == 0:
-        return 0.5 + 2e-5
+    """The share a seat needs to count: just over 50% + the margin (user, 2026-12-28: +5..+20 count the seats past the line);
+    In reach: where its win chance in the seat score is 99%."""
+    if margin >= 0:
+        return 0.5 + margin + 2e-5
     x = 0.5 + margin
     while expected_count(np.array([x]), margin) < 0.99:
         x += 1e-4
@@ -71,6 +74,7 @@ def line(margin):
 
 class Push(Burst):
     """Burst's data and redraws, with the push as the repair."""
+    level = 0.0  # a compactness level to hold while pushing (seat_add.py)
 
     def setup_push(self, want, thr):
         self.want = np.zeros(self.k, np.uint8)
@@ -82,11 +86,13 @@ class Push(Burst):
         return np.bincount(a, self.own, self.k) / np.bincount(a, self.tp, self.k)
 
     def short(self, a):
-        """Share points the wanted districts are short of the line, summed."""
-        return float(np.clip(self.goal - self.shares(a), 0, None)[self.want > 0].sum())
+        """Share points the wanted districts are short of the line, summed (and how far the map is under the level)."""
+        s = float(np.clip(self.goal - self.shares(a), 0, None)[self.want > 0].sum())
+        return s + max(0.0, self.level - self.compact(a)) if self.level else s
 
     def push(self, a, act, steps, T0):
         self.seed += 1
+        lib().set_level(self.level, WLEV)
         lib().push(self.n, self.k, self.nx, self.nadj, self.nlen, self.lx, self.ladj, self.jx, self.jadj, self.pop, self.own, self.tp,
                    self.area, self.outer, self.county, self.nc, self.cap, self.lo, self.hi, np.ascontiguousarray(self.thr, dtype=np.float64),
                    self.want, 2.0, 1.0, self.tidy["pp_mean"], np.ascontiguousarray(act, dtype=np.uint8), a, int(steps), T0, 3e-6, self.seed)
@@ -210,14 +216,13 @@ def reach(pool, w, a, target, margin, stall, say, keep):
 
 
 def clean_job(x):
-    """A short cleanup between pushes (user, 2026-12-18: "just clean enough that the pusher has more to work with"): the
-    border-move polish for at most `seconds`, keeping the margin's seats; no redraws or bursts."""
+    """The cleanup between pushes (user, 2026-12-28: on shape alone, hull_polish.py clean), keeping every seat won and past the margin."""
     a, target, margin, seconds, seed = x
     P = Burst(a + 1, G["ch"]["seats"], target, margin, 0.0, G.get("cap", -1), G["ch"]["pop_tolerance"], G["tidy"], G["data"], G["xy"],
               refine.rule_breaks, G["flagged"], seed)
     if P.cur is None:
         return P.compact(P.a), P.a
-    P.run(seconds, until_stall=True)
+    P.clean(seconds)
     return P.compact(P.a), P.a
 
 
@@ -244,16 +249,21 @@ def ladder(pool, w, a, target, margins, stall, say, keep, clean=0.0, only=None, 
             np.save(keep / f"step_{200 * m:.0f}_{len(r[2])}.npy", (r[1] + 1).astype(np.uint8))
         return r
 
+    def tidy(a, m):
+        """Every seat found: the map is cleaned up in every worker and the most compact goes on."""
+        nonlocal seed
+        if clean <= 0:
+            return a
+        t0 = time.time()
+        c, a = max(pool.map(clean_job, [(a, target, m, clean, 100_003 * (seed + j)) for j in range(w)], chunksize=1), key=lambda r: r[0])
+        seed += w
+        say(f"  cleaned up: compactness {c:.4f} ({time.time() - t0:.0f} s)")
+        return a
+
     def add(a, want, m):
-        a, want = add1(a, want, m)
-        while clean > 0 and len(want) < k:  # push and cleanup in turn, until a round adds no seat
-            nonlocal seed
-            t0 = time.time()
-            c, a = max(pool.map(clean_job, [(a, target, m, clean, 100_003 * (seed + j)) for j in range(w)], chunksize=1), key=lambda r: r[0])
-            seed += w
-            say(f"  cleanup: compactness {c:.4f} ({time.time() - t0:.0f} s)")
+        while len(want) < k:  # push and clean up in turn, until a round adds no seat
             n = len(want)
-            a, want = add1(a, want, m)
+            a, want = add1(tidy(a, m), want, m)
             if len(want) == n:
                 break
         return a, want
@@ -265,7 +275,7 @@ def ladder(pool, w, a, target, margins, stall, say, keep, clean=0.0, only=None, 
             r = tries(a, [want + [d] for d in out], m)
             if r[0] > 1e-9:
                 return a, want
-            a, want = r[1], r[2]
+            a, want = tidy(r[1], m), r[2]
         return a, want
 
     if only is not None:  # (tests) one margin from the given map: push for more seats only
@@ -297,7 +307,7 @@ def ladder(pool, w, a, target, margins, stall, say, keep, clean=0.0, only=None, 
             t = share(a)
             weak = sorted(want, key=lambda d: t[d])[:w]
             r = tries(a, [[d for d in want if d != x] for x in weak], m)
-        a, want = r[1], r[2]
+        a, want = tidy(r[1], m), r[2]
         if dropped:
             a, want = add(a, want, m)
         say(f"+{200 * m:.0f}: {len(want)} seats")
@@ -310,7 +320,7 @@ def main():
     ap.add_argument("chamber")
     ap.add_argument("--target", choices=("dem", "rep"), required=True)
     ap.add_argument("--stall", type=float, default=30)
-    ap.add_argument("--clean", type=float, default=0, help="seconds of cleanup between pushes (0: none)")
+    ap.add_argument("--clean", type=float, default=60, help="seconds of cleanup after every seat found, at most (0: none)")
     ap.add_argument("--up", action="store_true", help="each margin upward from the previous map or the served one (user, 2026-12-18)")
     ap.add_argument("--no-any", action="store_true", help="continue from --start with the margins only (no Any step)")
     ap.add_argument("--polish-only", nargs="+", type=Path, help="polish and climb these maps (.npy, districts from 1), one per --margins entry")

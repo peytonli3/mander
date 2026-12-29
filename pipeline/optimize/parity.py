@@ -19,7 +19,7 @@ import tempfile
 import numpy as np
 
 from ensemble import rustrecom_binary  # noqa: E402
-from metrics import PlanContext, gerry_key, polsby_popper, tidy_from_meta, water_crossings  # noqa: E402
+from metrics import PlanContext, gerry_key, search_score, polsby_popper, tidy_from_meta, water_crossings  # noqa: E402
 from optimize import graph_dict, has_water, run_chunk  # noqa: E402
 from states import STATES  # noqa: E402
 
@@ -30,7 +30,8 @@ from paths import ARCHIVE_ROOT, BUILD_ROOT, SUBMISSIONS_ROOT, WEB_ROOT  # noqa: 
 def squeeze(levels, value, margin, k):
     """The scalar score: seat levels, then the tie-breaker squeezed into (0, 1) (as in the Rust objective)."""
     tie = 0.5 + 0.5 * value / (1.0 + abs(value))
-    return levels[0] if margin != 0 else levels[0] + tie  # margin != 0: the straight score
+    # (In reach: the straight score; +5..+20: as picked, seats past the line, seats won, tie-breaker)
+    return levels[0] if margin < 0 else levels[0] + tie if margin == 0 else levels[0] + (levels[1] + tie) / (k + 2)
 
 
 def main(code, chamber, n_maps=8):
@@ -57,7 +58,9 @@ def main(code, chamber, n_maps=8):
         share = np.bincount(a, ctx.dem, seats + 1)[1:] / np.bincount(a, ctx.tp, seats + 1)[1:]
         w = {**tw, "water": tw["water"] if water_on else 0.0}
         key = gerry_key(share, e["target"], e["margin"], polsby_popper(a, seats, ctx), w, water_crossings(a, seats, ctx))
-        py[i] = (key[0], key[1], key[2], squeeze(key[:2], key[2], e["margin"], seats))
+        picked = squeeze(key[:2], key[2], e["margin"], seats)
+        # (+5..+20: the Rust search climbs the smooth sum, not the order maps are picked in)
+        py[i] = (key[0], key[1], key[2], picked, search_score(share, e["target"], e["margin"], key[2]) if e["margin"] > 0 else picked)
 
     # Rust: the starting score of a one-step run from each map
     tmp = Path(tempfile.mkdtemp(prefix="mander-parity-"))
@@ -122,15 +125,15 @@ console.log(JSON.stringify(out));
         shutil.rmtree(tmp2, ignore_errors=True)
 
     worst = 0.0
-    print(f"{code} {chamber}: {len(picks)} maps   python / rust / viewer (scalar score; levels and tie-breaker)")
+    print(f"{code} {chamber}: {len(picks)} maps   python (search score, python / rust) / viewer (scalar score; levels and tie-breaker)")
     for i in picks:
         e = meta["plans"][i]
         t = ts[i]
         t_score = squeeze((t[0], t[1]), t[2], e["margin"], seats)
-        d = max(abs(py[i][3] - rs[i]), abs(py[i][3] - t_score))
+        d = max(abs(py[i][4] - rs[i]), abs(py[i][3] - t_score))
         worst = max(worst, d)
         flag = "" if d < 1e-6 else "   <-- MISMATCH"
-        print(f"  {e['target']} margin {e['margin']:+.3f} county {int(e['county'])}: {py[i][3]:.7f} / {rs[i]:.7f} / "
+        print(f"  {e['target']} margin {e['margin']:+.3f} county {int(e['county'])}: {py[i][3]:.7f} ({py[i][4]:.7f} / {rs[i]:.7f}) / "
               f"{t_score:.7f}   (python levels {py[i][0]}/{py[i][1]} tie {py[i][2]:.5f}; viewer {t[0]}/{t[1]} tie {t[2]:.5f}){flag}")
     print(f"largest difference {worst:.2e}: {'OK' if worst < 1e-6 else 'MISMATCH'}")
     return worst < 1e-6

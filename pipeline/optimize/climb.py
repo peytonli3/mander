@@ -99,6 +99,9 @@ def one(job):
     c0, out, path = P.compact(P.a), [], []
     top = max(meta["pp_floor_levels"]["county" if county else "off"]) if gerry else 0
     won = lambda: int((P.t > 0.5 + P.margin).sum())  # noqa: E731
+    if gerry and not G.get("quick"):  # (user, 2026-12-28: shape alone first, then the site's formula)
+        out.append(P.clean(seconds).astype(np.uint8))
+        path.append(f"cleaned {P.compact(P.a):.4f}")
     while True:
         P.run(seconds, until_stall=True)
         if G.get("quick"):  # (one polish round, no redraws or bursts, no seats given up: 2026-12-19, user)
