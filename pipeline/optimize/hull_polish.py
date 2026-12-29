@@ -130,7 +130,7 @@ class Polish:
         # seats to keep: won by the setting's margin now -> stay so; won at all -> stay won
         m = max(self.margin, 0.0)
         thr = np.where(t > 0.5 + m, 0.5 + m + 2e-5, np.where(t > 0.5, 0.5 + 2e-5, 0.0))
-        if self.margin != 0:  # (the seat score is smooth there: close districts keep at least the share they have)
+        if self.margin < 0:  # (In reach: the seat score is smooth there: close districts keep at least the share they have)
             thr = np.where((t > 0.5 + self.margin - 0.04) & (t < 0.5 + self.margin + 0.04), t, thr)
         thr[self.free] = 0.0
         self.thr = thr
@@ -401,6 +401,54 @@ class Polish:
                         say(f"{time.time() - t0:.0f} s {kind} of {len(S)} precincts ({self.pop[S].sum() / self.ideal:.0%} of a district) "
                             f"-> {self.describe()}")
                     break
+        return self.a + 1
+
+    DRY = 3  # rounds in a row without a gain before a map counts as stuck (as the web optimizer, hullpolish.ts)
+    KICKS = (1e-3, 3e-3, 1e-2)  # starting temperatures of the shake-ups, in turn
+
+    def clean(self, seconds, kicks=3):
+        """Clean the map up on shape alone (user, 2026-12-28: part of every seat search): every seat won and every one past the
+        margin is kept, and safer seats count for nothing. A round is every bay, arm and county tip tried, then a whole-map
+        reshuffle; DRY rounds in a row without any gain, and the best map is shaken up and cleaned again, until `kicks` shake-ups
+        in a row gave nothing better or `seconds` are over. The stage and the key are the full formula's again afterwards."""
+        end, tidy = time.time() + seconds, self.tidy
+        self.tidy = {**tidy, "safety": 0.0}
+        self.stage()
+        self.cur = self.key(self.a)
+        if self.cur is None:
+            self.tidy = tidy
+            self.stage()
+            return self.a + 1
+        everyone, dry, idle, kicked = np.ones(self.k, np.uint8), 0, 0, 0
+        champ, champ_key = self.a, self.cur
+        while time.time() < end:
+            before = self.cur
+            self.run(end - time.time(), until_stall=True)
+            dry = 0 if self.cur > before else dry + 1
+            if dry < self.DRY:
+                continue
+            if self.cur > champ_key:
+                champ, champ_key, idle = self.a, self.cur, 0
+            elif kicked:
+                idle += 1
+            shaken = False
+            while idle < kicks and time.time() < end and not shaken:
+                self.a, self.cur = champ, champ_key
+                self.stage()
+                b = self.anneal(champ.copy(), everyone, self.per_d * self.k * 4, self.KICKS[kicked % len(self.KICKS)], 1e-5)
+                kicked += 1
+                kb = self.key(b)
+                if kb is None or self.rules(b + 1) > self.base_rules:
+                    idle += 1
+                    continue
+                self.a, self.cur, dry, shaken = b, kb, 0, True
+            if not shaken:
+                break
+        if champ_key >= self.cur:
+            self.a = champ
+        self.tidy = tidy
+        self.stage()
+        self.cur = self.key(self.a)
         return self.a + 1
 
     def describe(self):

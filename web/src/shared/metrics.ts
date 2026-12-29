@@ -306,8 +306,8 @@ export function safetyParts(t: number[], margin: number): [number, number] {
   return [between / t.length, past ? beyond / past : 0];
 }
 
-/** Ranking key of a gerrymander, as in pipeline/core/metrics.py gerry_key: seats won by more than `margin`, then the
- *  tie-breaker value (safety of won seats, least-compact and mean Polsby-Popper, water crossings). 2024 result. */
+/** Ranking key of a gerrymander, as in pipeline/core/metrics.py gerry_key: seats won by more than `margin`, then all
+ *  seats won (user, 2026-12-28; In reach: one sum instead), then the tie-breaker value (safety of won seats, least-compact and mean Polsby-Popper, water crossings). 2024 result. */
 export function gerryKey(ctx: PlanContext, assign: ArrayLike<number>, seats: number, target: "dem" | "rep",
   margin: number, w: TidyWeights = DEFAULT_TIDY, mem?: ArrayLike<number>): GerryKey { // (mem: reps per district; none: one each)
   const r = evaluatePlan(ctx, assign, seats, makeShares0(ctx));
@@ -318,15 +318,15 @@ export function gerryKey(ctx: PlanContext, assign: ArrayLike<number>, seats: num
     for (let j = 1; j <= k; j++) {
     const t = seatShare(target === "dem" ? s : 1 - s, j, k);
     if (t > thr) winsCount++;
-    // every setting but "Any": expected seats (seatValue); "Any": seats won
-    wins += margin !== 0 ? seatValue(t, margin) : t > thr ? 1 : 0;
+    // In reach: the seat score (seatValue); the others: seats won by more than the margin
+    wins += margin < 0 ? seatValue(t, margin) : t > thr ? 1 : 0;
     if (margin !== 0) expected += winChance(t, margin);
     // safety: every seat won, by seatSafety
     if (t > 0.5) nAny++;
     if (t > 0.5) safe += seatSafety(t);
     ts.push(t);
     // second level: seats actually won (none for In reach: it would beat a better win-chance count)
-    winsAny += t > 0.5 && margin === 0 ? 1 : 0;
+    winsAny += t > 0.5 && margin >= 0 ? 1 : 0;
     }
   }
   // every setting but "Any" (user, 2026-12-24): metrics.line_safety
@@ -338,7 +338,7 @@ export function gerryKey(ctx: PlanContext, assign: ArrayLike<number>, seats: num
   // safety averaged over won seats (user, 2026-12-21)
   let value = w.safety * safety + w.pp_mean * capped(ppMean, w) +
     w.water * (1 - Math.min(crossings, cap) / cap);
-  if (margin !== 0) wins += value; // a straight sum: seat score plus the tie-breakers (no levels)
+  if (margin < 0) wins += value; // In reach, a straight sum: seat score plus the tie-breakers (no levels)
   let maxDev = 0;
   const one = mem ? (r.ideal * seats) / Array.from(mem).reduce((a, b) => a + b, 0) : r.ideal;
   for (let d = 1; d <= seats; d++) maxDev = Math.max(maxDev, Math.abs(r.pop[d] / one - (mem ? mem[d] : 1)));

@@ -142,7 +142,7 @@ export function demoRow(d: Demographics, ids: Iterable<number>, shown: Group | n
   const pct = (x: number) => `${Math.round(100 * x)}%`;
   return `<span class="tt-sub">Voting-age population</span>` +
     rows.map((r) => {
-      const b = r.g === shown ? ' style="font-weight:700"' : ""; // the group the map is colored by: bold
+      const b = r.g === shown ? ' style="font-weight:600"' : ""; // the group the map is colored by: bold
       return `<span${b}>${r.g === "white" ? "White" : GROUP_LABELS[r.g]}</span><span${b}>${pct(r.s)}</span>`;
     }).join("");
 }
@@ -251,7 +251,7 @@ export function extraCode(x: ExtraData, g: Extra, ids: Iterable<number>): number
 export function extraRows(x: ExtraData, g: Extra, ids: Iterable<number>): string {
   const s = extraSums(x, ids), pct = (v: number) => `${Math.round(100 * v)}%`;
   const row = (a: string, b: string, bold = false) => {
-    const st = bold ? ' style="font-weight:700"' : "";
+    const st = bold ? ' style="font-weight:600"' : "";
     return `<span${st}>${a}</span><span${st}>${b}</span>`;
   };
   if (g === "age") {

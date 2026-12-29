@@ -1,10 +1,11 @@
-import { Map as MLMap, NavigationControl, setWorkerUrl } from "maplibre-gl";
+import { Map as MLMap, Marker, NavigationControl, setWorkerUrl } from "maplibre-gl";
 import type { AddLayerObject, MapLayerMouseEvent } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import { EXPORT_FORMATS, type ExportFormat } from "./exportformats";
 import "./style.css";
-import { DEM, TIED, DEM_BLUE, DEM_LETTER, IND_GOLD, DEM_WORD, LEGEND_MAX, presShareColorExpression, setOpponent, LEGEND_MIN, NO_DATA, REP, encodeShift, legendGradientCss, marginShift, shareColor, shareColorExpression, thirdValue, swingColorExpression } from "../shared/colors";
+import { DEM, TIED, DEM_BLUE, DEM_LETTER, IND_GOLD, DEM_WORD, LEGEND_MAX, presShareColorExpression, setOpponent, LEGEND_MIN, NO_DATA, REP, encodeShift, legendGradientCss, marginShift, shareColor, shareColorExpression, thirdValue, swingColorExpression, resultColorExpression, gradeColorExpression } from "../shared/colors";
+import { type Districts, contestRows, contestShare, districtShare, flatText, loadResults, resultValue, tally, winners, type CountyRace, countyRows, loadCounties, partyVotes, raceColors, swungCounty, swungDistricts, countyVotes, districtVotes } from "./results2026";
 import { type Demographics, type Extra, type ExtraData, type Group, EXTRAS, extraCode, GROUP_LABELS, RURAL_HEX, URBAN_HEX, isPacked, loadExtra, LARGEST_COLORS, LARGEST_ORDER, SELECTABLE, largestCode, demoRow, districtShares, groupColorExpression, groupCount,
   groupShare, loadDemographics } from "./demographics";
 import { mapMaker } from "./mapmakers";
@@ -17,6 +18,8 @@ import { histogramSvg, loadEnsemble, loadPlans, percentileOfPlan, planAssignment
 import type { Ensemble, EnsembleStats } from "./ensemble";
 import { speedUpFeatureState } from "./faststate";
 import { precinctLineOpacity, COARSE_ZOOM, DEFAULT_NAT, National } from "./national";
+import { type Found, type SearchBox, addSearch } from "./search";
+import { type StateScore, type StateScores, loadScores, scoreOf, scoreValue, seatValue } from "./statescores";
 import { type GerryScore, gerryGrade, gerryParty, gerryScore } from "../shared/gerryscore";
 import { type RankRanges, districtOrderSvg, orderPlans, rangesOf, rankRanges } from "./districtorder";
 import { marginHistogram } from "./marginhist";
@@ -31,7 +34,9 @@ import { COMPETITIVE_NEAR, COMPETITIVE_SEAT_WEIGHT, GROUP_COLS, type SymTarget, 
 import { DISTRICT_PALETTE, Drawing, UNASSIGNED_COLOR, adjacency, b64url, colorDistricts, decodePlan, encodePlan, unb64url } from "./draw";
 import { packPlan, unpackPlan, type CodeData } from "./plancode";
 import type { Adjacency, PlanFile } from "./draw";
+import { unfold, wireFolds } from "./folds";
 import { dropHistory, keepHistory, readHistory } from "./history";
+import { isOld, oldCode, stampOf, toToday } from "./versions";
 import { type DistrictCsv, planFromCsv, readDistrictCsv } from "./importplan";
 import type { OptInput, OptMessage } from "../optimizer/optimize.worker";
 import { graphArrays } from "../optimizer/units";
@@ -100,6 +105,154 @@ const earlierMaps = (v: View): EarlierMap[] => {
 };
 const earlierShown = (v: View): EarlierMap | null =>
   (earlierPick[v] && planMode[v] === "enacted" && earlierMaps(v).find((x) => x.id === earlierPick[v])) || null;
+/** Who won each current U.S. House district in November 2026 (user, 2026-12-29; pipeline/site/house_winners.py), by state. */
+let houseWinners: Record<string, [string, string][]> = {};
+void import("./house2026.json").then((m) => { houseWinners = m.default as unknown as typeof houseWinners; });
+const winnerRow = (state: string, d: number) => {
+  const w = houseWinners[state]?.[d - 1];
+  return w ? `<span>Elected in 2026</span><span>${esc(w[0])} (${w[1]})</span>` : "";
+};
+/** The November 2026 results by district (user, 2026-12-29), only on a chamber's current enacted map: offered in Shown while
+ *  that map is on screen; any other map goes back to the votes before. results: the state's, by chamber ("legislature:house" where
+ *  both chambers use one map); resultsKey: the one shown. */
+const RESULTS = "results:";
+let results: Record<string, Districts> = {};
+let resultsKey: string | null = null;
+let usResults = false, usResultsData: Record<string, Districts> = {};
+const resultKeys = (): string[] => drawing || mode !== "state" || isRaw(view) || planMode[view] !== "enacted" || earlierShown(view) ? []
+  : Object.keys(results).filter((k) => k.split(":")[0] === view);
+const resultsLabel = (k: string) => k === "congress" ? "U.S. House 2026"
+  : k.includes(":") ? `${STATE} ${k.endsWith("senate") ? "Senate" : "House"} 2026` : `${data.enacted[k].label} 2026`;
+/** The results shown, after the swing. */
+const swungCache = new Map<Districts, { swing: number; ds: Districts }>();
+function withSwing(ds: Districts): Districts {
+  let c = swungCache.get(ds);
+  if (!c || c.swing !== swing) swungCache.set(ds, c = { swing, ds: swungDistricts(ds, swing) });
+  return c.ds;
+}
+const shownResults = (): Districts | null => (resultsKey ? withSwing(results[resultsKey]) : null);
+const usShown = (abbr: string): Districts => (usResultsData[abbr] ? withSwing(usResultsData[abbr]) : {});
+const swingNote = () => (swing ? `<div class="muted tt-note">Estimated with ${$("swing-label").textContent}</div>` : "");
+/** The votes in all of the races shown, in the floating box. */
+function resultsVote(title: string, ds: Districts[]): string {
+  const v = partyVotes(ds);
+  return `<div class="statewide"><div class="statewide-h">${esc(title)}${swing ? " (with swing)" : ""}</div>` +
+    voteRows(v.dem, v.rep, v.total, false, false, { dem: "Democrats", rep: "Republicans", letter: "D", color: DEM_BLUE }) + `</div>`;
+}
+
+/** The results' entries in Shown, after the elections. */
+function syncResultsMenu(keys: string[]) {
+  const races = [...swingRaces.filter(([x]) => !x.startsWith(RESULTS)), ...keys.map((k): [string, string] => [RESULTS + k, resultsLabel(k)])];
+  if (races.map((x) => x[0]).join() !== swingRaces.map((x) => x[0]).join()) { swingRaces = races; renderSwingPair(); }
+  const sel = $<HTMLSelectElement>("election"), have = [...sel.querySelectorAll<HTMLOptionElement>(`option[value^="${RESULTS}"]`)];
+  if (have.map((o) => o.value.slice(RESULTS.length)).join() === keys.join()) return;
+  for (const o of have) o.remove();
+  const box = sel.querySelector("optgroup"), swingOpt = sel.querySelector(`option[value="${SWING_ID}"]`);
+  for (const k of keys) box?.insertBefore(new Option(resultsLabel(k), RESULTS + k), swingOpt);
+}
+
+/** Results on (a chamber's key) or off, without repainting. */
+function putResults(k: string | null) {
+  resultsKey = k;
+  showSlider(!(mode === "us" ? usSwing || usShift : swingFrom));
+}
+
+/** Swing maps with a 2026 result on one side (user, 2026-12-29): the pair's two sides that are results. */
+const pairResults = () => [swingPair.from, swingPair.to].filter((x) => x.startsWith(RESULTS));
+/** The pair without results: President 2024 in their place; false if that leaves the same election on both sides. */
+function pairWithout(): boolean {
+  const plain = (x: string) => (x.startsWith(RESULTS) ? BASE_ELECTION : x);
+  swingPair = { from: plain(swingPair.from), to: plain(swingPair.to) };
+  if (swingPair.from !== swingPair.to) return true;
+  swingPair = { from: "pres2020", to: BASE_ELECTION };
+  return false;
+}
+/** A chamber's results as precinct votes that add up to each district's two-party result (none for races without both parties). */
+function resultPrecincts(k: string): { dem: number[]; rep: number[] } {
+  const [v, p, ds] = [k.split(":")[0], data.precincts, results[k]], a = data.enacted[v].district!, seats = data.enacted[v].seats;
+  const w = new Float64Array(seats + 1), dem = new Array<number>(p.n).fill(0), rep = new Array<number>(p.n).fill(0);
+  for (let i = 0; i < p.n; i++) w[a[i]] += p.dem[i] + p.rep[i];
+  const votes = Array.from({ length: seats + 1 }, (_, d) => districtVotes(ds[d]));
+  for (let i = 0; i < p.n; i++) {
+    const d = a[i], x = w[d] > 0 ? (p.dem[i] + p.rep[i]) / w[d] : 0;
+    if (d) { dem[i] = votes[d][0] * x; rep[i] = votes[d][1] * x; }
+  }
+  return { dem, rep };
+}
+
+const resultsFit = () => usView === "house" && natSetting.plan === "enacted";
+/** National screen: the 2026 U.S. House results on or off. */
+async function setUsResults(on: boolean, redraw = true, shift = false) {
+  if (on) {
+    usResultsData = (await loadResults("US")) as unknown as Record<string, Districts>;
+    if (mode !== "us" || !resultsFit() || !Object.keys(usResultsData).length) return;
+    if (usSwing) setUsSwing(false, false);
+    if (colorGroup) setUsGroup(null);
+  }
+  const y: NatYear = shift && [swingPair.from, swingPair.to].includes("pres2020") ? 2020 : 2024, reload = on && shift && y !== usYear;
+  usResults = on;
+  usShift = on && shift;
+  if (reload) { usYear = y; candNames = usCandidates(); nat.setYear(y); applyUsYear(); }
+  nat.setResults(!on ? null : shift ? (a, d, dem, rep) => usShiftValue(a, d, dem, rep) : (a, d) => resultValue(usShown(a)[d]), usShift);
+  putResults(null);
+  renderSwingPair();
+  if (!redraw) return;
+  $<HTMLSelectElement>("election").value = usShift ? SWING_ID : on ? `${RESULTS}congress` : `pres${usYear}`;
+  $("subtitle").textContent = usShift ? `Shift, ${raceLabel(swingPair.from)} → ${raceLabel(swingPair.to)}` : on ? "2026 U.S. House results" : `${usYear} presidential results`;
+  map.setPaintProperty("us-fill", "fill-color", (usShift ? swingColorExpression("v") : on ? resultColorExpression("v") : presShareColorExpression("v")) as never);
+  recomputeUS();
+  if (reload) setUsView(usView); else renderUsPanel(); // (the other year's votes are read)
+}
+
+/** National swing maps with the 2026 House on one side: the pair's votes of a district, From then To; null without both parties. */
+let usShift = false;
+const usToResults = () => swingPair.to.startsWith(RESULTS);
+function usShiftVotes(abbr: string, d: number, dem: number, rep: number): [number, number, number, number] | null {
+  const [a, b] = districtVotes(usResultsData[abbr]?.[d]);
+  return !(a + b > 0) || !(dem + rep > 0) ? null : usToResults() ? [dem, rep, a, b] : [a, b, dem, rep];
+}
+function usShiftValue(abbr: string, d: number, dem: number, rep: number): number {
+  const v = usShiftVotes(abbr, d, dem, rep);
+  return v ? encodeShift(marginShift(...v)) : -1;
+}
+/** A district's hover there: the To side's votes, then the shift. */
+function usShiftRows(abbr: string, d: number, dem: number, rep: number): string {
+  const v = usShiftVotes(abbr, d, dem, rep);
+  return (usToResults() ? contestRows(usResultsData[abbr]?.[d], esc) : voteRows(dem, rep, dem + rep, false, false)) + (v ? `<div class="tt-grid">${swingRowsHtml(...v)}</div>` : "");
+}
+/** The national swing map for the pair picked. */
+function showUsSwing() {
+  if (pairResults().length && resultsFit()) {
+    if (!["pres2020", BASE_ELECTION].some((x) => x === swingPair.from || x === swingPair.to)) swingPair = { from: BASE_ELECTION, to: `${RESULTS}congress` };
+    void setUsResults(true, true, true);
+    return;
+  }
+  if (usResults) void setUsResults(false, false);
+  if (pairResults().length) pairWithout();
+  setUsSwing(true);
+}
+
+/** The seats won, in the panel: the two counts, the bar, seats not up, and the closest races (rows). */
+function resultsSummary(ds: Districts[], notUp: number): string {
+  const t = ds.map(tally).reduce((a, b) => ({ dem: a.dem + b.dem, rep: a.rep + b.rep, other: a.other + b.other, undecided: a.undecided + b.undecided }));
+  const n = t.dem + t.rep + t.other + t.undecided, w = (x: number, c: string) => x ? `<span style="width:${(100 * x) / n}%;background:${c}"></span>` : "";
+  return `<div class="hero-row" role="img" aria-label="${t.dem} Democratic and ${t.rep} Republican seats won of ${n}">
+      <div class="hero dem"><span class="hero-num" style="color:${DEM_BLUE}">${t.dem}</span><span class="hero-lbl">Democratic</span></div>
+      <div class="hero-mid">${t.other ? `<b style="color:${IND_GOLD}">${t.other} other</b>` : ""}${t.undecided ? `<b style="color:${TIED}">${t.undecided} undecided</b>` : ""}${t.other || t.undecided ? "" : `of ${n} seats`}</div>
+      <div class="hero rep"><span class="hero-num" style="color:${REP}">${t.rep}</span><span class="hero-lbl">Republican</span></div>
+    </div>
+    <div class="seat-bar hero-bar">${w(t.dem, DEM_BLUE)}${w(t.other, IND_GOLD)}${w(t.undecided, TIED)}${w(t.rep, REP)}<i class="majority" style="left:50%"></i></div>` +
+    (notUp ? `<p class="muted results-note">${notUp} of ${notUp + Object.keys(ds[0]).length} districts not up in 2026.</p>` : "");
+}
+
+/** A state's ten closest Democrat-Republican races. */
+function closestResults(ds: Districts): string {
+  const rows = Object.entries(ds).flatMap(([d, ks]) => ks.map((k) => ({ d, t: k.t, s: contestShare(k) }))).filter((r) => !Number.isNaN(r.s))
+    .sort((a, b) => Math.abs(a.s - 0.5) - Math.abs(b.s - 0.5)).slice(0, 10);
+  return rows.length ? `<div class="close-races"><h3>Closest races</h3><div class="district-list">` + rows.map((r) =>
+    `<div class="dist-row" data-d="${r.d}"><span>${r.d}${r.t ? ` <span class="muted">${esc(r.t)}</span>` : ""}</span><span>${marginHtml(r.s)}</span></div>`).join("") + `</div></div>` : "";
+}
+
 /** Its name in tables and legends: "2021–2023 map", "2022 map (struck down)". */
 const earlierName = (e: EarlierMap) => {
   const [y, why] = e.label.split(", ");
@@ -131,6 +284,7 @@ let colorGroup: Group | null = null;
 // with (votes, seats and metrics stay 2024); usSwing: the national screen's
 const SWING_ID = "swing:pres2020";
 let swingFrom: { dem: number[]; rep: number[] } | null = null;
+let swingTo: { dem: number[]; rep: number[] } | null = null; // the To side's votes where it is a 2026 result (else vp)
 let usSwing = false;
 // (user, 2026-12-22) the swing map compares any two elections, From -> To; votes, seats and hovers follow To
 let swingPair = { from: "pres2020", to: BASE_ELECTION };
@@ -194,7 +348,7 @@ let pieceFocus: number | null = null;
 const PIECE_PALETTE = ["#d62728", "#1f77b4", "#2ca02c", "#ff7f0e", "#9467bd", "#17becf", "#e377c2", "#8c564b", "#bcbd22", "#000000"];
 let pieceIds: number[] = []; // precincts holding a piece number (feature state "pc") while focused
 let pieces: Int32Array = new Int32Array(0);
-let pendingPlan: { state: string; chamber: string; code: string; old: boolean; seats: number; tol: number; reps: number } | null = null; // from a shared link: #m= (plancode.ts), or the older #plan=
+let pendingPlan: { state: string; chamber: string; code: string; old: boolean; seats: number; tol: number; reps: number; v?: string } | null = null; // from a shared link: #m= (plancode.ts), or the older #plan=
 // optimizing a drawn plan (Web Worker)
 // target: whose seats to protect ("none" = Unbiased: population and compactness only); margin: which seats count, as the
 // site's settings (buttons removed 2026-12-09, back 2026-12-23: drawing a map for +5..+20 or In reach needs them)
@@ -273,9 +427,9 @@ let usYear: NatYear = 2024; // the national screen's presidential results (user,
 // state -> national; user, 2026-12-10/11): the election shown, the group the map is colored by, and the map view.
 // Updated when leaving the national screen or a state with precinct data; a state without precinct data leaves it as
 // it was. Where the next screen lacks one (an election, a chamber), that part falls back as usual.
-let keepShown: { election: string; group: Group | null; view: View | null } = { election: BASE_ELECTION, group: null, view: null };
+let keepShown: { election: string; group: Group | null; view: View | null; results?: boolean } = { election: BASE_ELECTION, group: null, view: null };
 /** The national map view <-> a state's view. */
-const stateViewFor = (v: typeof usView): View => v === "counties" ? "counties" : v === "house" ? "congress" : "precincts";
+const stateViewFor = (v: typeof usView): View => v === "counties" ? "counties" : v === "house" || (v === "statewide" && usScores) ? "congress" : "precincts";
 const usViewFor = (v: View): typeof usView | null => v === "counties" ? "counties" : v === "precincts" ? "precincts" : v === "congress" ? "house" : null;
 /** House seats of a state: from today's apportionment (2024 electoral votes), whichever year's votes are shown. */
 const houseSeats = (p: UsState) => (p.y24?.ev ?? p.ev) - 2;
@@ -287,6 +441,25 @@ let enterToken = 0; // bumps on every navigation, so stale async loads are dropp
 let usLit: number | null = null; // the hovered state (feature id)
 let nat: National; // national view: each built state's own precincts, by one universal setting
 let natSetting: NatSetting = { ...DEFAULT_NAT };
+// Statewide totals, one map type at a time (user, 2026-12-29): each state by the parties' shares of its seats, or by its map's grade
+let usScores = false; // picked in the view's menu (false: the presidential vote)
+let scoresShown = false; // on the map now
+let scoresBy: "seats" | "grade" = "seats"; // what colors the states
+let scoresFile: StateScores | null = null;
+let backToScores = false; // the open state was opened from it
+const scoreSetting = (): NatSetting => (natSetting.plan === "mine" ? { ...natSetting, plan: "enacted" } : natSetting);
+const stateScore = (abbr: string): StateScore | null => scoresFile && scoreOf(scoresFile, abbr, scoreSetting(), usYear, swing);
+/** The states in the colors of their seats or grades, or back to what Shown says (a population view or a swing map: its own colors). */
+function paintScores(on = mode === "us" && usView === "statewide" && usScores && !usSwing && !colorGroup) {
+  if (on && !scoresFile) void loadScores().then((x) => { scoresFile = x; if (x && scoresShown) { recomputeUS(); renderUsPanel(); } });
+  const was = scoresShown;
+  scoresShown = on;
+  if (!on && !was) return;
+  $("subtitle").textContent = !on ? `${usYear} presidential results` : scoresBy === "seats" ? `U.S. House seats by state, ${usYear} votes` : "Gerrymander grades";
+  map.setPaintProperty("us-fill", "fill-color", (on ? (scoresBy === "grade" ? gradeColorExpression("v") : presShareColorExpression("v"))
+    : usSwing ? swingColorExpression("v") : colorGroup ? groupColorExpression("v", colorGroup) : presShareColorExpression("v")) as never);
+  recomputeUS();
+}
 let natTip = false; // the tooltip shows a national-view district
 let carryNat = false; // the state being opened takes the national view's setting
 // the state being opened takes the previous state's setting (plan type and optimized setting), and a carried setting
@@ -324,12 +497,12 @@ async function main() {
   wireDistrictOrder();
   wireDraw();
   wireEval();
-  const m = location.hash.match(/^#(m|plan)=([A-Za-z0-9_]+)\.(?:(\d+)\.(\d+)\.(?:r(\d+)\.)?)?([A-Za-z0-9_-]+)$/);
+  const m = location.hash.match(/^#(m|plan)=([A-Za-z0-9_]+)\.(?:(\d+)\.(\d+)\.(?:r(\d+)\.)?)?([A-Za-z0-9_-]+)(?:\.v([a-z0-9]+))?$/);
   const qs = new URLSearchParams(location.search).get("state")?.toUpperCase();
   if (!TRIAL && m?.[2] === CUSTOM && qs) { location.replace(`${location.pathname}?trial&state=${qs}${location.hash}`); return; } // (a custom map's link: only the trial draws them)
   const sq = new URLSearchParams(location.search).get("swing")?.split(","); // (a shared swing map: its pair)
   if (qs && sq?.length === 2 && sq[0] && sq[1] && sq[0] !== sq[1]) { swingPair = { from: sq[0], to: sq[1] }; linkSwing = true; }
-  if (m && qs) pendingPlan = { state: qs, chamber: m[2], code: m[6], old: m[1] === "plan", seats: Number(m[3] ?? 0), tol: Number(m[4] ?? 0) / 1e4, reps: Number(m[5] ?? 0) };
+  if (m && qs) pendingPlan = { state: qs, chamber: m[2], code: m[6], v: m[7], old: m[1] === "plan", seats: Number(m[3] ?? 0), tol: Number(m[4] ?? 0) / 1e4, reps: Number(m[5] ?? 0) };
   $("back").addEventListener("click", () => showUS());
   const homeUrl = TRIAL ? `./?${DATA_QS.slice(0, -1)}` : "./"; // (user, 2026-12-25: an easy way back to the main page)
   $("brand").innerHTML = `<a href="${homeUrl}">${LOGO}${SITE}</a><span class="go"><button type="button" id="tour">Tutorial</button><a href="${homeUrl}">Home</a></span>`;
@@ -337,6 +510,8 @@ async function main() {
   map = new MLMap({ container: "map", style: await basemap, bounds: US_BOUNDS, fitBoundsOptions: { padding: 24 } });
   map.addControl(new NavigationControl({ showCompass: false }), "top-right");
   if (import.meta.env.DEV) Object.assign(window, { __map: map });
+  search = addSearch($("map"), Object.fromEntries(usStates.features.map((f) => [f.properties.abbr, f.properties.name])), 
+    () => ({ abbr: mode === "state" && current ? current.abbr : null, lon: map.getCenter().lng, lat: map.getCenter().lat }), (f) => void goToPlace(f), clearPin);
   foldCredits();
   map.once("style.load", () => { // (not "load", which waits for the basemap's tiles)
     // about half as many place names zoomed in (user, 2026-12-25): wider empty space around each, bigger places first
@@ -351,6 +526,58 @@ async function main() {
     if (!m && !linkSwing && firstVisit()) startTour(tourPage); // (a link to a shared map: straight to the map)
   });
 }
+
+// ---- the search box's pin (user, 2026-12-29): its district on whichever map is shown is pointed at
+let search: SearchBox | null = null;
+let pin: { found: Found; marker: Marker; unit: number | null } | null = null;
+function clearPin() {
+  if (!pin) return;
+  pin.marker.remove();
+  pin = null;
+  if (mode === "state") { hoverPoint = null; overUnit = false; clearHover(); } // (its popup)
+}
+
+async function goToPlace(f: Found) {
+  clearPin();
+  if (mode === "us" && usView === "statewide" && !usScores) usView = "house"; // (the presidential map by state: its districts)
+  if (mode === "us" || current?.abbr !== f.abbr) await enterState(f.abbr);
+  if (mode !== "state" || STATE !== f.abbr) return; // (stayed on an unsaved map, or went elsewhere)
+  clearPin();
+  const mine = pin = { found: f, unit: f.unit, marker: new Marker({ color: "#1f1f1f" }).setLngLat([f.lon, f.lat]).addTo(map) };
+  mine.marker.getElement().style.pointerEvents = "none";
+  map.flyTo({ center: [f.lon, f.lat], zoom: onPhone() ? f.zoom - 1 : f.zoom, duration: 900 });
+  for (let k = 0; k < 20 && pin === mine; k++) { // (an address: its precinct, once the map there is drawn)
+    await new Promise<void>((done) => { map.once("idle", () => done()); setTimeout(done, 1500); });
+    if (pin !== mine || map.isMoving() || !map.getLayer("precinct-fill")) continue;
+    if (mine.unit === null) mine.unit = unitAt(f.lon, f.lat);
+    if (mine.unit !== null) break;
+  }
+  if (pin === mine) followPin();
+}
+
+/** The precinct at a spot in view (or the closest within a few pixels: along a shore). */
+function unitAt(lon: number, lat: number): number | null {
+  const { x, y } = map.project([lon, lat]), layers = ["precinct-fill"];
+  for (const r of [0, 4, 8, 16]) {
+    const hit = map.queryRenderedFeatures([[x - r, y - r], [x + r, y + r]], { layers })[0];
+    if (hit) return Number(hit.id);
+  }
+  return null;
+}
+
+/** The district, precinct or county at the pin, as if pointed at (its votes, its outline). The circles of a clicked district would
+ *  leave the map blank this close up. */
+function followPin() {
+  if (!pin || pin.unit === null || mode !== "state" || STATE !== pin.found.abbr) return;
+  const { found } = pin, assign = currentAssignment(), units = found.units;
+  const n = assign && units ? new Set(units.map((u) => assign[u]).filter((x) => x > 0)).size : 1;
+  search?.note(n > 1 ? "Enter an exact address for a precise district" : "");
+  if (focus.district) return;
+  hoverPoint = map.project([found.lon, found.lat]);
+  hoverSoon();
+}
+let pinTimer = 0;
+const followPinSoon = () => { if (pin) { clearTimeout(pinTimer); pinTimer = window.setTimeout(followPin, 150); } };
 
 /** Phones: the map's credits start folded behind their button (user, 2026-12-27). */
 function foldCredits() {
@@ -416,18 +643,21 @@ function usElectionList() {
   // what was shown before (keepShown): its presidential year (another race: the year shown before), its group
   const sw = keepShown.election === SWING_ID;
   swingRaces = [["pres2020", "President 2020"], [BASE_ELECTION, "President 2024"]];
-  if (!presPair()) swingPair = { from: "pres2020", to: BASE_ELECTION }; // (the national screen has the presidential races only)
-  const year: NatYear = keepShown.election === "pres2020" ? 2020 : keepShown.election === BASE_ELECTION ? 2024 : sw ? (presPair() < 0 ? 2020 : 2024) : usYear;
+  const shift = sw && swingPair.from !== swingPair.to && [swingPair.from, swingPair.to].every((x) => ["pres2020", BASE_ELECTION, `${RESULTS}congress`].includes(x)) && pairResults().length > 0;
+  if (!presPair() && !shift) swingPair = { from: "pres2020", to: BASE_ELECTION }; // (the national screen has the presidential races only)
+  const year: NatYear = shift ? usYear : keepShown.election === "pres2020" ? 2020 : keepShown.election === BASE_ELECTION ? 2024 : sw ? (presPair() < 0 ? 2020 : 2024) : usYear;
   const g = keepShown.group && US_GROUPS.includes(keepShown.group) ? keepShown.group : null;
   if (year !== usYear) { usYear = year; nat.setYear(year); applyUsYear(); }
   candNames = usCandidates();
   setOpponent(false); // (a state's race with an independent: back to blue, user 2026-12-18)
   setUsGroup(g);
   if (!g && !usSwing && map) if (map.getLayer("us-fill")) map.setPaintProperty("us-fill", "fill-color", presShareColorExpression("v") as never);
-  swingFrom = null; // (a state's swing map: the state is closed)
+  swingFrom = swingTo = null; // (a state's swing map: the state is closed)
   $("districts-section").hidden = true;
-  if (sw !== usSwing) setUsSwing(sw, false); else showSlider(!usSwing);
+  if ((sw && !shift) !== usSwing) setUsSwing(sw && !shift, false); else showSlider(!usSwing);
   sel.value = g ? `vap:${g}` : usSwing ? SWING_ID : `pres${usYear}`;
+  if (shift) { if (resultsFit()) void setUsResults(true, true, true); else { pairWithout(); if (sw) setUsSwing(true, false); } }
+  else if (keepShown.results) void setUsResults(true);
 }
 
 /** A state's hover rows for its voting-age population by group (statewide totals), as inside a state. */
@@ -453,6 +683,7 @@ function setUsGroup(g: Group | null) {
   map.setPaintProperty("us-fill", "fill-color", (g ? groupColorExpression("v", g) : presShareColorExpression("v")) as never);
   nat.setGroup(g, swing);
   recomputeUS();
+  if (mode === "us" && usView === "statewide" && usScores) { paintScores(); renderUsPanel(); }
 }
 
 /** The swing slider and its labels, hidden while a swing map is shown (it moves one election only). */
@@ -497,10 +728,10 @@ function swingRowsHtml(d20: number, r20: number, d24: number, r24: number): stri
   // (user, 2026-12-22) any pair: the From result, then the shift (the To result shows above)
   const dm = marginShift(d20, r20, d24, r24), from = raceLabel(swingPair.from);
   const was = d20 + r20 > 0 ? (d20 - r20) / (d20 + r20) * 100 : NaN;
-  const pts = (m: number) => `<span style="color:${m >= 0 ? DEM : REP};font-weight:700">${partyPts(m)}</span>`;
+  const pts = (m: number) => `<span style="color:${m >= 0 ? DEM : REP};font-weight:600">${partyPts(m)}</span>`;
   // the From result in its own race's terms: an independent (user, 2026-12-23: "display 2026 as I"), else a Democrat
   const fi = electionList.find((e) => e.id === swingPair.from)?.dem_party === "I";
-  const ptsFrom = (m: number) => `<span style="color:${m >= 0 ? (fi ? IND_GOLD : DEM_BLUE) : REP};font-weight:700">${m >= 0 ? (fi ? "I" : "D") : "R"}+${ptsAbs(m)}</span>`;
+  const ptsFrom = (m: number) => `<span style="color:${m >= 0 ? (fi ? IND_GOLD : DEM_BLUE) : REP};font-weight:600">${m >= 0 ? (fi ? "I" : "D") : "R"}+${ptsAbs(m)}</span>`;
   const shift = Number.isNaN(dm) ? `no ${esc(from)} votes` : dm === 0 ? "none" : pts(dm);
   return (Number.isNaN(was) ? "" : `<span>${esc(from)}</span><span>${ptsFrom(was)}</span>`) +
     `<span>Shift to ${esc(raceLabel(swingPair.to))}</span><span>${shift}</span>`;
@@ -509,9 +740,10 @@ function swingRowsHtml(d20: number, r20: number, d24: number, r24: number): stri
 /** Inside a state, swing map: the rows for an area's precincts ("" otherwise). */
 function swingRows(ids: Iterable<number>): string {
   if (!swingFrom) return "";
-  const p = vp; // (the To election's votes)
+  const p = swingTo ?? vp; // (the To election's votes)
   let d20 = 0, r20 = 0, d24 = 0, r24 = 0;
   for (const i of ids) { d20 += swingFrom.dem[i]; r20 += swingFrom.rep[i]; d24 += p.dem[i]; r24 += p.rep[i]; }
+  if (pairResults().length && !(d20 + r20 > 0 && d24 + r24 > 0)) return ""; // (not a Democrat against a Republican in 2026)
   return swingRowsHtml(d20, r20, d24, r24);
 }
 
@@ -645,7 +877,8 @@ function addUsLayers() {
     const title = r.kind === "house" ? (r.seats < 2 ? `${st.name} At Large` : `${st.name}'s ${ordinal(r.d)}`)
       : r.kind === "counties" ? `${r.name}, ${st.name}` : r.name ? `${r.unit[0].toUpperCase()}${r.unit.slice(1)} ${r.name}, ${st.name}` : `${st.name} ${r.unit}`; // (names still loading)
     showTooltip(`<div class="tt-title">${esc(title)}</div>` +
-      voteRows(sh * (r.dem + r.rep), (1 - sh) * (r.dem + r.rep), r.dem + r.rep, swing !== 0, false) +
+      (usShift ? usShiftRows(abbr, Math.max(1, r.d), r.dem, r.rep) : usResults ? contestRows(usShown(abbr)[Math.max(1, r.d)], esc) + swingNote() : voteRows(sh * (r.dem + r.rep), (1 - sh) * (r.dem + r.rep), r.dem + r.rep, swing !== 0, false)) +
+      (r.kind === "house" && natSetting.plan === "enacted" && !usResults ? `<div class="tt-grid">${winnerRow(abbr, Math.max(1, r.d))}</div>` : "") +
       (r.reps ? `<div class="tt-grid"><span>Reps</span><span>${repsText(dhondt(sh, r.reps))}</span></div>` : "") +
       ((yv) => yv ? `<div class="tt-grid">${presSwingRows(yv.d20, yv.r20, yv.d24, yv.r24)}</div>` : "")(usSwing ? nat.yearVotes(abbr, pid) : null) +
       ((rows) => rows ? `<div class="tt-grid">${rows}</div>` : "")(nat.demoRows(abbr, pid)) +
@@ -671,7 +904,9 @@ function addUsLayers() {
 function recomputeUS() {
   if (mode === "us") nat?.recolor(swing);
   for (const f of usStates.features) {
-    const v = (mode === "us" ? usSwing : swingFrom !== null) ? encodeShift(stateShift(f.properties))
+    const v = scoresShown ? (scoresBy === "seats" ? seatValue : scoreValue)(stateScore(f.properties.abbr)) : mode === "us" && usShift ? usShiftValue(f.properties.abbr, 1, usPres(f.properties).dem, usPres(f.properties).rep)
+      : mode === "us" && usResults ? resultValue(usShown(f.properties.abbr)["1"]) // (only the one-seat states show here)
+      : (mode === "us" ? usSwing : swingFrom !== null) ? encodeShift(stateShift(f.properties))
       : colorGroup ? stateGroupShare(f.properties, colorGroup) : ((y) => swungShare(y.dem, y.rep))(usPres(f.properties));
     map.setFeatureState({ source: "us", sourceLayer: "states", id: f.id }, { v: Number.isNaN(v) ? -1 : v });
   }
@@ -693,6 +928,11 @@ function onUsHover(e: MapLayerMouseEvent) {
   setUsLit(f.id);
   // (the state tiles carry only abbr: the numbers come from states.geojson)
   const p = (stateByAbbr(String(f.properties.abbr)) ?? {}) as Record<string, number | string>;
+  // (Statewide totals with a map type: the votes, then the state's seats and grade on that map in place of its number of districts; user, 2026-12-29)
+  const x = mode === "us" && usView === "statewide" && usScores ? stateScore(String(p.abbr)) : null, g = x?.score, party = g && gerryParty(g);
+  const seatRows = x ? `<div class="tt-grid"><span>Seats</span><span>` +
+    `<span style="color:${DEM_BLUE};font-weight:600">D ${x.dem}</span> · <span style="color:${REP};font-weight:600">R ${x.seats - x.dem - x.tied}</span>${x.tied ? ` · ${x.tied} tied` : ""}</span>` +
+    (g ? `<span>Gerrymander grade</span><span><b${party ? ` style="color:${g.lean > 0 ? DEM_BLUE : REP}"` : ""}>${gerryGrade(g)}</b></span>` : "") + `</div>` : "";
   const pres = p.abbr ? usPres(p as unknown as UsState) : null;
   const dem = pres?.dem ?? Number(p.dem), rep = pres?.rep ?? Number(p.rep), total = pres?.total ?? Number(p.total);
   // inside a state: Harris or Biden against Trump, whatever race (and colors) the state shows
@@ -702,10 +942,13 @@ function onUsHover(e: MapLayerMouseEvent) {
   // one House seat (electoral votes - 2 = 1; not D.C.): in the House view, the state is its district
   const atLarge = usView === "house" && houseSeats(stateByAbbr(String(p.abbr))!) === 1 && p.abbr !== "DC";
   const name = atLarge ? `${p.name} At Large` : String(p.name);
-  const ev = `<div class="tt-grid"><span>Electoral votes (${year})</span><span>${pres?.ev ?? p.ev}</span></div>`;
+  // (user, 2026-12-29: districts, not electoral votes; none for D.C. or a state that is its own district)
+  const n = p.abbr && p.abbr !== "DC" ? houseSeats(stateByAbbr(String(p.abbr))!) : 0;
+  const districts = n && !atLarge ? `<div class="tt-grid"><span>U.S. House districts</span><span>${n}</span></div>` : "";
 
+  const seat26 = mode === "us" && usResults && atLarge;
   const html = `<div class="tt-title">${esc(name)}</div>` +
-    voteRows(s * (dem + rep), (1 - s) * (dem + rep), total, swing !== 0, true, who) + ev +
+    (seat26 && usShift ? usShiftRows(String(p.abbr), 1, dem, rep) : seat26 ? contestRows(usShown(String(p.abbr))["1"], esc) + swingNote() : voteRows(s * (dem + rep), (1 - s) * (dem + rep), total, swing !== 0, true, who)) + (atLarge && !seat26 && natSetting.plan !== "mine" ? `<div class="tt-grid">${winnerRow(String(p.abbr), 1)}</div>` : "") + (seatRows || districts) +
     ((sp) => usSwing && sp
       ? `<div class="tt-grid">${presSwingRows(sp.dem20, sp.rep20, (sp.y24 ?? sp).dem, (sp.y24 ?? sp).rep)}</div>` : "")(
       stateByAbbr(String(p.abbr))) +
@@ -760,29 +1003,40 @@ function loadBar(done: number, total: number, label: string) {
   (bar.querySelector(".loadbar-text") as HTMLElement).textContent = total === 100 ? `${label} · ${done}%` : label;
 }
 
-/** The national view's universal setting: every state shows its map for it (or the nearest available). */
-function natControls(): string {
-  const s = natSetting;
+/** The national map menu; wide: in the Statewide totals view, the presidential vote first. */
+function natKindSelect(s: NatSetting, wide: boolean): string {
   const opt = (v: string, label: string, on: boolean) => `<option value="${v}"${on ? " selected" : ""}>${label}</option>`;
-  const kindVal = s.plan !== "optimized" ? s.plan : s.kind === "gerrymander" ? `gerry_${s.target}` : s.kind;
-  const gerry = s.plan === "optimized" && s.kind === "gerrymander";
-  return `<div class="nat-controls">
-    <div class="nat-pick"><select data-nat="kind" aria-label="Map shown in every state">
+  const kindVal = wide && !usScores ? "pres" : s.plan !== "optimized" ? s.plan : s.kind === "gerrymander" ? `gerry_${s.target}` : s.kind;
+  return `<select data-nat="kind" aria-label="Map shown in every state">
+      ${wide ? opt("pres", "Presidential results", kindVal === "pres") : ""}
       ${opt("enacted", "Enacted maps", kindVal === "enacted")}
       ${opt("before", "Before mid-decade redistricting", kindVal === "before")}
       ${opt("random", "Median Random Map", kindVal === "random")}
+      <optgroup label="Gerrymanders">
       ${opt("gerry_rep", "Gerrymander for Republicans", kindVal === "gerry_rep")}
       ${opt("gerry_dem", "Gerrymander for Democrats", kindVal === "gerry_dem")}
+      </optgroup><optgroup label="Fair maps">
       ${opt("proportional", "Proportional to votes", kindVal === "proportional")}
       ${opt("symmetric", "Symmetric", kindVal === "symmetric")}
       ${opt("competitive", "Highly competitive", kindVal === "competitive")}
       ${opt("minority", "Proportional racial representation", kindVal === "minority")}
       ${opt("compact", "Most compact", kindVal === "compact")}
       ${opt("fewest_splits", "Fewest county splits", kindVal === "fewest_splits")}
-      ${s.plan === "mine" ? opt(`mine:${s.mine}`, esc(natMap(s.mine)?.name ?? "My map"), true) : "" /* (only the one shown: the rest are in My maps; user, 2026-12-26) */}
-    </select>
-    ${TRIAL ? `<button type="button" data-nat-maps aria-haspopup="dialog">My maps</button>` : ""}</div>
-    ${natMineNote()}
+      </optgroup>
+      ${s.plan === "mine" ? `<optgroup label="My maps">${opt(`mine:${s.mine}`, esc(natMap(s.mine)?.name ?? "My map"), true)}</optgroup>` : "" /* (only the one shown: the rest are in My maps; user, 2026-12-26) */}
+    </select>`;
+}
+
+/** The national view's universal setting: every state shows its map for it (or the nearest available). */
+function natControls(): string {
+  const wide = usView === "statewide", s = wide ? scoreSetting() : natSetting;
+  if (wide && !usScores) return `<div class="nat-controls"><div class="nat-pick">${natKindSelect(s, true)}</div></div>`;
+  const opt = (v: string, label: string, on: boolean) => `<option value="${v}"${on ? " selected" : ""}>${label}</option>`;
+  const gerry = s.plan === "optimized" && s.kind === "gerrymander";
+  return `<div class="nat-controls">
+    <div class="nat-pick">${natKindSelect(s, wide)}
+    ${TRIAL && !wide ? `<button type="button" data-nat-maps aria-haspopup="dialog">My maps</button>` : ""}</div>
+    ${wide ? "" : natMineNote()}
     ${gerry ? `<select data-nat="margin" aria-label="Seat safety">
       ${[[-0.05, "In reach"], [0, "Any margin"], [0.025, "+5"], [0.05, "+10"], [0.075, "+15"], [0.1, "+20"]]
         .map(([m, l]) => opt(String(m), String(l), s.margin === m)).join("")}</select>
@@ -790,7 +1044,10 @@ function natControls(): string {
       ${["No compactness limit", "≥ 40% compact", "≥ 60% compact", "≥ 80% compact"].map((l, i) => opt(String(i), l, s.level === i)).join("")}
     </select>` : ""}
     ${s.plan === "optimized" && s.kind !== "fewest_splits" ? `<label class="nat-county"><input type="checkbox" data-nat="county"${s.county ? " checked" : ""}> Keep counties mostly whole</label>` : ""}
-    ${s.plan === "optimized" ? `<div class="muted nat-basis">Optimized maps use the 2024 presidential results.</div>` : ""}
+    ${wide ? !scoresShown ? "" : `<select data-nat="by" aria-label="Color the states by">${opt("seats", "Color by seats", scoresBy === "seats")}${opt("grade", "Color by gerrymander grade", scoresBy === "grade")}</select>
+      <div class="muted nat-basis">${scoresBy === "seats" ? "Darker means one party has a larger share of the state's seats."
+        : "Blue maps favor Democrats and red maps favor Republicans. Darker is a worse grade."}</div>`
+      : s.plan === "optimized" ? `<div class="muted nat-basis">Optimized maps use the 2024 presidential results.</div>` : ""}
   </div>`;
 }
 
@@ -817,7 +1074,7 @@ function wireNatControls() {
   });
   $("plan-note").addEventListener("click", (e) => {
     if (mode !== "us") return;
-    if ((e.target as HTMLElement).closest("[data-nat-maps]")) showMyMaps();
+    if ((e.target as HTMLElement).closest("[data-nat-maps]")) showMyMaps("", false);
   });
   $("plan-note").addEventListener("change", (e) => {
     const t = e.target as HTMLInputElement | HTMLSelectElement;
@@ -826,14 +1083,17 @@ function wireNatControls() {
     const s = natSetting;
     if (key === "kind") {
       const v = t.value;
-      if (v.startsWith("mine:")) { s.plan = "mine"; s.mine = v.slice(5); }
+      if (usView === "statewide") usScores = v !== "pres";
+      if (v === "pres") { /* (the map type stays as it was for the U.S. House view) */ }
+      else if (v.startsWith("mine:")) { s.plan = "mine"; s.mine = v.slice(5); }
       else if (v === "enacted" || v === "before" || v === "random") s.plan = v;
       else {
         s.plan = "optimized";
         if (v.startsWith("gerry_")) { s.kind = "gerrymander"; s.target = v.slice(6) as "dem" | "rep"; }
         else s.kind = v as NatSetting["kind"];
       }
-    } else if (key === "margin") s.margin = Number(t.value);
+    } else if (key === "by") scoresBy = t.value as typeof scoresBy;
+    else if (key === "margin") s.margin = Number(t.value);
     else if (key === "level") s.level = Number(t.value);
     else if (key === "county") s.county = (t as HTMLInputElement).checked;
     setUsView(usView);
@@ -874,6 +1134,22 @@ function closestRaces(rows: SeatRow[]): string {
   </div>`;
 }
 
+/** As on a state's page: the two counts and the bar with the majority mark. */
+function heroSeats(dem: number, tied: number, total: number): string {
+  const d = dem, r = total - d - tied, dw = (d / total) * 100, rw = (r / total) * 100;
+  return `<div class="hero-row" role="img" aria-label="${d} Democratic and ${r} Republican seats of ${total}${tied ? `, ${tied} tied` : ""}">
+      <div class="hero dem"><span class="hero-num" style="color:${DEM}">${d}</span><span class="hero-lbl">Democratic</span></div>
+      <div class="hero-mid">${tied ? `<b style="color:${TIED}">${tied} tied</b>` : ""}</div>
+      <div class="hero rep"><span class="hero-num" style="color:${REP}">${r}</span><span class="hero-lbl">Republican</span></div>
+    </div>
+    <div class="seat-bar hero-bar">
+      ${d ? `<span style="width:${dw}%;background:${DEM}"></span>` : ""}
+      ${tied ? `<span style="width:${100 - dw - rw}%;background:${TIED}"></span>` : ""}
+      ${r ? `<span style="width:${rw}%;background:${REP}"></span>` : ""}
+      <i class="majority" style="left:50%"></i>
+    </div>`;
+}
+
 /** Summary panel for the national view and for states without precinct data. */
 function renderUsPanel() {
   renderSwingLabel();
@@ -904,24 +1180,26 @@ function renderUsPanel() {
       ns.rows.push({ abbr: p.abbr, d: 0, share: s });
     }
     if (ns.total && usView === "house") {
-      // as on a state's page: the two counts, expected seats under each, and the bar with the majority mark
-      const d = ns.dem, tied = ns.tied, r = ns.total - d - tied, dw = (d / ns.total) * 100, rw = (r / ns.total) * 100;
-      html = `<div class="hero-row" role="img" aria-label="${d} Democratic and ${r} Republican seats of ${ns.total}${tied ? `, ${tied} tied` : ""}">
-          <div class="hero dem"><span class="hero-num" style="color:${DEM}">${d}</span><span class="hero-lbl">Democratic</span></div>
-          <div class="hero-mid">${tied ? `<b style="color:${TIED}">${tied} tied</b>` : ""}</div>
-          <div class="hero rep"><span class="hero-num" style="color:${REP}">${r}</span><span class="hero-lbl">Republican</span></div>
-        </div>
-        <div class="seat-bar hero-bar">
-          ${d ? `<span style="width:${dw}%;background:${DEM}"></span>` : ""}
-          ${tied ? `<span style="width:${100 - dw - rw}%;background:${TIED}"></span>` : ""}
-          ${r ? `<span style="width:${rw}%;background:${REP}"></span>` : ""}
-          <i class="majority" style="left:50%"></i>
-        </div>` +
+      html = heroSeats(ns.dem, ns.tied, ns.total) +
         (ns.shares.length ? marginHistogram(ns.shares) + closestRaces(ns.rows) : "");
+    }
+    if (usView === "statewide" && usScores && scoresFile) {
+      const xs = usStates.features.flatMap((f) => stateScore(f.properties.abbr) ?? []), sum = (f: (x: StateScore) => number) => xs.reduce((n, x) => n + f(x), 0);
+      html = heroSeats(sum((x) => x.dem), sum((x) => x.tied), sum((x) => x.seats));
+    }
+    syncResultsMenu(resultsFit() ? ["congress"] : []);
+    if (usResults && !(usShift && !usToResults())) { // (a swing to the presidential race: its seats)
+      const all = Object.keys(usResultsData).map((a): [string, Districts] => [a, usShown(a)]);
+      const rows = all.flatMap(([abbr, ds]) => Object.entries(ds).map(([d, ks]) => {
+        const s = districtShare(ks);
+        return { abbr, d: Object.keys(ds).length < 2 ? 0 : Number(d), share: Number.isNaN(s) ? (winners(ks)[0] === "D" ? 1 : 0) : s };
+      }));
+      html = resultsSummary(all.map((x) => x[1]), 0) + marginHistogram(rows.map((r) => r.share)) + closestRaces(rows);
+      $("statewide").innerHTML = resultsVote("National U.S. House vote", all.map((x) => x[1]));
     }
     if (natSetting.plan === "mine" && usView === "house" && (!ns.total || !natMap(natSetting.mine))) html = "";
     setSummary(html);
-    $("plan-note").innerHTML = usView === "house" ? natControls() : "";
+    $("plan-note").innerHTML = usView === "house" || usView === "statewide" ? natControls() : "";
   } else if (current) {
     const p = current;
     const dWins = swungShare(p.dem, p.rep) > 0.5;
@@ -962,9 +1240,15 @@ function setUsFilter(abbr: string | null, built: boolean) {
 let usShow = 0; // (only the latest call shows its states)
 function setUsView(v: typeof usView) {
   usView = v;
+  if (usResults && !resultsFit()) { // (another map: President 2024 in place of the 2026 results)
+    const s = usShift && pairWithout();
+    void setUsResults(false);
+    if (s) { setUsSwing(true, false); $<HTMLSelectElement>("election").value = SWING_ID; }
+  }
   for (const b of document.querySelectorAll<HTMLButtonElement>("#view-buttons button")) {
     b.setAttribute("aria-checked", String(b.dataset.view === v));
   }
+  if (mode === "us") paintScores();
   if (mode === "us" && v !== "statewide") {
     // states drawn from their own precincts lose their statewide fill; the rest (one-seat states, states not built)
     // keep their statewide totals
@@ -1012,13 +1296,15 @@ function buildUsButtons() {
 const STATE_LAYERS = ["precinct-fill", "piece-fill", "sel-flash", "hover-fill", "precinct-lines", "district-casing", "district-lines", "state-outline", "water-links", "water-links-hover", "precinct-hover"];
 
 function removeStateLayers() {
+  results = {};
+  if (resultsKey) putResults(null);
   ++viewGen; // stop pending retries for the state being left
   if (optWorkers) finishOptimizing(null);
   if (drawing) {
     putEditing(false);
     map.dragPan.enable();
   }
-  $("map-actions").hidden = $("unsaved-note").hidden = true;
+  $("map-actions").hidden = $("unsaved-note").hidden = $("mode-tabs").hidden = true;
   // back to the national panel: state-only sections off
   for (const id of ["metrics-section", "election-section", "plan-section", "draw-section"]) $(id).hidden = true;
   $("plan-note").textContent = "";
@@ -1037,15 +1323,17 @@ function removeStateLayers() {
 function showUS(animate = true) {
   if (needsSave()) { void askSave().then((ok) => { if (ok) showUS(animate); }); return; }
   ++enterToken;
+  clearPin();
+  search?.clear();
   mode = "us";
   // (a one-district state has no U.S. House view and opens on Precincts: that doesn't move the national page off the House)
   const noHouse = usView === "house" && !!current && houseSeats(current) === 1 && current.abbr !== "DC" && view === "precincts";
   current = null;
   history.replaceState(null, "", location.pathname + (TRIAL ? `?${DATA_QS.slice(0, -1)}` : ""));
   clearUsHover();
-  if (STATE) keepShown = { election: shownId(), group: colorGroup, view }; // (the state's settings, before they are cleared)
+  if (STATE) keepShown = { election: shownId(), group: colorGroup, view, results: resultsKey === "congress" && !swingFrom }; // (the state's settings, before they are cleared)
   if (edit?.nat && natMap(edit.nat)) { natSetting = { ...natSetting, plan: "mine", mine: edit.nat }; usView = "house"; }
-  else if (!noHouse && keepShown.view && usViewFor(keepShown.view)) usView = usViewFor(keepShown.view)!;
+  else if (!noHouse && keepShown.view && usViewFor(keepShown.view)) usView = backToScores && keepShown.view === "congress" ? "statewide" : usViewFor(keepShown.view)!;
   leaveEdit();
   removeStateLayers();
   setUsFilter(null, false);
@@ -1067,13 +1355,17 @@ async function enterState(abbr: string, animate = true) {
   const st = stateByAbbr(abbr);
   if (!st || (mode === "state" && current?.abbr === abbr)) return;
   if (needsSave() && !(await askSave())) return;
+  if (pin && pin.found.abbr !== abbr) { clearPin(); search?.clear(); }
   // (each visit reads the state's saved maps again: the optimizer keeps improving them while the page is open)
   if (import.meta.env.DEV) for (const ch of ["congress", "senate", "house"]) forgetOptimized(abbr, ch);
   const token = ++enterToken;
   const fromUs = mode === "us";
   // what was shown where we come from (a state without precinct data: what was kept before it)
-  if (fromUs) keepShown = { election: usSwing || linkSwing ? SWING_ID : usYear === 2020 ? "pres2020" : BASE_ELECTION, group: colorGroup, view: stateViewFor(usView) };
-  else if (STATE) keepShown = { election: shownId(), group: colorGroup, view };
+  if (fromUs) keepShown = { election: usSwing || usShift || linkSwing ? SWING_ID : usYear === 2020 ? "pres2020" : BASE_ELECTION, group: colorGroup, view: stateViewFor(usView), results: usResults && !usShift };
+  else if (STATE) keepShown = { election: shownId(), group: colorGroup, view, results: resultsKey !== null && !swingFrom };
+  if (usResults) void setUsResults(false, false);
+  if (fromUs) backToScores = usView === "statewide" && usScores;
+  if (scoresShown) paintScores(false);
   linkSwing = false;
   const wasNat = edit?.nat ?? null, wasMine = !drawing && !fromUs && STATE && planMode[view] === "mine" ? mineMap()?.saved?.nat : undefined;
   leaveEdit();
@@ -1108,7 +1400,7 @@ async function enterState(abbr: string, animate = true) {
   // (a state of the visitor's national map: straight to editing it, from the national screen or from editing another state of it)
   const natId = fromUs ? (usView === "house" && natSetting.plan === "mine" ? natSetting.mine : null) : wasNat ?? wasMine;
   if (!pendingOpen && !pendingPlan) pendingOpen = natId ? { nat: natId, look: !fromUs && !wasNat } : null;
-  carryNat = fromUs && usView === "house" && natSetting.plan !== "enacted" && natSetting.plan !== "mine";
+  carryNat = fromUs && (usView === "house" || backToScores) && natSetting.plan !== "enacted" && natSetting.plan !== "mine";
   // (planMode / optChoice still hold the previous state's setting here: they are reset in setupState below)
   carryState = !fromUs && planMode.congress && optChoice.congress ? { mode: planMode.congress, choice: { ...optChoice.congress } } : null;
   loadBar(0, 2, `Loading ${st.name}`);
@@ -1144,9 +1436,8 @@ function setupState(d: StateData) {
   const note = p.estimate_note; // state-specific wording (e.g. Alaska: early and absentee ballots allocated)
   estimatedTip = note?.tooltip ?? "Votes estimated by population.";
   $("subtitle").innerHTML = `<span id="subtitle-race">${esc(raceSubtitle())}</span>` + (est && note ? `<br>` +
-    `<span class="muted">${note.subtitle} ${info(d.code === "AK" ? "Alaska reports absentee and early votes by State House district. They are shared out among its precincts." : `${esc(p.name)} reports results by larger precincts. Their votes are shared out by adult population.`, "About estimated votes")}</span>` : est ? `<br>` +
-    `<span class="muted">Votes estimated in split ${unit}s ${info(
-      `A ${unit} split by a district line has its votes divided by population.`, "About estimated votes")}</span>` : "");
+    `<span class="muted">${note.subtitle} ${info(d.code === "AK" ? "Alaska reports absentee and early votes by State House district. They are divided among its precincts." : `${esc(p.name)} reports results by larger precincts. Their votes are divided by adult population.`, "About estimated votes")}</span>` : est ? `<br>` +
+    `<span class="muted">Votes estimated in split ${unit}s</span>` : "");
   shownValue = new Float64Array(p.n).fill(NaN);
   {
     // tiles hold the real (drawn) edges first; links added after them (water, ferries, bridges) have no line
@@ -1218,11 +1509,13 @@ function setupState(d: StateData) {
 }
 
 async function loadElectionList(code: string) {
+  const wants = keepShown.results;
+  void loadResults(code).then((r) => { if (code === STATE) results = r; });
   const sel = $<HTMLSelectElement>("election");
   electionList = [];
   demo = null;
   colorGroup = null;
-  swingFrom = null;
+  swingFrom = swingTo = null;
   showSlider(true);
   $("election-section").hidden = true;
   $("election-note").hidden = true;
@@ -1251,20 +1544,41 @@ async function loadElectionList(code: string) {
   // what was shown before (keepShown): the same election where this state has it (its maps stay scored on 2024), and
   // the group the map was colored by
   const { election: el, group: g } = keepShown;
+  await loadResults(code);
+  if (code !== STATE) return;
+  syncResultsMenu(resultKeys());
   if (el === SWING_ID ? fitSwingPair() : el !== BASE_ELECTION && electionList.some((e) => e.id === el)) await setElection(el);
   if (g && demo && code === STATE && groups.includes(g)) { sel.value = `vap:${g}`; await setElection(`vap:${g}`); }
+  if (code !== STATE) return;
+  const keys = resultKeys();
+  if (wants && keys.length) await setElection(RESULTS + keys[0]);
 }
 
 /** Show another election's votes on the map, hovers and seat counts (not the metrics table). */
 async function setElection(id: string) {
   const p = data.precincts;
   const code = STATE;
+  if (resultsKey) putResults(null);
+  if (id.startsWith(RESULTS)) {
+    // the 2026 results of the chamber on screen: colors, hovers and seats of the current map (everything else: 2024)
+    const k = id.slice(RESULTS.length);
+    if (electionId !== BASE_ELECTION || colorGroup || swingFrom) await setElection(BASE_ELECTION);
+    if (code !== STATE || !resultKeys().includes(k)) return;
+    putResults(k);
+    $<HTMLSelectElement>("election").value = id;
+    applyDrawStyle();
+    recompute();
+    if (!swingPending) refocus();
+    return;
+  }
   if (id === SWING_ID) {
     // the swing map (user, 2026-12-22: any two elections): the To election's votes for everything else, the From
     // election's to compare with
-    const { from, to } = swingPair;
+    if (pairResults().some((x) => !resultKeys().includes(x.slice(RESULTS.length))) && !pairWithout()) { await setElection(BASE_ELECTION); return; }
+    const { from, to } = swingPair, toResults = to.startsWith(RESULTS);
     let fv: { dem: number[]; rep: number[] };
     if (from === BASE_ELECTION) fv = p;
+    else if (from.startsWith(RESULTS)) fv = resultPrecincts(from.slice(RESULTS.length));
     else {
       const meta = electionList.find((e) => e.id === from);
       if (!meta) return;
@@ -1273,11 +1587,12 @@ async function setElection(id: string) {
       fv = v;
     }
     if (code !== STATE) return;
-    swingFrom = null; // (the To election's votes first, as a plain election)
+    swingFrom = swingTo = null; // (the To election's votes first, as a plain election)
     swingPending = true; // (its district view waits for the swing)
     try { if (electionId !== to || colorGroup) await setElection(to); } finally { swingPending = false; }
     if (code !== STATE) return;
     swingFrom = { dem: fv.dem, rep: fv.rep };
+    if (toResults) swingTo = resultPrecincts(to.slice(RESULTS.length));
     showSlider(false);
     renderSwingPair();
     $<HTMLSelectElement>("election").value = id;
@@ -1288,7 +1603,7 @@ async function setElection(id: string) {
     refocus();
     return;
   }
-  if (swingFrom) { swingFrom = null; showSlider(true); renderSwingPair(); }
+  if (swingFrom) { swingFrom = swingTo = null; showSlider(true); renderSwingPair(); }
   if (id.startsWith("vap:")) {
     // a group's share of the voting-age population colors the map; seat counts keep the election shown before
     const g = id.slice(4) as Group;
@@ -1368,7 +1683,7 @@ function fitSwingPair(): boolean {
 
 /** The From / To menus under Shown, while a swing map is shown. */
 function renderSwingPair() {
-  const box = $("swing-pair"), on = mode === "us" ? usSwing : swingFrom !== null;
+  const box = $("swing-pair"), on = mode === "us" ? usSwing || usShift : swingFrom !== null;
   box.hidden = !on;
   if (on) {
     // (the other side's election too: picking it swaps the two)
@@ -1386,7 +1701,7 @@ function renderElectionNote() {
   const ids = mode !== "state" ? [] : swingFrom ? [swingPair.from, swingPair.to] : [electionId];
   const pct = Math.max(0, ...electionList.filter((e) => ids.includes(e.id)).map((e) => e.approx ?? 0));
   $("election-note").hidden = !pct;
-  if (pct) $("election-note").textContent = `This is an approximation: about ${pct}% of the votes are known only by county, and are shared over precincts by their 2024 votes.`;
+  if (pct) $("election-note").textContent = `Approximate: about ${pct}% of the votes were reported only by county and are divided among precincts by 2024 votes.`;
 }
 
 /** The pair in the address bar while a state's swing map is shown (?swing=from,to), else none. */
@@ -1403,7 +1718,7 @@ function setSwingSide(side: "from" | "to", id: string) {
   if (swingPair[other] === id) swingPair = { ...swingPair, [other]: swingPair[side] };
   swingPair = { ...swingPair, [side]: id };
   if (mode === "us") {
-    setUsSwing(true);
+    showUsSwing();
     renderSwingPair();
   } else void setElection(SWING_ID);
 }
@@ -1419,7 +1734,8 @@ function onSwing() {
   recomputeUS();
   if (mode === "state" && STATE) {
     recompute();
-    if (focus?.district && !swingFrom) { const v = swungVotes(); focus.update(v.dem, v.rep, precinctMargin(v)); } // (user, 2026-12-27: the circles follow the swing)
+    if (focus?.district && resultsKey === "congress") focus.update(...focusVotes(), () => ({ votes: 0, color: "" }));
+    else if (focus?.district && !swingFrom) { const v = swungVotes(); focus.update(v.dem, v.rep, precinctMargin(v)); } // (user, 2026-12-27: the circles follow the swing)
   }
   else renderUsPanel();
 }
@@ -1461,8 +1777,15 @@ function wireControls() {
   $<HTMLSelectElement>("election").addEventListener("change", (e) => {
     const v = (e.target as HTMLSelectElement).value;
     if (mode === "us") {
+      if (v.startsWith(RESULTS)) { void setUsResults(true); return; }
+      if (v === SWING_ID) { // (from the 2026 results: the swing to them)
+        if (usResults && !usShift) swingPair = { from: BASE_ELECTION, to: `${RESULTS}congress` };
+        showUsSwing();
+        return;
+      }
+      if (usResults) void setUsResults(false);
+      (e.target as HTMLSelectElement).value = v;
       if (v.startsWith("vap:")) setUsGroup(v.slice(4) as Group);
-      else if (v === SWING_ID) setUsSwing(true);
       else {
         const y = v === "pres2020" ? 2020 : 2024, wasSwing = usSwing;
         if (colorGroup) setUsGroup(null);
@@ -1470,7 +1793,10 @@ function wireControls() {
         if (y !== usYear) setUsYear(y); else if (wasSwing) setUsView(usView); // (the national layers back to votes)
       }
     }
-    else void setElection(v);
+    else {
+      if (v === SWING_ID && resultsKey) swingPair = { from: BASE_ELECTION, to: RESULTS + resultsKey };
+      void setElection(v);
+    }
   });
   $<HTMLSelectElement>("swing-from").addEventListener("change", (e) => setSwingSide("from", (e.target as HTMLSelectElement).value));
   $<HTMLSelectElement>("swing-to").addEventListener("change", (e) => setSwingSide("to", (e.target as HTMLSelectElement).value));
@@ -1496,7 +1822,8 @@ function wireControls() {
   for (const b of document.querySelectorAll<HTMLButtonElement>("#plan-buttons button, #plan-buttons-opt button")) {
     b.addEventListener("click", () => {
       const h = hostView(), mode = b.dataset.plan as PlanMode;
-      if (mode === "mine") { showMyMaps(); return; }
+      if (mode === "mine") { showMyMaps("", false); return; }
+      if (b.dataset.group) pickGroup(h, b.dataset.group === "gerry");
       planMode[h] = mode;
       if (h !== view) setView(h); else refreshPlan();
     });
@@ -1604,7 +1931,7 @@ function wireControls() {
     const s = Number(t.dataset.seats), c = Number(t.dataset.count);
     showTooltip(
       `<div class="tt-title">${s} ${DEM_WORD} seat${s === 1 ? "" : "s"}</div>` +
-        `<div>${int(c)} of ${int(ensemble.stats.n_plans)} random plans (${pct(c / ensemble.stats.n_plans)})</div>`,
+        `<div>${int(c)} of ${int(ensemble.stats.n_plans)} random maps (${pct(c / ensemble.stats.n_plans)})</div>`,
       e.clientX, e.clientY,
     );
   });
@@ -1647,14 +1974,14 @@ function addLayers() {
         "fill-opacity-transition": { duration: 700, delay: 0 } } as never,
     },
     {
-      // a white casing under the district lines, shown around the district being edited and in draw mode's by-precinct colors, where the precinct
+      // a white casing under the district lines, shown in draw mode's by-precinct colors, where the precinct
       // patchwork otherwise hides the districts (see applyDrawStyle)
       id: "district-casing", type: "line", source: SRC, "source-layer": "edges",
       layout: { "line-join": "round", "line-cap": "round" },
       paint: {
         "line-color": "#ffffff",
         "line-opacity": 0,
-        "line-width": ["interpolate", ["linear"], ["zoom"], 5, ["case", hl, 4.5, 3.5], 10, ["case", hl, 7.5, 7]] as never,
+        "line-width": ["interpolate", ["linear"], ["zoom"], 5, 3.5, 10, 7] as never,
       },
     },
     {
@@ -1738,6 +2065,8 @@ function focusAssignment(): ArrayLike<number> | null {
 /** Open district d's circles view (user, 2026-12-22): the swing's arrows on a swing map, else the vote circles (the
  *  population views too, after a short try of population circles). */
 function focusShow(assign: ArrayLike<number>, d: number) {
+  if (swingFrom && pairResults().length) return focusShift(assign, d);
+  if (resultsKey === "congress") return focusResults(assign, d); // (legislatures: 2024 president, as their results aren't by county)
   const v = swungVotes(), scale = swing ? vp : undefined;
   if (view === "precincts") {
     return focus.showPrecincts(STATE, { dem: v.dem, rep: v.rep, total: vp.total, county: vp.county, area: data.precincts.area },
@@ -1748,6 +2077,57 @@ function focusShow(assign: ArrayLike<number>, d: number) {
     area: data.precincts.area, county_names: data.precincts.county_names }, { a: bA, b: bB, id: bId }, spec);
 }
 
+/** Counties for the 2026 votes: Alaska counts by state house district. */
+function resultPlaces(): { county: string[]; names: Record<string, string> } {
+  const p = data.precincts, hd = STATE === "AK" ? data.enacted.house?.district : null, id = (x: number) => `029${String(x).padStart(2, "0")}`;
+  return hd ? { county: hd.map(id), names: Object.fromEntries(hd.map((x) => [id(x), `State House district ${x}`])) } : { county: p.county, names: p.county_names };
+}
+/** A district's swing arrows with the 2026 House on one side (user, 2026-12-29); state legislatures have no votes by county. */
+let shiftFocus: { from: { dem: ArrayLike<number>; rep: ArrayLike<number> }; to: { dem: ArrayLike<number>; rep: ArrayLike<number> } } | null = null;
+async function focusShift(assign: ArrayLike<number>, d: number) {
+  if (pairResults()[0] !== `${RESULTS}congress`) return false;
+  const code = STATE, all = await loadCounties(code), p = data.precincts, race = all[d];
+  if (code !== STATE || !swingFrom || pairResults()[0] !== `${RESULTS}congress`) return false;
+  if (!race || !countyVotes(race, [1, 1, 0])) { focus.hide(); return false; } // (not a Democrat against a Republican)
+  const { county, names } = resultPlaces(), dem = new Float64Array(p.n), rep = new Float64Array(p.n), seen = new Set<string>();
+  for (let i = 0; i < p.n; i++) { // (each county part's votes on its first precinct)
+    const k = `${assign[i]}|${county[i]}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    const r = all[assign[i]], v = r && countyVotes(r, r.p[county[i]]);
+    if (v) { dem[i] = v[0]; rep[i] = v[1]; }
+  }
+  const own = { dem, rep }, to = swingTo ? own : { dem: vp.dem, rep: vp.rep }, from = swingTo ? swingFrom : own;
+  shiftFocus = { from, to };
+  focusRace = race;
+  return focus.show(code, assign, d, { ...to, total: vp.total, county, area: p.area, county_names: names }, { a: bA, b: bB, id: bId }, { kind: "swing", from });
+}
+/** A county's hover there: the To side's votes, then the shift. */
+function shiftPartRows(c: CountyPart): string {
+  const sum = (v: ArrayLike<number>) => c.ids.reduce((a, i) => a + v[i], 0), { from, to } = shiftFocus!;
+  const v = [sum(from.dem), sum(from.rep), sum(to.dem), sum(to.rep)] as const, r26 = focusRace?.p[c.county];
+  return (swingTo ? (focusRace && r26 ? countyRows(focusRace, r26, esc) : `<div class="muted tt-note">No 2026 votes by county</div>`) : voteRows(c.dem, c.rep, c.total, false, true, undefined, thirdOf(c.ids))) +
+    (v[0] + v[1] > 0 && v[2] + v[3] > 0 ? `<div class="tt-grid">${swingRowsHtml(...v)}</div>` : "");
+}
+
+/** The district's 2026 race by county (user, 2026-12-29); Alaska counts by state house district. */
+let focusRace: CountyRace | null = null;
+let focusVotes: () => [Float64Array, Float64Array] = () => [new Float64Array(0), new Float64Array(0)];
+async function focusResults(assign: ArrayLike<number>, d: number) {
+  const code = STATE, all = await loadCounties(code), race = all[d], p = data.precincts;
+  if (code !== STATE || resultsKey !== "congress") return false;
+  if (!race) { focus.hide(); return false; } // (unopposed, no votes counted)
+  const { county, names } = resultPlaces();
+  focusRace = race;
+  focusVotes = () => { // (after another swing: each county's votes on its first precinct)
+    const a = new Float64Array(p.n), b = new Float64Array(p.n);
+    for (const c of focus.parts) { const v = swungCounty(race, race.p[c.county], swing); if (v) { a[c.ids[0]] = v[0]; b[c.ids[0]] = v[1]; } }
+    return [a, b];
+  };
+  return focus.show(code, assign, d, { dem: p.dem, rep: p.rep, total: p.total, county, area: p.area, county_names: names },
+    { a: bA, b: bB, id: bId }, { kind: "results", of: (x, c) => all[x] && swungCounty(all[x], all[x].p[c], swing), colors: raceColors(race) });
+}
+
 /** The open district's view again, for a new view shown (the same district). */
 function refocus() {
   const assign = focusAssignment();
@@ -1756,6 +2136,8 @@ function refocus() {
 
 /** A circles-view part's hover rows, for the view shown. */
 function focusPartRows(c: CountyPart): string {
+  if (swingFrom && shiftFocus && pairResults().length) return shiftPartRows(c);
+  if (resultsKey === "congress" && focusRace) return countyRows(focusRace, [c.dem, c.rep, c.total - c.dem - c.rep], esc) + swingNote();
   if (swingFrom) return voteRows(c.dem, c.rep, c.total, false, true, undefined, thirdOf(c.ids)) + `<div class="tt-grid">${swingRows(c.ids)}</div>`;
   return voteRows(c.dem, c.rep, c.total, swing !== 0, true, undefined, thirdOf(c.ids));
 }
@@ -1802,7 +2184,7 @@ function setView(v: View) {
       })
       .catch((err) => {
         console.error(err);
-        $("opt-note").textContent = `Could not load optimized plans: ${err}`;
+        $("opt-note").textContent = `Could not load these maps: ${err}`;
       });
     const getEns = () => loadEnsemble(code, v)
       .then((e) => {
@@ -1884,7 +2266,7 @@ function needPlans(then?: () => void) {
     if (then) then(); else refreshPlan();
   }).catch((err) => {
     console.error(err);
-    if (ensemble === e && planMode[v] === "ensemble") $("plan-note").textContent = "Could not load the random plans. Try again.";
+    if (ensemble === e && planMode[v] === "ensemble") $("plan-note").textContent = "Could not load the random maps. Try again.";
   }).finally(() => { if (plansWait === e) plansWait = null; });
 }
 function orderEnsemble() {
@@ -1906,7 +2288,7 @@ function needOptPlans(then: () => void) {
   if (!o) return;
   loadOptPlans(o, STATE).then(() => { if (optimized === o) then(); }).catch((err) => {
     console.error(err);
-    if (optimized === o && !drawing) $("plan-note").textContent = "Could not load the optimized plans. Try again.";
+    if (optimized === o && !drawing) $("plan-note").textContent = "Could not load these maps. Try again.";
   });
 }
 
@@ -1945,11 +2327,13 @@ function refreshPlan(forceIndex?: number) {
   }
   clearHover();
   recompute();
+  followPinSoon();
 }
 
 /** The state view's subtitle: the race shown (user, 2026-12-13: it said 2024 for every race). */
 function raceSubtitle(): string {
   if (swingFrom) return `Shift, ${raceLabel(swingPair.from)} → ${raceLabel(swingPair.to)}`;
+  if (resultsKey) return resultsLabel(resultsKey).replace(/^(.*) 2026$/, "2026 $1 results");
   if (electionId === BASE_ELECTION) return "2024 presidential results";
   // "President 2020" -> "2020 presidential results", "U.S. Senate 2026" -> "2026 U.S. Senate results"
   const label = electionList.find((e) => e.id === electionId)?.label ?? electionId;
@@ -1961,6 +2345,25 @@ function raceSubtitle(): string {
 
 function recompute() {
   const p = data.precincts;
+  const keys = resultKeys();
+  if (swingFrom && pairResults().some((x) => !keys.includes(x.slice(RESULTS.length)))) { // (another map: President 2024 in place of the results)
+    const other = pairWithout();
+    swingTo = null;
+    swingFrom = !other ? null : swingPair.from === BASE_ELECTION ? p : swingFrom;
+    resultsKey = null;
+    showSlider(!swingFrom);
+    renderSwingPair();
+    applyDrawStyle();
+    $<HTMLSelectElement>("election").value = swingFrom ? SWING_ID : electionId;
+    paintOtherStates();
+  }
+  if (resultsKey && !keys.includes(resultsKey)) { // (another map: the votes before)
+    putResults(null);
+    applyDrawStyle();
+    $<HTMLSelectElement>("election").value = BASE_ELECTION;
+  }
+  syncResultsMenu(keys);
+  const won = shownResults();
   shares = swing === 0 ? sharesView0 : precinctShares(vp, swing);
   const assign = currentAssignment();
   result = assign ? withReps(evaluatePlan(ctxView, assign, data.enacted[view].seats, shares), repsTotal()) : null;
@@ -1984,7 +2387,8 @@ function recompute() {
       if (v >= 2) thirdC.set(c, v);
     }
   }
-  const districtV = (d: number) => thirdD ? thirdValue(result!.share[d], result!.votes[d], thirdD[d]) : result!.share[d];
+  const wonV = won ? Array.from({ length: data.enacted[view].seats + 1 }, (_, d) => resultValue(won[d])) : null;
+  const districtV = (d: number) => wonV ? wonV[d] : thirdD ? thirdValue(result!.share[d], result!.votes[d], thirdD[d]) : result!.share[d];
   if (map?.getSource(SRC)) {
     for (let i = 0; i < p.n; i++) {
       let v = drawing && colorBy === "precinct" ? precinctV(i)
@@ -2018,7 +2422,7 @@ function renderDistrictList(assign: ArrayLike<number> | null) {
   const seats = data.enacted[view].seats, sw = swingFrom;
   let shift: Float64Array | null = null;
   if (sw) {
-    const p = vp, s = new Float64Array((seats + 1) * 4);
+    const p = swingTo ?? vp, s = new Float64Array((seats + 1) * 4);
     for (let i = 0; i < assign.length; i++) {
       const k = assign[i] * 4;
       s[k] += sw.dem[i]; s[k + 1] += sw.rep[i]; s[k + 2] += p.dem[i]; s[k + 3] += p.rep[i];
@@ -2026,10 +2430,15 @@ function renderDistrictList(assign: ArrayLike<number> | null) {
     shift = new Float64Array(seats + 1);
     for (let d = 1; d <= seats; d++) shift[d] = marginShift(s[4 * d], s[4 * d + 1], s[4 * d + 2], s[4 * d + 3]);
   }
-  const rows: string[] = [];
+  const rows: string[] = [], won = sw ? null : shownResults();
   const t3 = third && !shift ? new Float64Array(seats + 1) : null; // (a district the third candidate won: its lead over the next)
   if (t3) for (let i = 0; i < assign.length; i++) t3[assign[i]] += third![i];
   for (let d = 1; d <= seats; d++) {
+    if (won) { // (a margin for one race between a Democrat and a Republican, else the winners' parties)
+      const ks = won[d], s = ks?.length === 1 && ks[0].s === 1 && ks[0].w.length ? contestShare(ks[0]) : NaN;
+      rows.push(`<div class="dist-row" data-d="${d}"><span>${d}</span><span>${!ks ? "—" : Number.isNaN(s) ? flatText(ks) : marginHtml(s)}</span></div>`);
+      continue;
+    }
     const top = Math.max(result.dem[d], result.votes[d] - result.dem[d]);
     if (t3 && t3[d] > top) {
       rows.push(`<div class="dist-row" data-d="${d}"><span>${d}</span><span><span style="color:${DEM_BLUE};font-weight:600">D+${ptsAbs(((t3[d] - top) / (t3[d] + top)) * 100)}</span></span></div>`);
@@ -2048,7 +2457,10 @@ function renderDistrictList(assign: ArrayLike<number> | null) {
 }
 
 function wireDistrictList() {
-  const box = $("district-list");
+  for (const id of ["district-list", "summary"]) wireDistrictRows($(id)); // (summary: the closest 2026 races)
+}
+
+function wireDistrictRows(box: HTMLElement) {
   box.addEventListener("mouseover", (e) => {
     const r = (e.target as HTMLElement).closest<HTMLElement>(".dist-row");
     const assign = currentAssignment();
@@ -2085,7 +2497,7 @@ function countySwing(sw: { dem: number[]; rep: number[] }): Map<string, number> 
 
 /** Swing map: each district's 2020 -> 2024 shift (feature-state value), indexed by district number. */
 function districtSwing(sw: { dem: number[]; rep: number[] }, assign: ArrayLike<number>, seats: number): Float64Array {
-  const p = vp, s = new Float64Array((seats + 1) * 4), out = new Float64Array(seats + 1).fill(-1);
+  const p = swingTo ?? vp, s = new Float64Array((seats + 1) * 4), out = new Float64Array(seats + 1).fill(-1);
   for (let i = 0; i < assign.length; i++) {
     const k = assign[i] * 4;
     s[k] += sw.dem[i]; s[k + 1] += sw.rep[i]; s[k + 2] += p.dem[i]; s[k + 3] += p.rep[i];
@@ -2148,22 +2560,20 @@ function renderPlanNote() {
     if (warn.length) note.insertAdjacentHTML("beforeend", `<br>${warn.join(" · ")}`);
     return;
   }
-  const labels = "Each district has the number of the enacted district it overlaps most.";
   if (planMode[view] === "optimized") {
     const e = optimized && optIndex >= 0 ? optimized.meta.plans[optIndex] : null;
-    note.innerHTML = e ? `Optimized: ${esc(choiceLabel(optChoice[view]))} ${info(`${((x) => x[0].toUpperCase() + x.slice(1))(describeOpt(e))}.`)}` : "Loading optimized plans…";
+    note.innerHTML = e ? `${esc(noteLabel(choiceLabel(optChoice[view])))}${describeOpt(e) && ` ${info(`${describeOpt(e)}.`)}`}` : "Loading maps…";
   } else if (planMode[view] === "ensemble") {
     note.innerHTML = ensemble && ensembleIndex >= 0
-      ? `Random plan (#${ensembleIndex + 1} of ${int(ensemble.stats.n_plans)}) ${info(labels)}`
-      : "Loading random plans…";
+      ? `Random map (#${ensembleIndex + 1} of ${int(ensemble.stats.n_plans)})`
+      : "Loading random maps…";
   } else if (!ch.plan) {
-    note.innerHTML = "No enacted plan yet";
+    note.innerHTML = "No enacted map yet";
   } else {
     const old = earlierShown(view), e = old ?? ch;
     const by = ch.seats > 1 ? mapMaker(data.code, view, old?.id ?? "") : null; // (who drew it)
     const plan = by?.plan ?? e.plan!, date = by?.date ?? e.enacted;
-    note.innerHTML = `${esc(plan.split(" (")[0])}${date && !/^passed by /.test(old?.note ?? "") ? `, ${old && / never used$/.test(old.note) ? "adopted" : "enacted"} ${esc(date)}` : ""}${old ? `, ${esc(old.note)}` : ""} ` + info(
-      `${esc(plan)}. Source: ${e.source}.`) +
+    note.innerHTML = `${esc(plan.split(" (")[0])}${date && !/^passed by /.test(old?.note ?? "") ? `, ${old && / never used$/.test(old.note) ? "adopted" : "enacted"} ${esc(date)}` : ""}${old ? `, ${esc(old.note)}` : ""}` +
       (by?.label ? `<br>Drawn by: <b>${esc(by.label)}</b> ${info(esc(by.note), "Who drew this map")}` : "");
   }
 }
@@ -2180,30 +2590,29 @@ interface MetricRow {
   party?: boolean;
 }
 
+/** "R gerrymander" -> "Republican gerrymander", under the Map section. */
+const noteLabel = (l: string) => l.replace(/^R /, "Republican ").replace(/^D /, "Democratic ").replace(/^./, (x) => x.toUpperCase());
+
 function describeOpt(e: OptEntry): string {
   switch (e.kind) {
-    case "power":
-      return `best chance of a ${e.target === "rep" ? "Republican" : "Democratic"} majority, then of a supermajority`;
-    case "gerrymander": {
-      const party = e.target === "rep" ? "Republican" : "Democratic", m = Math.round(Math.abs(e.margin ?? 0) * 200);
-      return `most ${party} seats ${(e.margin ?? 0) > 0 ? `won by at least ${m} points` : (e.margin ?? 0) < 0 ? `winnable in a ${m}-point better year` : "won in 2024"}`;
-    }
     case "proportional":
-      return "each party's share of the seats is as close as possible to its share of the vote, in 2024 and after statewide swings";
+      return "Each party's share of the seats is as close as possible to its share of the vote, in 2024 and after statewide swings";
     case "competitive":
-      return "most districts within 45–55%, without favoring either party";
+      return "Most districts within 45–55%, without favoring either party";
     case "typical":
-      return "districts as safe and as close as in the average random map";
+      return "Districts as safe and as close as in the average random map";
     case "symmetric":
-      return "both parties win about the same number of seats with the same share of the vote";
+      return "Both parties win about the same number of seats with the same share of the vote";
     case "compact":
-      return "most compact map found";
+      return "Most compact map found";
     case "compact_county":
-      return "most compact map found within the county split limit";
+      return "Most compact map found within the county split limit";
     case "fewest_splits":
-      return "fewest county splits found, then most compact";
+      return "Fewest county splits found, then most compact";
     case "minority":
-      return "each racial group's seats are as close as possible to its share of the state's adults";
+      return "Each racial group's seats are as close as possible to its share of the state's adults";
+    default:
+      return ""; // (gerrymanders: the settings already say it)
   }
 }
 
@@ -2223,12 +2632,14 @@ function renderPlanSection() {
   if (drawing) return; // (editing shows the tools only)
   const mode = planMode[view];
   for (const b of document.querySelectorAll<HTMLButtonElement>("#plan-buttons button, #plan-buttons-opt button")) {
-    b.setAttribute("aria-checked", String(b.dataset.plan === (view === CUSTOM ? "mine" : mode)));
+    const group = b.dataset.group;
+    b.setAttribute("aria-checked", String(b.dataset.plan === (view === CUSTOM ? "mine" : mode) && (!group || (group === "gerry") === (optChoice[view]?.kind === "gerrymander"))));
     const host = data.enacted[hostView()], away = view === CUSTOM; // (away: a map of another size than the chamber's; its plans load on the way back)
     b.disabled = (b.dataset.plan === "ensemble" && !ensemble && !away) || (b.dataset.plan === "optimized" && !optimized && !away) ||
       (b.dataset.plan === "enacted" && !host?.district);
-    b.hidden = b.dataset.plan !== "mine" && b.dataset.plan !== "enacted" && (host?.seats ?? 2) < 2;
-    if (b.dataset.plan === "enacted") b.title = host?.district ? "" : "No enacted plan yet";
+    b.hidden = (b.dataset.plan !== "mine" && b.dataset.plan !== "enacted" && (host?.seats ?? 2) < 2) ||
+      (!!optimized && ((group === "gerry" && optimized.meta.gerrymanders === false) || (group === "fair" && !fairKinds(optimized).length)));
+    if (b.dataset.plan === "enacted") b.title = host?.district ? "" : "No enacted map yet";
   }
   const olds = earlierMaps(view), menu = $<HTMLSelectElement>("before-menu"), oldShown = earlierShown(view);
   menu.hidden = mode !== "enacted" || !olds.length;
@@ -2287,7 +2698,7 @@ function renderPlanSection() {
   }
   $("ensemble-box").hidden = false;
   placeHistogram(false);  // (always in the Plan section now: user, 2026-12-06; was at the panel's bottom for optimized maps)
-  $("ens-count").textContent = `${int(st.n_plans)} random plans`;
+  $("ens-count").textContent = `${int(st.n_plans)} random maps${resultsKey ? ", 2024 president" : ""}`;
   // (the race shown: "Independent" where one stands in the Democrat's place; user, 2026-12-25)
   $("hist-party").textContent = DEM_WORD;
   $("pct-few").textContent = `fewest ${DEM_LETTER} seats`;
@@ -2306,12 +2717,7 @@ function renderPlanSection() {
     voteNote: `Two-party vote: ${(vote0 * 100).toFixed(1)}% ${DEM_LETTER} (${(ch.seats * vote0).toFixed(1)} of ${ch.seats} seats)` });
   if (mode === "ensemble") {
     $("pct-label").textContent = `${ordinal(planPct[view])} · ${DEM_LETTER} ${histSeats[ensembleIndex] ?? "…"} seats`;
-    $("pct-info").innerHTML = info(
-      `Ordered by ${DEM_WORD} seats, then by how safe they are.`,
-      "About the percentile slider");
   }
-  $("hist-info").innerHTML = info(
-    `${base ? "2024 result" : `${esc($<HTMLSelectElement>("election").selectedOptions[0]?.textContent ?? "Election shown")}`}, without swing. Dark bar: the map shown.`, "About the random plans");
 }
 
 /** Metrics table: one column per plan, plus the random plans' median; percentiles under partisan rows. */
@@ -2335,8 +2741,8 @@ function renderGerryScore(plans: PlanRow[]) {
   if (el.hidden || !b) return;
   const s = plans.map(([, r]) => gerryScore(b, r.share.subarray(1, b.seats + 1)));
   const mid = b.competitive[b.competitive.length >> 1];
-  const tip = "A map scores worse the more extra seats it gives one party compared with random maps, and the fewer competitive districts it has.<br><br>" +
-    plans.map(([name, r], i) => `<b>${esc(name)}:</b> ${Math.round(s[i].points)} points, ${r.demSeats} ${DEM_WORD} seat${r.demSeats === 1 ? "" : "s"}, ${s[i].competitive} competitive.`).join("<br>") +
+  const tip = "Maps get a worse grade for giving one party more seats than random maps do, and for having fewer competitive districts.<br><br>" +
+    plans.map(([name, r], i) => `<b>${esc(name)}:</b> ${r.demSeats} ${DEM_WORD} seat${r.demSeats === 1 ? "" : "s"}, ${s[i].competitive} competitive.`).join("<br>") +
     `<br><b>Typical random map:</b> ${+b.random.toFixed(1)} ${DEM_WORD} seat${b.random === 1 ? "" : "s"}, ${mid} competitive.`;
   const grade = (x: GerryScore) => `<span class="gs-num"${gerryParty(x) ? ` style="color:${x.lean > 0 ? DEM : REP}"` : ""}>${gerryGrade(x)}</span>`;
   const last = s[s.length - 1];
@@ -2369,7 +2775,7 @@ function renderMetricsTable(plans: PlanRow[]) {
   const e = !drawing && planMode[view] === "optimized" && optimized && optIndex >= 0 ? optimized.meta.plans[optIndex] : null;
   const shownCounty = !!e && (!!e.county || e.kind.endsWith("_county") || e.kind === "fewest_splits");
   const pctile = (x: number) => (x < 1 ? "&lt;1st" : x > 99 ? "&gt;99th" : ordinal(x));
-  const head = plans.map(([name]) => `<th>${esc(name)}</th>`).join("") + (st ? "<th>Random plans<br><span class=\"muted\">median</span></th>" : "");
+  const head = plans.map(([name]) => `<th>${esc(name)}</th>`).join("") + (st ? "<th>Random maps<br><span class=\"muted\">median</span></th>" : "");
   // (districts of several reps: not the measures that need one winner per district)
   const rows = METRICS.filter((m) => !repsTotal() || ["dem_seats", "pp_mean", "county_splits"].includes(m.stat)).map((m) => {
     const vals = st && st[m.stat] !== undefined ? (st[m.stat] as number[]) : null;
@@ -2397,6 +2803,11 @@ function renderMetricsTable(plans: PlanRow[]) {
 function renderSeatHero(seats: number) {
   if (!result) {
     $("seat-hero").innerHTML = "";
+    return;
+  }
+  const won = shownResults();
+  if (won) { // (the 2026 seats and margins; the random maps' ranges are of 2024 votes)
+    $("seat-hero").innerHTML = resultsSummary([won], seats - Object.keys(won).length) + districtOrderSvg(Array.from({ length: seats }, (_, k) => districtShare(won[k + 1])), null);
     return;
   }
   const d = result.demSeats, tied = result.tied, districts = seats, reps = result.reps;
@@ -2452,7 +2863,7 @@ function wireDistrictOrder() {
     const t = (e.target as Element).closest?.<SVGRectElement>(".do rect.hit");
     const assign = currentAssignment();
     if (!t || !result || !assign) { hideTooltip(); if (map) clearHover(); return; }
-    const d = Number(t.dataset.d), r = Number(t.dataset.r), rg = currentRanges();
+    const d = Number(t.dataset.d), r = Number(t.dataset.r), won = shownResults(), rg = won ? null : currentRanges();
     const share = result.share[d];
     markOrder(d);
     if (map) {
@@ -2463,14 +2874,28 @@ function wireDistrictOrder() {
         return ids;
       });
     }
+    if (won) { showTooltip(`<div class="tt-title">District ${d} · ${marginHtml(districtShare(won[d]))}</div>` + contestRows(won[d], esc) + swingNote(), e.clientX, e.clientY); return; }
     showTooltip(`<div class="tt-title">District ${d} · ${marginHtml(share)}</div>` +
       voteRows(result.dem[d], result.votes[d] - result.dem[d], result.allVotes[d], swing !== 0, true, undefined,
         thirdOf(third ? Array.from(assign, (_, i) => i).filter((i) => assign[i] === d) : [])) +
-      (rg ? `<div class="tt-grid"><span>Random plans</span><span style="white-space:nowrap">${marginHtml(rg.mid[r])} (${marginHtml(rg.lo[r])} – ${marginHtml(rg.hi[r])})</span></div>` : "") +
-      (rg ? `<div class="muted tt-note">Random plans: median and middle 90%</div>` : ""), e.clientX, e.clientY);
+      (rg ? `<div class="tt-grid"><span>Random maps</span><span style="white-space:nowrap">${marginHtml(rg.mid[r])} (${marginHtml(rg.lo[r])} – ${marginHtml(rg.hi[r])})</span></div>` : "") +
+      (rg ? `<div class="muted tt-note">Random maps: median and middle 90%</div>` : ""), e.clientX, e.clientY);
   });
   box.addEventListener("mouseleave", () => { hideTooltip(); if (map) clearHover(); });
 }
+
+const lastFair: Record<string, OptChoice["kind"]> = {}; // each chamber's fair map shown last
+/** Gerrymanders or Fair maps: the kind shown there before, or its first one. */
+function pickGroup(h: View, gerry: boolean) {
+  const c = optChoice[h];
+  if (gerry === (c.kind === "gerrymander")) return;
+  c.alt = 0;
+  if (gerry) { lastFair[h] = c.kind; c.kind = "gerrymander"; return; }
+  c.kind = lastFair[h] ?? fairKinds(h === view ? optimized : null)[0] ?? "compact";
+}
+/** The kinds of fair map there are. */
+const fairKinds = (o: Optimized | null) => OPT_KINDS.map(([k]) => k).filter((k): k is OptChoice["kind"] => k !== "gerry_rep" && k !== "gerry_dem" &&
+  (!o || o.meta.plans.some((e) => (e.kind as string).startsWith(k))));
 
 /** The county setting's split limit, in words. */
 function countyLimitText(meta: { county_split_cap: number; min_county_splits: number }): string {
@@ -2501,6 +2926,7 @@ function renderOptimizedControls(show: boolean) {
     const k = b.dataset.kind!;
     const on = c.kind === "gerrymander" ? k === (c.target === "rep" ? "gerry_rep" : "gerry_dem") : k === c.kind;
     b.setAttribute("aria-checked", String(on));
+    b.hidden = false;
     if (k === "gerry_rep" || k === "gerry_dem") {  // (a party with no map at all: not clickable)
       b.hidden = noGerry;
       const t = k === "gerry_rep" ? "rep" : "dem";
@@ -2514,6 +2940,7 @@ function renderOptimizedControls(show: boolean) {
       b.disabled = !meta.plans.some((e) => (e.kind as string).startsWith(k));
       b.title = b.disabled ? `No ${k === "typical" ? "average random" : "symmetric"} map for this state yet` : "";
     }
+    if ((k === "gerry_rep" || k === "gerry_dem") !== (c.kind === "gerrymander")) b.hidden = true; // (the other group's)
   }
   const gerry = c.kind === "gerrymander";
   $("gerry-controls").hidden = !gerry;
@@ -2555,7 +2982,7 @@ function renderOptimizedControls(show: boolean) {
     const m = Number(b.dataset.margin);
     b.hidden = !margins.has(m); // small maps optimize fewer margins: show only those
     b.disabled = hopeless.has(m);
-    b.title = b.disabled ? `No map found gives ${c.target === "rep" ? "Republicans" : "Democrats"} a seat${byMargin(m)}  points with these settings` : "";
+    b.title = b.disabled ? `With these settings, no map found gives ${c.target === "rep" ? "Republicans" : "Democrats"} a seat${byMargin(m)}${m > 0 ? " points" : ""}` : "";
     b.setAttribute("aria-checked", String(m === c.margin));
   }
   ($("county-box") as HTMLInputElement).checked = c.county;
@@ -2564,34 +2991,26 @@ function renderOptimizedControls(show: boolean) {
   cn.hidden = !(gerry && c.county);
   cn.textContent = countyLimitText(meta);
   const e = optIndex >= 0 ? meta.plans[optIndex] : null;
-  let line = "", tip = "";
+  let line = "";
   if (gerry && e && e.kind === "power") {
     const party = c.target === "rep" ? "R" : "D";
     const today = c.target === "rep" ? meta.seats - e.dem_seats : e.dem_seats;
-    const [nMaj, nSup, nBlock] = e.power_seats ?? [0, 0, 0];
+    const [nMaj, nSup] = e.power_seats ?? [0, 0, 0];
     // (user, 2026-12-15: no chances on screen -- they make no sense out of context; the seats and the thresholds only)
-    line = `${today} ${party} seats in 2024 (majority ${nMaj} of ${meta.seats}, supermajority ${nSup}) ${info(
-      `Best chance of a majority, then of a supermajority and of blocking the other party's (${nBlock} seats).`, "About power maps")}`;
+    line = `${today} ${party} seats in 2024 (majority ${nMaj} of ${meta.seats}, supermajority ${nSup})`;
   }  // (gerrymanders: no seats / upper-limit line, user 2026-12-21)
-  tip += "Best found so far; a better map may exist.";
   const alts = findPlans(optimized, c);
   let step = "";
   if (alts.length > 1) {
     const k = Math.min(c.alt, alts.length - 1);
-    const differs = meta.plans[alts[k]].differs;
-    const fullestNote = meta.plans[alts[k]].most_expected
-      ? ((c.margin ?? 0) < 0
-        ? " This one has the most seats in reach."
-        : ` This one has the most seats won by ${Math.round((c.margin ?? 0) * 200)}+ points.`) : "";
-    step = `<span class="alt-step"><button type="button" data-step="-1" aria-label="Previous near-optimal map"${k === 0 ? " disabled" : ""}>‹</button>` +
-      `${k + 1} of ${alts.length}<button type="button" data-step="1" aria-label="Next near-optimal map"${k === alts.length - 1 ? " disabled" : ""}>›</button></span>`;
-    tip = `${alts.length} maps with nearly the best score.${differs ? ` This one puts ${Math.round(differs * 100)}% of residents in a different district than the best does.` : ""}${fullestNote} ` + tip;
+    step = `<span class="alt-step"><button type="button" data-step="-1" aria-label="Previous map"${k === 0 ? " disabled" : ""}>‹</button>` +
+      `${k + 1} of ${alts.length}<button type="button" data-step="1" aria-label="Next map"${k === alts.length - 1 ? " disabled" : ""}>›</button></span>`;
   }
   const shown = optIndex >= 0 ? meta.plans[optIndex] : null;
   const credit = !SHOW_CREDITS ? "" : shown?.author ? ` <span class="credit">· drawn by <b>${esc(shown.author)}</b></span>`
     : shown?.based_on ? ` <span class="credit">· based on a map by <b>${esc(shown.based_on)}</b></span>` : "";
-  // the seats line, then the "1 of N" selector and the info button (they wrap to the next row if they don't fit)
-  $("opt-note").innerHTML = `<span>${line}${credit}</span>${step}${tip ? info(tip.trim(), "About optimized plans") : ""}`;
+  // the seats line, then the "1 of N" selector (it wraps to the next row if it doesn't fit)
+  $("opt-note").innerHTML = `<span>${line}${credit}</span>${step}`;
 }
 
 function voteRowsStatewide(state: number): string {
@@ -2611,7 +3030,9 @@ function renderSummary() {
   $("statewide").innerHTML =
     `<div class="statewide"><div class="statewide-h">Statewide${swing ? " (with swing)" : ""}</div>` +
     voteRowsStatewide(state) + `</div>`;
-  setSummary("");
+  const won = shownResults();
+  if (won) $("statewide").innerHTML = resultsVote(resultsKey === "congress" ? "Statewide U.S. House vote" : `${resultsLabel(resultsKey!).replace(/ 2026$/, "")} vote`, [won]);
+  setSummary(won ? closestResults(won) : "");
 }
 
 /** D seats of every random plan at the histogram's election (2024: the plans' statistics). */
@@ -2663,7 +3084,7 @@ function setSummary(html: string) {
 
 /** " won by 10+" (positive margin), " won or within 5 points" (negative margin: districts the party wins or loses by
  *  less, i.e. that flip in a good year for it), "" for any margin. */
-const byMargin = (m: number) => m === POWER_MARGIN ? ", power" : m > 0 ? ` won by ${Math.round(m * 200)}+` : m < 0 ? ` in reach (won in a ${Math.round(-m * 200)}-point better year)` : "";
+const byMargin = (m: number) => m === POWER_MARGIN ? ", power" : m > 0 ? ` won by ${Math.round(m * 200)}+` : m < 0 ? ` winnable with a ${Math.round(-m * 200)}-point swing` : "";
 
 /** Two candidate rows: votes and percentage of all votes cast (third parties included in the total).
  *  The leader is bold. `swung` labels swing estimates. */
@@ -2713,7 +3134,6 @@ function precinctTip(pid: number): string {
     <div class="tt-title">${unitTitle(pid, county, precinctName(pid))}</div>
     ${swing && tp > 0 ? voteRows(share * tp, (1 - share) * tp, p.total[pid], true, true, undefined, t) : voteRows(p.dem[pid], p.rep[pid], p.total[pid], false, true, undefined, t)}
     <div class="tt-grid">${swingRows([pid])}
-      <span>All candidates</span><span>${int(p.total[pid])} votes</span>
       <span>Population</span><span>${int(p.pop[pid])}</span>
       ${demo ? demoRow(demo, [pid], colorGroup) : ""}
     </div>${estimatedNote(pid)}`;
@@ -2777,8 +3197,8 @@ function onHover(e: MapLayerMouseEvent) {
     const members = litPids;
     html = `
       <div class="tt-title">${esc(ch.label)} district ${d}</div>
-      ${voteRows(result.dem[d], result.votes[d] - result.dem[d], result.allVotes[d], swing !== 0, true, undefined, thirdOf(members))}
-      <div class="tt-grid">${swingRows(members)}
+      ${resultsKey ? contestRows(shownResults()?.[d], esc) + swingNote() : voteRows(result.dem[d], result.votes[d] - result.dem[d], result.allVotes[d], swing !== 0, true, undefined, thirdOf(members))}
+      <div class="tt-grid">${!resultsKey && view === "congress" && planMode[view] === "enacted" && !earlierShown(view) ? winnerRow(STATE, d) : ""}${swingRows(members)}
         <span>Population</span><span>${int(result.pop[d])}</span>
         ${result.reps && d ? `<span>Reps</span><span>${repsText({ dem: result.reps.dem[d], rep: result.reps.rep[d], tied: result.reps.mem[d] - result.reps.dem[d] - result.reps.rep[d] })}</span>` : ""}
         ${demo ? demoRow(demo, members, colorGroup) : ""}
@@ -2798,7 +3218,6 @@ function onHover(e: MapLayerMouseEvent) {
       <div class="tt-title">${esc(p.county_names[c] ?? c)}</div>
       ${swing && tp > 0 && !Number.isNaN(sh) ? voteRows(sh * tp, (1 - sh) * tp, total, true, true, undefined, thirdOf(ids)) : voteRows(dem, rep, total, false, true, undefined, thirdOf(ids))}
       <div class="tt-grid">${swingRows(ids)}
-        <span>All candidates</span><span>${int(total)} votes</span>
         <span>Population</span><span>${int(pop)}</span>
         ${demo ? demoRow(demo, ids, colorGroup) : ""}
       </div>`;
@@ -2824,7 +3243,7 @@ let tipKey = ""; // the district (and the plan shown) the tooltip is about, whil
 function placeTooltip(x: number, y: number) {
   const tip = $("tooltip");
   const tw = tip.offsetWidth, th = tip.offsetHeight;
-  tip.style.left = `${x + 16 + tw > window.innerWidth ? x - tw - 16 : x + 16}px`;
+  tip.style.left = `${x + 16 + tw <= window.innerWidth ? x + 16 : Math.max(8, x - tw - 16)}px`; // (narrow screens: not past the left edge)
   tip.style.top = `${Math.min(y + 16, window.innerHeight - th - 8)}px`;
 }
 
@@ -2978,11 +3397,14 @@ interface EditState {
   cont: boolean; // an unsaved map from before is worked on
   nat: string | null; // part of a national map
   start: { assign: Uint16Array; seats: number; tol: number; reps: number };
-  before: { host: View; mode: PlanMode; minePick: string; mineHost: View | ""; election: string; group: Group | null };
+  label: string; // what it was started from
+  from: ShownMap | null; // the map shown before, offered to start from (its name: what it is)
+  before: { host: View; mode: PlanMode; minePick: string; mineHost: View | ""; election: string; group: Group | null }; // the map last shown in Explore
+  saved?: string; // the map in My maps that Save or Save a copy last made
 }
 let edit: EditState | null = null;
 /** A map open without being kept anywhere: from a link or a file. */
-interface SharedMap { state: string; chamber: View; seats: number; tol?: number; reps?: number; assign: ArrayLike<number>; name: string }
+interface SharedMap { state: string; v?: string; chamber: View; seats: number; tol?: number; reps?: number; assign: ArrayLike<number>; name: string }
 let shared: SharedMap | null = null;
 
 const firstChamber = (): View => (data.enacted.congress ? "congress" : Object.keys(data.enacted).find((k) => k !== CUSTOM) ?? CUSTOM) as View;
@@ -3004,16 +3426,18 @@ function shownMap(): ShownMap | null {
   return { chamber: view, seats: data.enacted[view].seats, assign, name: "" };
 }
 
-/** Edit, Load and Save under the map's name. */
+/** The Explore and Draw tabs, and Edit and Save under the map's name. */
 function renderMapActions() {
   $("map-actions").hidden = drawing || mode !== "state" || !STATE || isRaw(view); // (user, 2026-12-27: not on precincts and counties)
   const m = drawing ? null : shownMap();
-  $("new-map").hidden = mode !== "state" || !STATE || !newKinds().length;
+  $("mode-tabs").hidden = mode !== "state" || !STATE || !newKinds().length;
+  $("tab-explore").setAttribute("aria-selected", String(!drawing));
+  $("tab-draw").setAttribute("aria-selected", String(drawing));
   // the unsaved map of this chamber (or a custom one), when another is shown (user, 2026-12-26: not in the My maps list)
   const own = [hostView(), ...(TRIAL ? [CUSTOM] : [])].filter((ch, i, all) => !isRaw(ch as View) && all.indexOf(ch) === i && drawings.has(ch) && !(ch === CUSTOM && customNat) && !(minePick === `draw:${ch}` && planMode[view] === "mine"));
   $("unsaved-note").hidden = drawing || mode !== "state" || !own.length;
   $("unsaved-note").innerHTML = own.map((ch) => `<button type="button" class="linkish" data-ch="${ch}">Open your unsaved ${ch === CUSTOM ? "custom " : ""}map</button>`).join("<br>");
-  $<HTMLButtonElement>("edit-map").disabled = $<HTMLButtonElement>("save-map").disabled = !m || (m.seats < 2 && planMode[view] !== "mine");
+  $<HTMLButtonElement>("edit-map").disabled = $<HTMLButtonElement>("save-map").disabled = $<HTMLButtonElement>("share-map").disabled = !m || (m.seats < 2 && planMode[view] !== "mine");
 }
 
 /** Fill the slot of custom maps: the state's unsaved one, or its part of a national map (null: none kept). */
@@ -3021,7 +3445,7 @@ async function openCustom(natId: string | null) {
   const code = STATE;
   await flushSave();
   const nm = natMap(natId), share = nm ? natSeats(nm)[code] : 0;
-  let j: { n: number; seats: number; plan: string; tol?: number; reps?: number; name?: string } | null = null;
+  let j: { n: number; v?: string; seats: number; plan: string; tol?: number; reps?: number; name?: string } | null = null;
   if (nm && share) j = natEntry(nm.id, code);
   else try { j = JSON.parse(localStorage.getItem(saveKey(code, CUSTOM)) ?? "null"); } catch { /* (storage blocked) */ }
   // (districts of several reps: a new map starts from one district)
@@ -3039,7 +3463,7 @@ async function openCustom(natId: string | null) {
   copies.set(CUSTOM, customNat ? { name: nm!.name } : { name: j?.name });
 }
 
-interface EditStart { chamber: View; plan?: ArrayLike<number>; seats?: number; tol?: number; reps?: number; link?: MyMap; name?: string; cont?: boolean; random?: boolean }
+interface EditStart { chamber: View; plan?: ArrayLike<number>; seats?: number; tol?: number; reps?: number; link?: MyMap; name?: string; cont?: boolean; random?: boolean; label?: string } // label: what the map is while nothing is changed on it
 /** Start editing: a copy of a plan, one of the visitor's saved maps (`link`), or their unsaved one (`cont`). */
 async function startEdit(s: EditStart) {
   const code = STATE, ch = s.chamber;
@@ -3050,7 +3474,7 @@ async function startEdit(s: EditStart) {
   closeNotice();
   if (!cont && drawings.has(ch) && !(ch === CUSTOM && customNat) && !(await askReplace(ch))) return;
   if (code !== STATE || drawing) return;
-  const steps = s.link && s.link.n === data.precincts.n ? await readHistory(s.link.id, s.link.plan) : null;
+  const steps = s.link && s.link.n === data.precincts.n && !(await isOld(code, s.link.v)) ? await readHistory(s.link.id, s.link.plan) : null;
   if (code !== STATE || drawing) return;
   if (!cont) {
     const seats = s.seats ?? data.enacted[ch].seats;
@@ -3059,7 +3483,7 @@ async function startEdit(s: EditStart) {
     if (steps) drawings.get(ch)!.history = steps;
     copies.set(ch, { link: s.link?.id, name: s.link?.name ?? s.name });
   }
-  enterEdit(ch, cont);
+  enterEdit(ch, cont, s.label ?? s.name);
   if (s.random) startRandom();
 }
 
@@ -3068,15 +3492,14 @@ const onPhone = () => matchMedia("(max-width: 760px)").matches;
 /** Editing another map takes the place of the unsaved one left by a closed page (user, 2026-12-26: a warning): true to go on. */
 function askReplace(ch: View): Promise<boolean> {
   $("notice-title").textContent = "You have an unsaved map";
-  $("notice-body").innerHTML = `<p class="planline">Editing another map will delete it.</p>
-    <div class="mymaps-tools"><button type="button" data-act="open">Open unsaved map</button><button type="button" data-act="drop">Delete it and continue</button></div>`;
-  $("notice-close").textContent = "Cancel";
+  $("notice-body").innerHTML = `<p class="planline">Editing another map will delete it.</p>`;
+  noticeButtons("Cancel", `<button type="button" data-act="drop" class="danger">Delete it and continue</button><button type="button" data-act="open" class="primary">Open unsaved map</button>`);
   $("notice").hidden = false;
-  const body = $("notice-body");
+  const body = $("notice");
   return new Promise((done) => {
     noticeClosed = () => done(false);
     const act = (a: string, go: () => void) => body.querySelector(`[data-act="${a}"]`)!.addEventListener("click", () => { noticeClosed = null; closeNotice(); go(); });
-    act("open", () => { viewUnsaved(ch); done(false); });
+    act("open", () => { done(false); void startEdit({ chamber: ch, cont: true }); });
     act("drop", () => done(true));
   });
 }
@@ -3086,15 +3509,15 @@ async function editNatPart(natId: string) {
   const code = STATE;
   if (drawing) return;
   await openCustom(natId);
-  const x = natEntry(natId, code), steps = x && x.n === data?.precincts.n ? await readHistory(x.id, x.plan) : null;
+  const x = natEntry(natId, code), steps = x && x.n === data?.precincts.n && !(await isOld(code, x.v)) ? await readHistory(x.id, x.plan) : null;
   if (code !== STATE || drawing || !customNat) return;
   if (steps) drawings.get(CUSTOM)!.history = steps;
   enterEdit(CUSTOM, false);
 }
 
-function enterEdit(ch: View, cont: boolean) {
+function enterEdit(ch: View, cont: boolean, label = "Current map") {
   const dr = drawings.get(ch)!, nat = ch === CUSTOM ? customNat : null, host = hostView();
-  edit = { chamber: ch, cont, nat,
+  edit = { chamber: ch, cont, nat, label, from: exploredMap(),
     start: { assign: Uint16Array.from(dr.assign), seats: dr.seats, tol: customTol, reps: customReps },
     before: { host, mode: view === CUSTOM ? "mine" : planMode[host], minePick, mineHost, election: shownId(), group: colorGroup } };
   if (ch === CUSTOM) data.enacted[CUSTOM].seats = dr.seats;
@@ -3113,6 +3536,8 @@ function putEditing(on: boolean) {
   painting = false;
   pieceFocus = null;
   focus?.hide();
+  if (on) { clearPin(); search?.clear(); }
+  $("search").hidden = on; // (user, 2026-12-29)
   $("panel").classList.toggle("drawing", on);
   $("draw-section").hidden = !on;
   syncShownVisible();
@@ -3144,7 +3569,7 @@ async function mapEntry(m: Omit<ShownMap, "name">, id: string, name: string): Pr
   assign.forEach((d, i) => { pop[d] += data.precincts.pop[i]; });
   const several = m.reps ? { reps: m.reps, mem: Array.from(membersOf(pop, pop.reduce((a, b) => a + b, 0) / m.reps)) } : {};
   const plan = await encodePlan(assign, m.seats);
-  return { id, name, state, chamber: m.chamber, n: assign.length, seats: m.seats, ...(m.chamber === CUSTOM ? { tol: m.tol ?? 0.05, ...several } : {}), plan, saved: Date.now() };
+  return { id, name, state, chamber: m.chamber, n: assign.length, v: stampOf(data), seats: m.seats, ...(m.chamber === CUSTOM ? { tol: m.tol ?? 0.05, ...several } : {}), plan, saved: Date.now() };
 }
 
 /** Forget a chamber's unsaved map. */
@@ -3158,7 +3583,8 @@ function dropCopy(code: string, ch: string) {
 function storeEdit(): Promise<string> {
   const e = edit!, ch = e.chamber, code = STATE, link = copies.get(ch)?.link;
   if (e.nat) return flushSave().then(() => natEntry(e.nat!, code)?.id ?? "");
-  if (!link && (edited() || e.cont)) return flushSave().then(() => `draw:${ch}`); // (nothing on it: needsSave)
+  const dr = drawings.get(ch)!, blank = dr.count[0] === dr.assign.length; // (nothing drawn: not kept)
+  if (!link && !blank && (edited() || e.cont)) return flushSave().then(() => `draw:${ch}`);
   const p = flushSave().then(() => dropCopy(code, ch));
   saving = p;
   return p.then(() => link ?? "");
@@ -3171,7 +3597,7 @@ function leaveEdit() {
 }
 
 /** Back to viewing: the map `pick` (a saved map's id or "draw:<chamber>"), or what was shown before editing. */
-function showAfterEdit(b: EditState["before"], ch: View, pick: string) {
+function showAfterEdit(b: EditState["before"], ch: View, pick: string): Promise<void> {
   if (pick) { minePick = pick; showMine(ch === CUSTOM ? (b.host === CUSTOM || isRaw(b.host) ? firstChamber() : b.host) : ch); }
   else {
     minePick = b.minePick;
@@ -3179,7 +3605,7 @@ function showAfterEdit(b: EditState["before"], ch: View, pick: string) {
     if (b.mode === "mine" && !isRaw(b.host) && mineMap()) showMine(b.mineHost || b.host); else setView(b.host);
   }
   applyDrawStyle();
-  void restoreShown(b);
+  return restoreShown(b);
 }
 
 async function doneEdit() {
@@ -3188,24 +3614,136 @@ async function doneEdit() {
   stopOptimizing?.();
   if (needsSave() && !(await askSave())) return;
   if (code !== STATE || edit !== e) return;
-  const pick = await storeEdit();
+  // back to the map last shown in Explore; to the saved one only right after a save (user, 2026-12-29)
+  const saved = e.saved && !edited() ? e.saved : "", kept = await storeEdit(), pick = saved || (e.nat || kept.startsWith("draw:") ? kept : "");
   if (code !== STATE || edit !== e) return;
   const nat = e.nat;
   if (nat) { await openCustom(null); if (code !== STATE || edit !== e) return; }
   putEditing(false);
-  showAfterEdit(e.before, e.chamber, pick);
+  void showAfterEdit(e.before, e.chamber, pick);
 }
 
-/** Cancel with something drawn: true to discard it. */
-function askDiscard(): Promise<boolean> {
+// ---- the Draw tab (user, 2026-12-29): the first time in a state it asks what to start from, later it opens the latest map.
+// The Start from menu switches to another one, asking to save a new map first, as leaving does
+
+/** The map on the screen, unless it is the visitor's own (those are listed by name). */
+function exploredMap(): ShownMap | null {
+  const m = shownMap();
+  return m && !drawing && view !== CUSTOM && planMode[view] !== "mine" ? { ...m, name: "Map shown in Explore" } : null;
+}
+
+const savedHere = () => listedMaps().filter((x) => !x.nat && x.state === STATE && !!data.enacted[x.chamber]).sort((a, b) => b.saved - a.saved);
+const unsavedHere = () => [...drawings.keys()].filter((ch) => !(ch === CUSTOM && (customNat || !TRIAL)));
+
+async function openDraw() {
+  if (drawing || mode !== "state" || !STATE) return;
+  if (!isRaw(view) && planMode[view] === "mine" && mineMap()) { await editShown(); return; } // (the visitor's map on the screen)
+  const when = (ch: string) => { try { return Number(JSON.parse(localStorage.getItem(saveKey(STATE, ch)) ?? "{}").saved) || 0; } catch { return 0; } };
+  const last = savedHere()[0], open = unsavedHere().sort((a, b) => when(b) - when(a))[0];
+  if (open && (!last || when(open) >= last.saved)) await startEdit({ chamber: open as View, cont: true });
+  else if (!last || !(await openSaved(last))) showStart();
+}
+
+/** Draw on a saved map: false if it can't be opened. */
+async function openSaved(x: MyMap): Promise<boolean> {
+  const code = STATE, plan = await savedPlan(x, x.seats).catch(() => null);
+  if (code !== STATE) return true;
+  if (!plan) return false;
+  await startEdit({ chamber: x.chamber as View, seats: x.seats, tol: x.tol, reps: x.reps, name: x.name, plan, link: x });
+  return true;
+}
+
+/** From the map being drawn back to Explore as it was, to start on another one: false to go on drawing. */
+async function leaveForAnother(): Promise<boolean> {
+  const code = STATE, e = edit;
+  if (!e) return true;
+  stopOptimizing?.();
+  if (needsSave() && !(await askSave())) return false;
+  if (code !== STATE || edit !== e) return false;
+  await storeEdit();
+  if (code !== STATE || edit !== e) return false;
+  if (e.nat) { await openCustom(null); if (code !== STATE || edit !== e) return false; }
+  putEditing(false);
+  await showAfterEdit(e.before, e.chamber, "");
+  return code === STATE && !drawing;
+}
+
+type Start = "blank" | "random" | "enacted" | "shown";
+const START_LABEL: Record<Exclude<Start, "shown">, string> = { blank: "Blank map", random: "Random map", enacted: "Enacted map" };
+const startsOf = (ch: View, from: ShownMap | null): [Start, string][] => [...(from?.chamber === ch ? [["shown", from.name] as [Start, string]] : []),
+  ["blank", START_LABEL.blank], ...(ch !== CUSTOM && data.enacted[ch]?.district ? [["enacted", START_LABEL.enacted] as [Start, string]] : []), ["random", START_LABEL.random]];
+
+async function startFrom(ch: View, what: Start, from: ShownMap | null) {
+  if (drawing && !(await leaveForAnother())) { renderStartMenu(); return; }
+  if (what === "shown" && from) { await startEdit({ chamber: from.chamber, plan: from.assign, seats: from.seats, label: from.name }); return; }
+  if (what === "enacted") { await startEdit({ chamber: ch, plan: data.enacted[ch].district!, label: START_LABEL.enacted }); return; }
+  const multi = ch === CUSTOM && !!customPref().multi, k = ch === CUSTOM ? defaultCustomSeats() : undefined;
+  await startEdit({ chamber: ch, seats: multi ? 1 : k, reps: multi ? k : 0, random: what === "random", label: what === "random" ? START_LABEL.random : START_LABEL.blank });
+}
+
+/** The popup: what to start from. */
+function showStart() {
   closeNotice();
-  $("notice-title").textContent = "Discard your changes?";
-  $("notice-body").innerHTML = `<div class="mymaps-tools"><button type="button" data-act="drop">Discard</button></div>`;
-  $("notice-close").textContent = "Keep editing";
+  const from = edit ? edit.from : exploredMap(), at = edit ? view : isRaw(hostView()) ? firstChamber() : hostView(), kinds = newKinds();
+  $("notice-title").textContent = "What would you like to start from?";
+  $("notice-body").innerHTML = (kinds.length > 1 ? `<div class="mymaps-tools"><select aria-label="Chamber">${kinds.map(([k, c]) => `<option value="${k}"${k === at ? " selected" : ""}>${esc(c.label)}${k === CUSTOM ? "" : ` (${c.seats} districts)`}</option>`).join("")}</select></div>` : "") +
+    `<div class="export-menu" id="start-list"></div>`;
+  noticeButtons("Cancel");
+  const list = $("start-list"), sel = $("notice-body").querySelector("select"), chosen = () => (sel?.value ?? kinds[0][0]) as View;
+  const fill = () => {
+    list.innerHTML = startsOf(chosen(), from).map(([v, l]) => `<button type="button" data-start="${v}">${esc(l)}</button>`).join("") + `<button type="button" data-start="file">Load from file</button>`;
+  };
+  fill();
+  sel?.addEventListener("change", fill);
+  list.addEventListener("click", (e) => {
+    const v = (e.target as HTMLElement).closest<HTMLElement>("[data-start]")?.dataset.start;
+    if (v === "file") { showLoadFile(true); return; }
+    if (v) { const ch = chosen(); closeNotice(); void startFrom(ch, v as Start, from); }
+  });
+  $("notice").hidden = false;
+  list.querySelector("button")!.focus();
+}
+
+/** The Start from menu: the map being drawn, the visitor's others in this state, and new ones. */
+let startMenuHtml = "";
+function renderStartMenu() {
+  const e = edit, menu = $<HTMLSelectElement>("start-from");
+  if (!e) return;
+  const at = copies.get(e.chamber), nm = e.nat ? natMap(e.nat) : null, opt = (v: string, l: string) => `<option value="${esc(v)}">${esc(l)}</option>`;
+  const label = (ch: string) => data.enacted[ch]?.label ?? ch;
+  const name = nm ? `${data.precincts.name}'s part of "${nm.name}"` : at?.link ? at.name! : e.cont || edited() ? `${at?.name || "Current map"} (unsaved)` : e.label; // (nothing changed: nothing to save)
+  const mine = savedHere().filter((x) => x.id !== at?.link).map((x) => opt(`saved:${x.id}`, `${x.name} (${label(x.chamber)})`));
+  const open = unsavedHere().filter((ch) => ch !== e.chamber).map((ch) => opt(`unsaved:${ch}`, `Unsaved ${label(ch)} map`));
+  const html = opt("", name) + (mine.length + open.length ? `<optgroup label="My maps">${open.join("")}${mine.join("")}</optgroup>` : "") +
+    `<optgroup label="Start a new ${esc(label(e.chamber))} map from">${startsOf(e.chamber, e.from).filter(([, l]) => l !== name).map(([v, l]) => opt(`new:${v}`, l)).join("")}</optgroup>` +
+    `<optgroup label="Other">${newKinds().length > 1 ? opt("other", "Another chamber") : ""}${opt("file", "Load from file")}</optgroup>`;
+  if (html !== startMenuHtml) { menu.innerHTML = html; startMenuHtml = html; }
+  menu.value = "";
+}
+
+async function pickStart(v: string) {
+  renderStartMenu(); // (back to the map being drawn, until another one is open)
+  const e = edit;
+  if (!e || !v) return;
+  if (v === "other") { showStart(); return; }
+  if (v === "file") { showLoadFile(true); return; }
+  if (v.startsWith("new:")) { await startFrom(e.chamber, v.slice(4) as Start, e.from); return; }
+  if (!(await leaveForAnother())) { renderStartMenu(); return; }
+  if (v.startsWith("unsaved:")) { await startEdit({ chamber: v.slice(8) as View, cont: true }); return; }
+  const x = myMaps().find((y) => y.id === v.slice(6));
+  if (x && !(await openSaved(x))) notice("This map couldn't be opened", "This state's precincts have changed since it was saved.");
+}
+
+/** A question with one red answer: true if it was chosen. */
+function askSure(title: string, yes: string, no: string): Promise<boolean> {
+  closeNotice();
+  $("notice-title").textContent = title;
+  $("notice-body").innerHTML = "";
+  noticeButtons(no, `<button type="button" data-act="drop" class="danger">${yes}</button>`);
   $("notice").hidden = false;
   return new Promise((done) => {
     noticeClosed = () => done(false);
-    $("notice-body").querySelector("[data-act]")!.addEventListener("click", () => { noticeClosed = null; closeNotice(); done(true); });
+    $("notice").querySelector("[data-act]")!.addEventListener("click", () => { noticeClosed = null; closeNotice(); done(true); });
   });
 }
 
@@ -3213,7 +3751,7 @@ function askDiscard(): Promise<boolean> {
 async function cancelEdit() {
   const code = STATE, e = edit, ch = e?.chamber;
   if (!e || !ch || autosaved()) return;
-  if ((edited() || optWorkers) && !(await askDiscard())) return;
+  if ((edited() || optWorkers) && !(await askSure("Discard your changes?", "Discard", "Keep editing"))) return;
   if (code !== STATE || edit !== e) return;
   if (optWorkers) { stopOptimizing = null; finishOptimizing(null); }
   savePending = null;
@@ -3226,17 +3764,35 @@ async function cancelEdit() {
     scheduleSave();
   } else dropCopy(code, ch);
   putEditing(false);
-  showAfterEdit(e.before, ch, "");
+  void showAfterEdit(e.before, ch, "");
+}
+
+/** Delete the saved map being drawn, then draw on from the chamber's enacted map (user, 2026-12-29). */
+async function deleteEdited() {
+  const code = STATE, e = edit, x = e && !e.nat ? myMaps().find((y) => y.id === copies.get(e.chamber)?.link) : undefined;
+  if (!e || !x || !(await askSure(`Delete "${x.name}"?`, "Delete", "Cancel"))) return;
+  if (code !== STATE || edit !== e) return;
+  if (optWorkers) { stopOptimizing = null; finishOptimizing(null); }
+  clearTimeout(saveTimer);
+  savePending = null;
+  await saving; // (a save under way would bring it back)
+  if (code !== STATE || edit !== e) return;
+  if (!writeMyMaps(myMaps().filter((y) => y.id !== x.id))) return;
+  void dropHistory(x.id);
+  dropCopy(code, e.chamber);
+  putEditing(false);
+  await showAfterEdit(e.before, e.chamber, "");
+  if (code === STATE && !drawing) await startFrom(e.chamber, e.chamber !== CUSTOM && data.enacted[e.chamber].district ? "enacted" : "blank", null);
 }
 
 /** Edit: the map on the screen. */
-function editShown() {
+async function editShown() {
   const m = shownMap();
   if (!m || drawing) return;
-  if (planMode[view] !== "mine") { void startEdit({ chamber: m.chamber, plan: m.assign, seats: m.seats }); return; }
+  if (planMode[view] !== "mine") { await startEdit({ chamber: m.chamber, plan: m.assign, seats: m.seats, label: planMode[view] === "enacted" && !earlierShown(view) ? START_LABEL.enacted : "Map shown in Explore" }); return; }
   const x = mineMap()!.saved, { chamber, seats, tol, reps, name } = m;
-  if (x?.nat) void editNatPart(x.nat);
-  else void startEdit({ chamber, seats, tol, reps, name, plan: m.assign, link: x, cont: minePick.startsWith("draw:") });
+  if (x?.nat) await editNatPart(x.nat);
+  else await startEdit({ chamber, seats, tol, reps, name, plan: m.assign, link: x, cont: minePick.startsWith("draw:") });
 }
 
 /** The map being edited is new and drawn on, so leaving would lose it. */
@@ -3255,11 +3811,11 @@ function askSave(): Promise<boolean> {
   while (mine.has(`${base} ${k}`)) k++;
   closeNotice();
   $("notice-title").textContent = "Save this map?";
-  $("notice-body").innerHTML = `<form class="mymaps-save"><input type="text" maxlength="60" aria-label="Map name" required value="${esc(given || `${base} ${k}`)}" /><button type="submit">Save</button></form>
-    <p class="mymaps-msg" role="status"></p><div class="mymaps-tools"><button type="button" data-act="drop">Don't save</button></div>`;
-  $("notice-close").textContent = "Keep editing";
+  $("notice-body").innerHTML = `<form class="mymaps-save" id="ask-save"><input type="text" maxlength="60" aria-label="Map name" required value="${esc(given || `${base} ${k}`)}" /></form>
+    <p class="mymaps-msg" role="status"></p>`;
+  noticeButtons("Keep editing", `<button type="submit" form="ask-save" class="primary">Save</button>`, `<button type="button" data-act="drop">Don't save</button>`);
   $("notice").hidden = false;
-  const body = $("notice-body"), input = body.querySelector("input")!;
+  const body = $("notice"), input = body.querySelector("input")!;
   input.select();
   return new Promise((done) => {
     noticeClosed = () => done(false);
@@ -3292,10 +3848,11 @@ function markSaved(e: EditState, id: string, name: string) {
   copies.set(e.chamber, { link: id, name });
   const plan = myMaps().find((x) => x.id === id)?.plan;
   if (plan) void keepHistory(id, { plan, ...drawings.get(e.chamber)!.history });
-  e.before = { ...e.before, host: e.chamber === CUSTOM ? (e.before.host === CUSTOM || isRaw(e.before.host) ? firstChamber() : e.before.host) : e.chamber, mode: "mine", minePick: id, mineHost: "" };
+  if (e.before.minePick === `draw:${e.chamber}`) e.before = { ...e.before, minePick: id }; // (the map shown before is this one, saved now)
+  e.saved = id;
 }
 
-const NO_ROOM = "This browser has no room left. Delete a saved map, or download this one.";
+const NO_ROOM = "Browser storage is full. Delete a saved map, or download this one.";
 /** Into My maps, over the map `id` or as a new one: its id, false if there is no room, null if the visitor kept the map that has the name. */
 async function saveMap(m: Omit<ShownMap, "name">, name: string, id?: string): Promise<string | false | null> {
   const code = STATE, same = id ? undefined : myMaps().find((x) => !x.nat && x.state === code && x.name === name && x.chamber === m.chamber);
@@ -3304,7 +3861,7 @@ async function saveMap(m: Omit<ShownMap, "name">, name: string, id?: string): Pr
   return writeMyMaps([...myMaps().filter((x) => x.id !== entry.id), entry]) ? entry.id : false;
 }
 
-/** The Save popup: into My maps, a link, or a file. */
+/** The Save popup: into My maps. */
 function showSave() {
   const m = shownMap(), code = STATE;
   if (!m) return;
@@ -3312,14 +3869,10 @@ function showSave() {
   const link = info0?.link ? myMaps().find((x) => x.id === info0.link) : undefined, part = e?.nat ?? (planMode[view] === "mine" && !drawing ? mineMap()?.saved?.nat : undefined);
   const kept = !drawing && planMode[view] === "mine" ? mineMap()?.saved : undefined;
   $("notice-title").textContent = "Save";
-  $("notice-body").innerHTML = `<h3 class="mymaps-h">My maps</h3>` +
-    (part ? `<p class="planline">Part of "${esc(natMap(part)?.name ?? "")}", saved as you draw.</p>` : kept || link ? `<p class="planline">Saved as "${esc((kept ?? link)!.name)}".${link ? " Changes are saved as you draw." : ""}</p>` : "") +
-    `<form class="mymaps-save"><input type="text" maxlength="60" placeholder="${link || kept || part ? "Name of the copy" : "Name this map"}" aria-label="Map name" required value="${link || kept || part ? "" : esc(m.name)}" />` +
-    `<button type="submit">${link || kept || part ? "Save a copy" : "Save"}</button></form><p class="mymaps-msg" role="status"></p>` +
-    `<h3 class="mymaps-h">Share</h3><div class="mymaps-tools"><button type="button" data-act="link">Copy link</button><button type="button" data-act="file">Download map file</button></div><input type="text" class="link-out" readonly aria-label="Link" hidden />` +
-    `<h3 class="mymaps-h">Export</h3><div class="export-menu">` +
-    EXPORT_FORMATS.map(([v, l]) => `<button type="button" data-format="${v}">${esc(l)}</button>`).join("") + `</div>` +
-    `<p class="planline">By downloading, you agree to the <a href="./terms.html" target="_blank" rel="noopener">terms of use</a>: noncommercial, nonpartisan use only, and no gerrymandering. Maps may not be submitted or proposed for adoption without written permission. Credit Mandle and the <a href="./sources.html" target="_blank" rel="noopener">data sources</a>.</p>`;
+  $("notice-body").innerHTML = (part ? `<p class="planline">Part of "${esc(natMap(part)?.name ?? "")}", saved as you draw.</p>` : kept || link ? `<p class="planline">Saved as "${esc((kept ?? link)!.name)}".${link ? " Changes are saved as you draw." : ""}</p>` : "") +
+    `<form class="mymaps-save" id="save-form"><input type="text" maxlength="60" placeholder="${link || kept || part ? "Name of the copy" : "Name this map"}" aria-label="Map name" required value="${link || kept || part ? "" : esc(m.name)}" />` +
+    `</form><p class="mymaps-msg" role="status"></p>`;
+  noticeButtons("Close", `<button type="submit" form="save-form" class="primary">${link || kept || part ? "Save a copy" : "Save"}</button>`);
   const body = $("notice-body"), say = (t: string) => { body.querySelector(".mymaps-msg")!.textContent = t; };
   const done = (r: string | false | null, name: string) => {
     if (r === null || code !== STATE) return;
@@ -3327,11 +3880,16 @@ function showSave() {
     if (e && edit === e && !autosaved()) {
       markSaved(e, r, name); // (editing goes on, on the map just saved)
       renderDrawPanel();
+    } else if (e && edit === e) {
+      const dr = drawings.get(e.chamber)!;
+      e.saved = r;
+      e.start = { assign: Uint16Array.from(dr.assign), seats: dr.seats, tol: customTol, reps: customReps };
     } else if (!drawing && planMode[view] === "mine" && !mineMap()?.saved) {
       if (minePick.startsWith("draw:")) dropCopy(code, minePick.slice(5));
       minePick = r;
       showMine(hostView());
     }
+    if (edit) renderStartMenu(); // (a copy is listed right away)
     showSave();
     $("notice-body").querySelector(".mymaps-msg")!.textContent = `Saved "${name}".`;
   };
@@ -3340,19 +3898,39 @@ function showSave() {
     const name = body.querySelector("input")!.value.trim(), now = shownMap();
     if (name && now) void saveMap(now, name).then((r) => done(r, name));
   });
+  $("notice").hidden = false;
+  $("notice-body").querySelector("input")!.focus();
+}
+
+/** The Share popup: a link, or a file. */
+function showShare() {
+  if (!shownMap()) return;
+  closeNotice();
+  $("notice-title").textContent = "Share";
+  $("notice-body").innerHTML = `<div class="mymaps-tools"><button type="button" data-act="link">Copy link</button><button type="button" data-act="file">Download map file</button></div><input type="text" class="link-out" readonly aria-label="Link" hidden /><p class="mymaps-msg" role="status"></p>` +
+    `<h3 class="mymaps-h">Export</h3><div class="export-menu">` +
+    EXPORT_FORMATS.map(([v, l]) => `<button type="button" data-format="${v}">${esc(l)}</button>`).join("") + `</div>` +
+    `<p class="planline">By downloading, you agree to the <a href="./terms.html" target="_blank" rel="noopener">terms of use</a>: noncommercial, nonpartisan use only, and no gerrymandering. Ask for written permission before submitting or proposing a map for adoption. Credit Mandle and the <a href="./sources.html" target="_blank" rel="noopener">data sources</a>.</p>`;
+  const body = $("notice-body"), say = (t: string) => { body.querySelector(".mymaps-msg")!.textContent = t; };
   body.querySelector('[data-act="link"]')!.addEventListener("click", () => {
     const now = shownMap(), out = body.querySelector<HTMLInputElement>(".link-out")!;
     if (!now) return;
     const url = shareUrl(now);
-    navigator.clipboard.writeText(url).then(() => say("Link copied."), () => { out.hidden = false; out.value = url; out.select(); say("Copy the link below."); });
+    navigator.clipboard.writeText(url).then(() => say("Link copied."), () => { out.hidden = false; out.value = url; out.select(); say("Copy the link above."); });
   });
   body.querySelector('[data-act="file"]')!.addEventListener("click", () => { const now = shownMap(); if (now) { saveFile(now); say("Saved the map file."); } });
+  const planOf = (now: ShownMap) => ({ state: STATE, chamber: now.chamber, label: now.chamber === CUSTOM ? "Custom" : data.enacted[now.chamber].label, seats: now.seats, assign: now.assign, precincts: data.precincts });
+  // about how large each file is, filled in once known (user, 2026-12-29)
+  const shown = shownMap()!, sizeOf = (b: number) => (b < 999.5e3 ? `${int(Math.max(1, Number((b / 1e3).toPrecision(2))))} KB` : `${(b / 1e6).toFixed(b < 9.95e6 ? 1 : 0)} MB`);
+  void import("./export").then(({ fileSizes }) => fileSizes(planOf(shown), data.graph)).then((s) => {
+    if (s) for (const b of body.querySelectorAll<HTMLElement>(".export-menu button")) b.append(` (${sizeOf(s[b.dataset.format as ExportFormat])})`);
+  }).catch(() => { /* (the sizes are left out) */ });
   body.querySelector(".export-menu")!.addEventListener("click", (ev) => {
     const b = (ev.target as HTMLElement).closest<HTMLButtonElement>("button"), now = shownMap();
     if (!b || !now) return;
     b.disabled = true;
     say("Preparing the file…");
-    void import("./export").then(({ exportPlan }) => exportPlan({ state: STATE, chamber: now.chamber, label: now.chamber === CUSTOM ? "Custom" : data.enacted[now.chamber].label, seats: now.seats, assign: now.assign, precincts: data.precincts }, b.dataset.format as ExportFormat))
+    void import("./export").then(({ exportPlan }) => exportPlan(planOf(now), b.dataset.format as ExportFormat))
       .then(say, (err) => say(`Could not make the file: ${err instanceof Error ? err.message : err}`)).finally(() => { b.disabled = false; });
   });
   $("notice").hidden = false;
@@ -3396,17 +3974,16 @@ function applyDrawStyle() {
   const districtColors = drawing && colorBy === "district";
   for (const id of ["water-links", "water-links-hover"]) if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", drawing ? "visible" : "none");
   map.setPaintProperty("precinct-fill", "fill-color", districtColors ? drawFill()
-    : (swingFrom ? swingColorExpression("v", DEM_LETTER === "I") : colorGroup ? groupColorExpression("v", colorGroup) : shareColorExpression("v")) as never);
+    : (swingFrom ? swingColorExpression("v", DEM_LETTER === "I") : resultsKey ? resultColorExpression("v") : colorGroup ? groupColorExpression("v", colorGroup) : shareColorExpression("v")) as never);
   applyPieceFocus();
   // by precinct: each precinct has its own color, so districts show only by their borders -- make those bold
   // (white casing, thicker dark line) and the precinct lines fainter
   const byPrecinct = drawing && colorBy === "precinct";
   const cut = ["boolean", ["feature-state", "cut"], false];
   const hl = ["boolean", ["feature-state", "hl"], false];
-  map.setPaintProperty("district-casing", "line-opacity", (drawing && colorBy !== "partisan" ? ["case", hl, 1, byPrecinct ? cut : false, 0.9, 0] : 0) as never);
+  map.setPaintProperty("district-casing", "line-opacity", (byPrecinct ? ["case", cut, 0.9, 0] : 0) as never);
   map.setPaintProperty("district-lines", "line-width", (byPrecinct
-    ? ["interpolate", ["linear"], ["zoom"], 5, ["case", hl, 2.6, 1.6], 10, ["case", hl, 4.5, 3]]
-    : districtColors ? ["interpolate", ["linear"], ["zoom"], 5, ["case", hl, 2, 0.9], 10, ["case", hl, 3.5, 2]]
+    ? ["interpolate", ["linear"], ["zoom"], 5, ["case", hl, 3, 1.6], 10, ["case", hl, 4.5, 3]]
     : ["interpolate", ["linear"], ["zoom"], 5, ["case", hl, 3, 0.9], 10, ["case", hl, 4.5, 2]]) as never);
   if (byPrecinct) map.setPaintProperty("precinct-lines", "line-opacity", ["interpolate", ["linear"], ["zoom"], 6, 0, 9, 0.3] as never);
   if (drawing && tool === "paint" && !spaceDown) map.dragPan.disable();
@@ -3526,7 +4103,7 @@ function renderDrawPanel() {
   const overallNote = !Number.isNaN(overall) && optimized ? ` <span class="muted" title="0%: least compact random maps. 100%: most compact map found">(${compactPct(overall)}% compact)</span>` : "";
   $("draw-table").innerHTML = `<table>
     <thead><tr><th>District</th><th>Population</th>${mem ? `<th>Reps</th><th title="People more or fewer than that many reps' share">Off by</th><th>Margin</th><th title="Democratic and Republican reps">Seats</th>`
-      : `<th>Deviation</th><th>Margin</th><th title="Polsby–Popper compactness (1 is a circle)">PP</th>`}<th></th></tr></thead>
+      : `<th>Deviation</th><th>Margin</th><th title="Polsby–Popper compactness (1 is a circle)">Compactness</th>`}<th></th></tr></thead>
     <tbody>${rows.join("")}</tbody>
     <tfoot><tr><td colspan="3">Compactness${filled < n ? " (drawn districts)" : ""}</td>
       <td colspan="${mem ? 4 : 3}" class="overall">${Number.isNaN(overall) ? "" : overall.toFixed(3) + overallNote}</td></tr></tfoot></table>`;
@@ -3554,10 +4131,14 @@ function pieceWarnings(assign: ArrayLike<number>, seats: number): string[] {
 function renderEditLine() {
   const dr = drawings.get(view), r = result;
   if (!dr || !r) return;
-  const nm = view === CUSTOM ? natMap(customNat) : null, name = nm ? `${data.precincts.name}'s part of "${nm.name}"` : copies.get(view)?.name ?? "";
+  renderStartMenu();
   const size = sizeText(dr.seats, repsTotal());
   $("edit-cancel").hidden = autosaved();
-  $("edit-name").innerHTML = `${name ? `<b>${esc(name)}</b>, ` : ""}${esc(view === CUSTOM ? size : `${name ? "" : "New "}${data.enacted[view].label}${name ? "" : " map"}, ${size}`)}`;
+  $("edit-delete").hidden = !autosaved() || !!edit?.nat;
+  $("edit-name").textContent = view === CUSTOM ? size : `${data.enacted[view].label}, ${size}`;
+  const whole = dr.count[0] === 0, ev = $<HTMLButtonElement>("edit-eval");
+  ev.disabled = !whole || !optimized;
+  ev.title = evalTitle(whole);
   const seats = r.reps ? r.reps.total : dr.seats, filled = dr.count.subarray(1).reduce((t, x) => t + (x ? 1 : 0), 0);
   let gop = 0, off = 0, inv = 0;
   if (r.reps) gop = r.reps.rep.reduce((a, b) => a + b, 0);
@@ -3620,7 +4201,20 @@ function renderDrawChip() {
     `<span>${int(s.pop)} <span class="${Math.abs(s.dev) > tol ? "warn" : "muted"}">${s.count ? s.devText : "empty"}</span></span>` +
     (Number.isNaN(s.share) ? "" : `<span style="color:${winnerColor(s.share)}"><b>${marginLabel(s.share)}</b></span>${s.reps ? `<span>${repsText(dhondt(s.share, s.reps))}</span>` : ""}`) +
     (s.pieces > 1 ? `<span class="warn">⚠ ${s.pieces} pieces</span>` : "") +
-    `<span class="muted keys">right-click: select · [ ]: cycle</span>`;
+    (switchedBefore() ? "" : `<span class="muted keys">right-click: select · [ ]: cycle</span>`);
+}
+
+/** The hint above goes once the visitor has switched districts that way (user, 2026-12-29); the bubbles by the tools still say how. */
+const SWITCHED = "mander:switched-district";
+let switched: boolean | null = null;
+function switchedBefore(): boolean {
+  if (switched === null) try { switched = localStorage.getItem(SWITCHED) !== null; } catch { switched = false; }
+  return switched;
+}
+function noteSwitch() {
+  if (switchedBefore()) return;
+  switched = true;
+  try { localStorage.setItem(SWITCHED, "1"); } catch { /* (storage off: for this visit) */ }
 }
 
 function selectDistrict(k: number) {
@@ -3649,20 +4243,20 @@ function scheduleSave() {
   clearTimeout(saveTimer);
   savePending = async () => {
     try {
-      const plan = await encodePlan(dr.assign, dr.seats);
-      const mine = { n: dr.assign.length, seats: dr.seats, plan, saved: Date.now(), ...(chamber === CUSTOM ? { tol } : {}), ...(reps ? { reps, mem: Array.from(drawnReps(dr, reps)) } : {}), ...about };
+      const v = stampOf(data), plan = await encodePlan(dr.assign, dr.seats);
+      const mine = { n: dr.assign.length, v, seats: dr.seats, plan, saved: Date.now(), ...(chamber === CUSTOM ? { tol } : {}), ...(reps ? { reps, mem: Array.from(drawnReps(dr, reps)) } : {}), ...about };
       if (nat) { // (part of a national map: its entry in My maps)
         const nm = natMap(nat), list = myMaps(), old = list.find((x) => x.nat === nat && x.state === code);
         if (!nm) return;
         const entry: MyMap = { ...mine, id: old?.id ?? newId(), name: nm.name, state: code, chamber: CUSTOM, nat };
         if (writeMyMaps([...list.filter((x) => x !== old), entry])) void keepHistory(entry.id, { plan, ...dr.history });
-        else $("draw-status").textContent = "This browser has no room left: this drawing isn't saved. Delete a saved map, or download this one with Save.";
+        else $("draw-status").textContent = "Browser storage is full, so this drawing isn't saved. Delete a saved map, or download this one with Share.";
       } else if (link && myMaps().some((x) => x.id === link)) { // (a map in My maps: saved as it is drawn on; user, 2026-12-26)
         const list = myMaps(), old = list.find((x) => x.id === link)!;
         if (writeMyMaps([...list.filter((x) => x !== old), { ...old, ...mine }])) {
           minePlans.set(link, { saved: mine.saved, plan: Uint16Array.from(dr.assign) });
           void keepHistory(link, { plan, ...dr.history });
-        } else $("draw-status").textContent = "This browser has no room left: your last changes aren't saved. Delete a saved map, or download this one with Save.";
+        } else $("draw-status").textContent = "Browser storage is full, so your last changes aren't saved. Delete a saved map, or download this one with Share.";
       } else localStorage.setItem(saveKey(code, chamber), JSON.stringify(mine));
     } catch (err) {
       console.warn("could not save the drawing in this browser", err);
@@ -3682,8 +4276,9 @@ function flushSave(): Promise<void> {
 }
 
 /** A drawing saved in this browser as an assignment of the open state's precincts; null if the precincts changed since. */
-async function savedPlan(j: { n: number; seats: number; plan: string }, seats: number): Promise<Uint16Array | null> {
+async function savedPlan(j: { n: number; seats: number; plan: string; v?: string }, seats: number): Promise<Uint16Array | null> {
   if (j.seats !== seats) return null;
+  if (await isOld(STATE, j.v)) return toToday(STATE, j.v!, await decodePlan(j.plan, j.n, j.seats));
   return carried(j.n === data.precincts.n || carriable(j.n) ? await decodePlan(j.plan, j.n, j.seats) : null);
 }
 
@@ -3713,7 +4308,7 @@ async function restoreDrawings() {
     const raw = localStorage.getItem(saveKey(code, chamber));
     if (!raw || drawings.has(chamber)) continue;
     try {
-      const j = JSON.parse(raw) as { n: number; seats: number; plan: string; name?: string };
+      const j = JSON.parse(raw) as { n: number; v?: string; seats: number; plan: string; name?: string };
       const plan = await savedPlan(j, ch.seats);
       if (!plan) continue;
       if (STATE !== code || drawings.has(chamber)) return;
@@ -3815,6 +4410,7 @@ function startRandom() {
     if (!t || !(k > 0)) return;
     if (k !== dr.seats) setCustomSize(k, customTol);
   }
+  unfold($("polish-box")); // (its progress and Stop are there)
   toggleOptimize(true);
 }
 
@@ -3828,7 +4424,7 @@ function codeData(chamber: string, seats: number): CodeData {
 function shareUrl(m: ShownMap): string {
   const code = b64url(packPlan(codeData(m.chamber, m.seats), Uint16Array.from(m.assign)));
   const size = m.chamber === CUSTOM ? `${m.seats}.${Math.round((m.tol ?? 0.05) * 1e4)}.${m.reps ? `r${m.reps}.` : ""}` : ""; // (a custom map: districts, population limit and reps)
-  return `${location.origin}${location.pathname}?${DATA_QS}state=${STATE}#m=${m.chamber}.${size}${code}`;
+  return `${location.origin}${location.pathname}?${DATA_QS}state=${STATE}#m=${m.chamber}.${size}${code}.v${stampOf(data)}`;
 }
 
 // ---- Custom maps (user, 2026-12-25): any number of districts with a population limit of the visitor's own. They are a
@@ -4006,8 +4602,9 @@ async function ownPart(s: NatSetting, abbr: string, n: number): Promise<{ seats:
   const nm = natMap(s.mine), seats = nm ? natSeats(nm)[abbr] : 0;
   if (!nm || !seats) return null;
   const x = natEntry(nm.id, abbr);
-  if (!x || x.n !== n || (nm.multi ? x.reps !== seats : x.seats !== seats)) return { seats, assign: null };
-  const assign = await decodePlan(x.plan, x.n, x.seats).catch(() => null);
+  const was = await isOld(abbr, x?.v);
+  if (!x || (x.n !== n && !was) || (nm.multi ? x.reps !== seats : x.seats !== seats)) return { seats, assign: null };
+  const assign = await decodePlan(x.plan, x.n, x.seats).then((a) => (was ? toToday(abbr, x.v!, a) : a)).catch(() => null);
   return { seats: x.seats, assign: assign?.some((d) => d > 0) ? assign : null, ...(nm.multi ? { reps: x.mem ?? Array.from(evenReps(seats, x.seats)) } : {}) };
 }
 
@@ -4018,7 +4615,7 @@ function natMineNote(): string {
   return `<div class="muted nat-basis">${drawn}Click a state to draw it.</div>`;
 }
 
-const NAT_FORM = `<form class="nat-form">
+const NAT_FORM = `<form id="nat-form" class="nat-form">
     <input type="text" name="name" maxlength="60" placeholder="Name, e.g. 650-seat House" aria-label="Name" />
     <label><input type="radio" name="by" value="house" checked /> Seats in the House <input type="number" name="house" min="51" value="435" aria-label="Seats in the House" /></label>
     <label><input type="radio" name="by" value="people" /> People per seat <input type="number" name="people" min="1" value="500000" aria-label="People per seat" /></label>
@@ -4026,11 +4623,12 @@ const NAT_FORM = `<form class="nat-form">
     <label><input type="checkbox" name="multi" /> Multi-member districts</label>
     <label><input type="checkbox" name="dc" /> Give D.C. seats</label>
     <p class="mymaps-msg" role="status"></p>
-    <div class="mymaps-tools"><button type="submit">Create</button></div></form>`;
+    </form>`;
 function newNatMap() {
   closeNotice();
   $("notice-title").textContent = "New national map";
   $("notice-body").innerHTML = NAT_FORM;
+  noticeButtons("Cancel", `<button type="submit" form="nat-form" class="primary">Create</button>`);
   wireNatForm($("notice-body").querySelector("form")!);
   $("notice").hidden = false;
   $("notice-body").querySelector<HTMLInputElement>('[name="name"]')!.focus();
@@ -4043,13 +4641,13 @@ function wireNatForm(f: HTMLFormElement) {
     const say = (t: string) => { f.querySelector(".mymaps-msg")!.textContent = t; };
     const byHouse = (new FormData(f).get("by") ?? "house") === "house", v = Math.round(Number(el(byHouse ? "house" : "people").value));
     const tol = Number(el("tol").value) / 100;
-    if (!(v > 0) || (byHouse && v < 51)) { say(byHouse ? "The House needs at least 51 seats." : "Enter how many people a seat stands for."); return; }
+    if (!(v > 0) || (byHouse && v < 51)) { say(byHouse ? "The House needs at least 51 seats." : "Enter the number of people per seat."); return; }
     if (!(tol >= MIN_TOL - 1e-9 && tol <= MAX_TOL + 1e-9)) { say("The population limit can be 0.1% to 25%."); return; }
     const size = byHouse ? { house: v } : { people: v };
     if (byHouse && v > MAX_HOUSE) { say(`The House can have at most ${int(MAX_HOUSE)} seats.`); return; }
     if (!byHouse && natTotal({ ...size, dc: el("dc").checked }) > MAX_HOUSE) { say(`The House can have at most ${int(MAX_HOUSE)} seats, so a seat needs at least 83,000 people.`); return; }
     const m: NatMap = { id: newId(), name: el("name").value.trim() || (byHouse ? `${v}-seat House` : `${int(v)} people per seat`), ...size, dc: el("dc").checked, tol, ...(el("multi").checked ? { multi: true } : {}), saved: Date.now() };
-    if (!writeNatMaps([...natMaps(), m])) { say("This browser has no room left. Delete a saved map first."); return; }
+    if (!writeNatMaps([...natMaps(), m])) { say("Browser storage is full. Delete a saved map first."); return; }
     showNatMap(m.id);
   });
 }
@@ -4063,11 +4661,11 @@ function showNatMap(id: string) {
 }
 
 const NAT_FORMAT = "mander-national";
-interface NatFile { format: string; version: 1; map: Omit<NatMap, "id" | "saved">; states: { state: string; n: number; seats: number; plan: string; reps?: number; mem?: number[] }[] }
+interface NatFile { format: string; version: 1; map: Omit<NatMap, "id" | "saved">; states: { state: string; n: number; v?: string; seats: number; plan: string; reps?: number; mem?: number[] }[] }
 function saveNatFile(m: NatMap) {
   const { name, house, people, dc, tol, multi } = m;
   const file: NatFile = { format: NAT_FORMAT, version: 1, map: { name, house, people, dc, tol, multi },
-    states: myMaps().filter((x) => x.nat === m.id).map(({ state, n, seats, plan, reps, mem }) => ({ state, n, seats, plan, reps, mem })) };
+    states: myMaps().filter((x) => x.nat === m.id).map(({ state, n, v, seats, plan, reps, mem }) => ({ state, n, v, seats, plan, reps, mem })) };
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([JSON.stringify(file)], { type: "application/json" }));
   a.download = `${m.name.replace(/[^\w-]+/g, "-") || "national-map"}.json`;
@@ -4082,8 +4680,8 @@ function loadNatFile(f: NatFile) {
   const m: NatMap = { id: newId(), name: String(name ?? "National map").slice(0, 60), ...size, dc: !!dc, tol: Math.min(MAX_TOL, Math.max(MIN_TOL, Number(tol) || 0.01)), ...(multi ? { multi: true } : {}), saved: Date.now() };
   const whole = (x: unknown, most: number) => Number.isInteger(x) && Number(x) >= 0 && Number(x) <= most;
   const share = natSeats(m), list = myMaps();
-  for (const x of f.states) if ((multi ? x.reps === share[x.state] && x.seats >= 1 && whole(x.seats, x.reps) : share[x.state] === x.seats) && typeof x.plan === "string") list.push({ id: newId(), name: m.name, state: x.state, chamber: CUSTOM, n: Number(x.n), seats: x.seats, tol: m.tol, ...(multi ? { reps: x.reps, ...(Array.isArray(x.mem) && x.mem.length === x.seats + 1 && x.mem.every((k) => whole(k, MAX_SEATS)) ? { mem: x.mem } : {}) } : {}), plan: x.plan, saved: Date.now(), nat: m.id });
-  if (!writeMyMaps(list) || !writeNatMaps([...natMaps(), m])) { deleteNatMap(m.id); throw new Error("this browser has no room left"); }
+  for (const x of f.states) if ((multi ? x.reps === share[x.state] && x.seats >= 1 && whole(x.seats, x.reps) : share[x.state] === x.seats) && typeof x.plan === "string") list.push({ id: newId(), name: m.name, state: x.state, chamber: CUSTOM, n: Number(x.n), ...(/^[a-z0-9]{1,8}$/.test(String(x.v ?? "")) ? { v: x.v } : {}), seats: x.seats, tol: m.tol, ...(multi ? { reps: x.reps, ...(Array.isArray(x.mem) && x.mem.length === x.seats + 1 && x.mem.every((k) => whole(k, MAX_SEATS)) ? { mem: x.mem } : {}) } : {}), plan: x.plan, saved: Date.now(), nat: m.id });
+  if (!writeMyMaps(list) || !writeNatMaps([...natMaps(), m])) { deleteNatMap(m.id); throw new Error("browser storage is full"); }
   showNatMap(m.id);
 }
 
@@ -4097,7 +4695,7 @@ async function openPending() {
   if (!p || !STATE) return;
   const code = STATE;
   if (p.map) await viewSaved(p.map);
-  else if (p.shared) viewShared(p.shared);
+  else if (p.shared) await viewShared(p.shared);
   else if (p.csv) await importCsv(p.csv.file, p.csv.name);
   else if (p.nat && p.look) {
     const x = natEntry(p.nat, code);
@@ -4121,14 +4719,16 @@ function viewUnsaved(ch: string) {
   closeNotice();
   showMine(hostFor(ch as View));
 }
-function viewShared(m: SharedMap) {
-  const assign = carried(m.assign as Uint16Array);
+async function viewShared(m: SharedMap) {
+  const code = STATE, assign = (await isOld(m.state, m.v)) ? await toToday(m.state, m.v!, m.assign).catch(() => null) : carried(m.assign as Uint16Array);
+  if (code !== STATE) return;
   if (assign) m = { ...m, assign };
   if (!assign) { notice("This map couldn't be opened", "This state's precincts have changed since it was saved."); return; }
   shared = m;
   minePick = "shared";
   closeNotice();
   showMine(hostFor(m.chamber));
+  if (fileToDraw) { fileToDraw = false; await editShown(); }
 }
 
 /** A plain message. */
@@ -4140,13 +4740,18 @@ function notice(title: string, text: string) {
   $("notice-close").focus();
 }
 
-function showMyMaps(message = "") {
+let everyState = false; // My maps lists every state's maps, not only the open state's
+/** The open state's saved maps, or with All states every state's in alphabetical order (user, 2026-12-29); all of them on the national map. */
+function showMyMaps(message = "", every = everyState) {
   if (drawing) return;
   closeNotice();
-  const all = listedMaps(), nats = TRIAL ? natMaps().sort((a, b) => b.saved - a.saved) : [];
+  everyState = every;
+  const here = mode === "state" && !!STATE, wide = every || !here;
+  const all = listedMaps(), nats = TRIAL && wide ? natMaps().sort((a, b) => b.saved - a.saved) : [];
   const date = (t: number) => (t ? " · edited " + esc(new Date(t).toLocaleString(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })) : "");
   const nameOf = (c: string) => stateByAbbr(c)?.name ?? c;
-  const states = [...new Set(all.filter((x) => !x.nat).map((x) => x.state))].sort((a, b) => Number(b === STATE) - Number(a === STATE) || nameOf(a).localeCompare(nameOf(b)));
+  const saved = [...new Set(all.filter((x) => !x.nat).map((x) => x.state))], states = saved.filter((c) => wide || c === STATE).sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
+  const more = !wide && (saved.some((c) => c !== STATE) || (TRIAL && natMaps().length > 0)); // (nothing to switch to otherwise)
   const CH: Record<string, string> = { congress: "U.S. House", senate: "Senate", house: "House" };
   const about = (c: string, ch: string, seats: number, reps = 0) => esc(ch === CUSTOM ? sizeText(seats, reps) : `${(c === STATE && data.enacted[ch]?.label) || CH[ch] || ch}, ${sizeText(seats, 0)}`);
   const row = (id: string, name: string, text: string, kind: "map" | "nat") => `<li data-id="${esc(id)}" data-kind="${kind}"><div><button type="button" class="open" data-act="open">${esc(name)}</button><span>${text}</span></div>` +
@@ -4158,37 +4763,25 @@ function showMyMaps(message = "") {
       `${int(natTotal(m))} ${m.multi ? "reps, multi-member districts" : "districts"} · ${all.filter((x) => x.nat === m.id).length} of ${Object.keys(natSeats(m)).length} states started${date(Math.max(m.saved, ...all.filter((x) => x.nat === m.id).map((x) => x.saved)))}`, "nat")).join("")}</ul>` : "") +
     states.map((c) => `<h3 class="mymaps-h">${esc(nameOf(c))}</h3><ul class="mymaps">` +
       all.filter((x) => !x.nat && x.state === c).sort((a, b) => b.saved - a.saved).map((x) => row(x.id, x.name, about(c, x.chamber, x.seats, x.reps) + date(x.saved), "map")).join("") + `</ul>`).join("") +
-    (states.length || nats.length ? "" : `<p class="planline">No saved maps yet.</p>`) +
-    `<div class="mymaps-tools"><button type="button" data-act="load">Load from file</button>${TRIAL ? `<button type="button" data-act="new">New national map</button>` : ""}</div>` +
-    `<p class="muted">Stored only in this browser. To back up a map, open it and use Save.</p>`;
+    (states.length || nats.length ? "" : `<p class="planline">${wide ? "No saved maps yet." : `No saved maps in ${esc(nameOf(STATE))} yet.`}</p>`) +
+    `<div class="mymaps-tools">${more ? `<button type="button" data-act="every">All states</button>` : ""}<button type="button" data-act="load">Load from file</button>${TRIAL ? `<button type="button" data-act="new">New national map</button>` : ""}</div>` +
+    `<p class="muted">Stored only in this browser. To back up a map, open it and use Share.</p>`;
   const body = $("notice-body");
   for (const b of body.querySelectorAll<HTMLButtonElement>("button[data-act]")) b.addEventListener("click", () => myMapsAction(b.dataset.act!, b.closest("li")));
   $("notice").hidden = false;
   $("notice-close").focus();
 }
 
-/** New: a blank or random map of a chamber. */
+/** The chambers a new map can be of. */
 const newKinds = () => Object.entries(data.enacted).filter(([k, c]) => (k === CUSTOM ? TRIAL : c.seats > 1));
-function showNew() {
-  closeNotice();
-  const at = isRaw(hostView()) ? firstChamber() : hostView();
-  $("notice-title").textContent = `New map of ${data.precincts.name}`;
-  $("notice-body").innerHTML = `<div class="mymaps-tools"><select aria-label="Chamber">${newKinds().map(([k, c]) => `<option value="${k}"${k === at ? " selected" : ""}>${esc(c.label)}${k === CUSTOM ? "" : ` (${c.seats} districts)`}</option>`).join("")}</select>` +
-    `<button type="button" data-act="blank">Blank</button><button type="button" data-act="random" title="Random districts of equal population">Random</button></div>`;
-  $("notice").hidden = false;
-  const body = $("notice-body"), sel = body.querySelector("select")!;
-  for (const b of body.querySelectorAll("button")) b.addEventListener("click", () => {
-    const ch = sel.value as View, multi = ch === CUSTOM && !!customPref().multi, k = ch === CUSTOM ? defaultCustomSeats() : undefined;
-    void startEdit({ chamber: ch, seats: multi ? 1 : k, reps: multi ? k : 0, random: b.dataset.act === "random" });
-  });
-  body.querySelector("button")!.focus();
-}
 
 /** Load from file: the kinds of file accepted, each opening the file chooser (user, 2026-12-26). */
-function showLoadFile() {
+let fileToDraw = false; // the file is opened in Draw (asked for there), not in Explore
+function showLoadFile(toDraw = false) {
   closeNotice();
+  fileToDraw = toDraw;
   $("notice-title").textContent = "Load from file";
-  $("notice-body").innerHTML = `<div class="export-menu">${([[".json", "Map file (.json), downloaded with Save"], [".csv,.txt", "Block assignment CSV, 2020 Census blocks (Dave's Redistricting, Districtr)"], [".csv", "Precinct CSV, exported with Save"]])
+  $("notice-body").innerHTML = `<div class="export-menu">${([[".json", "Map file (.json), downloaded with Share"], [".csv,.txt", "Block assignment CSV, 2020 Census blocks (Dave's Redistricting, Districtr)"], [".csv", "Precinct CSV, exported with Share"]])
     .map(([types, l]) => `<button type="button" data-types="${types}">${esc(l)}</button>`).join("")}</div>`;
   for (const b of $("notice-body").querySelectorAll("button")) b.addEventListener("click", () => {
     const f = $<HTMLInputElement>("load-file");
@@ -4201,6 +4794,7 @@ function showLoadFile() {
 
 function myMapsAction(act: string, li: HTMLLIElement | null) {
   const id = li?.dataset.id ?? "", kind = li?.dataset.kind;
+  if (act === "every") { showMyMaps("", true); return; }
   if (act === "new") { newNatMap(); return; }
   if (act === "load") { showLoadFile(); return; }
   if (kind === "nat") {
@@ -4248,19 +4842,78 @@ function myMapsAction(act: string, li: HTMLLIElement | null) {
   showMyMaps();
 }
 
+/** The popup's buttons, in one row: the one that closes it, then the others, the main one last; `left` stands apart. */
+function noticeButtons(close: string, others = "", left = "") {
+  $("notice-close").textContent = close;
+  $("notice-more").innerHTML = others;
+  $("notice-left").innerHTML = left;
+}
+
 /** Called once when the popup is closed without an answer (askSave). */
 let noticeClosed: (() => void) | null = null;
 function closeNotice() {
   $("notice").hidden = true;
-  $("notice-close").textContent = "Close";
+  noticeButtons("Close");
   const f = noticeClosed;
   noticeClosed = null;
   f?.();
 }
 
+/** Localhost only (user, 2026-12-28): a Submit button while editing. The drawn map competes with the chamber's best maps
+ *  (vite.config.ts submitPlan), then a list of the settings it won or came close in. */
+function addSubmit() {
+  const b = document.createElement("button");
+  b.type = "button"; b.id = "edit-submit"; b.textContent = "Submit";
+  const row = document.createElement("div");
+  row.className = "seg small";
+  row.append(b);
+  $("edit-actions").after(row);
+  b.addEventListener("click", async () => {
+    const dr = drawings.get(view), code = STATE, chamber = view;
+    if (!dr || chamber === CUSTOM) { notice("Can't submit this map", "Only maps of the state's own chambers can be submitted."); return; }
+    if (dr.count[0] > 0) { notice("Can't submit this map yet", "Every precinct needs a district first."); return; }
+    let author = localStorage.getItem("mander:author") ?? "";
+    if (!author) {
+      author = (window.prompt("Your name, kept with the maps you submit:", "") ?? "").trim();
+      if (!author) return;
+      localStorage.setItem("mander:author", author);
+    }
+    const file: PlanFile = { format: "mander-plan", version: 1, state: code, chamber, election: data.precincts.election, seats: dr.seats,
+      n_precincts: dr.assign.length, data: stampOf(data), assignment: Array.from(dr.assign) };
+    b.disabled = true; b.textContent = "Submitting…";
+    try {
+      if (optimized) await loadOptPlans(optimized, code);
+      const before = STATE === code && view === chamber ? standings(file.assignment, file.seats) : [];
+      const r = await fetch("/__submit-plan", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...file, author }) });
+      const j = await r.json() as { error?: string; log?: string; settings?: (OptEntry & { rank: number })[] };
+      if (!r.ok) { if (j.log) console.error(j.log); notice("Couldn't submit", `${j.error ?? "The merge failed"}.`); return; }
+      forgetOptimized(code, chamber);
+      const o = await loadOptimized(code, chamber);
+      if (STATE === code && view === chamber && o) { optimized = o; refreshPlan(); }
+      const label = (e: OptEntry) => {
+        const c = { ...optChoice[chamber], kind: e.kind, target: e.target ?? "dem", alt: 0, county: Boolean(e.county) || e.kind.endsWith("_county") } as OptChoice;
+        const m = EVAL_MARGINS.find(([x]) => x === e.margin)?.[1];
+        return choiceLabel(c) + (e.kind === "gerrymander" ? `, ${m}` : "") + (e.county ? ", counties" : "") +
+          (e.pp_floor && e.kind === "gerrymander" ? `, ≥ ${floorPercent(e.pp_floor, Boolean(e.county))}% compact` : "");
+      };
+      const list = (title: string, rows: string[]) => (rows.length ? `<p><b>${title}</b></p><ul>${rows.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : "");
+      const all = j.settings ?? [], best = all.filter((x) => !x.rank), alts = all.filter((x) => x.rank);
+      const close = before.filter((x) => x.status === "close" && !best.some((u) => u.target === x.e.target && u.margin === x.e.margin &&
+        Boolean(u.county) === Boolean(x.e.county) && Math.abs((u.pp_floor ?? 0) - (x.e.pp_floor ?? 0)) < 1e-9)).sort((x, y) => x.closeness - y.closeness).slice(0, 8);
+      notice(best.length ? `Your map is now the best in ${best.length} setting${best.length > 1 ? "s" : ""}` : alts.length ? "Your map is now an alternative" : "Your map isn't the best in any setting", "");
+      $("notice-body").innerHTML = list("Best map", best.map(label)) + list("Alternative", alts.map(label)) +
+        list("Close", close.map((x) => `${label(x.e)}: ${x.detail}`)) + "<p>A short search from your map is running where it's close.</p>";
+    } catch (err) {
+      notice("Couldn't submit", `${err}`);
+    } finally {
+      b.disabled = false; b.textContent = "Submit";
+    }
+  });
+}
+
 function saveFile(m: ShownMap) {
   const file: PlanFile = { format: "mander-plan", version: 1, state: STATE, chamber: m.chamber, election: data.precincts.election, ...(m.name ? { name: m.name } : {}),
-    seats: m.seats, n_precincts: m.assign.length, assignment: Array.from(m.assign), ...(m.chamber === CUSTOM ? { tol: m.tol ?? 0.05, ...(m.reps ? { reps: m.reps } : {}) } : {}) };
+    seats: m.seats, n_precincts: m.assign.length, data: stampOf(data), assignment: Array.from(m.assign), ...(m.chamber === CUSTOM ? { tol: m.tol ?? 0.05, ...(m.reps ? { reps: m.reps } : {}) } : {}) };
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([JSON.stringify(file)], { type: "application/json" }));
   a.download = `${STATE}-${(m.name || m.chamber).replace(/[^\w-]+/g, "-")}.json`;
@@ -4286,9 +4939,9 @@ async function loadFile(file: File) {
     if (j.format !== "mander-plan") throw new Error("it isn't a saved map");
     if (!stateByAbbr(j.state)?.built || !["congress", "senate", "house", "assembly", "legislature", CUSTOM].includes(j.chamber) || !(j.seats >= 1 && j.seats <= MAX_SEATS) || !Array.isArray(a) ||
       a.length !== j.n_precincts || !a.every((d) => Number.isInteger(d) && d >= 0 && d <= j.seats) || (reps && !(reps >= j.seats && reps <= MAX_SEATS))) throw new Error("the file is incomplete");
-    const m: SharedMap = { state: j.state, chamber: j.chamber as View, seats: j.seats, assign: Uint16Array.from(a), name: String(j.name ?? name).slice(0, 60),
+    const m: SharedMap = { state: j.state, chamber: j.chamber as View, seats: j.seats, assign: Uint16Array.from(a), name: String(j.name ?? name).slice(0, 60), v: String(j.data ?? ""),
       ...(j.chamber === CUSTOM ? { tol: Math.min(MAX_TOL, Math.max(MIN_TOL, Number(j.tol) || 0.05)), reps } : {}) };
-    if (m.state === STATE) viewShared(m); else { closeNotice(); pendingOpen = { shared: m }; void enterState(m.state); }
+    if (m.state === STATE) await viewShared(m); else { closeNotice(); pendingOpen = { shared: m }; void enterState(m.state); }
   } catch (err) {
     notice(`Could not import ${file.name}`, `${err instanceof Error ? `${err.message[0].toUpperCase()}${err.message.slice(1)}` : err}.`);
   }
@@ -4302,7 +4955,7 @@ async function importCsv(csv: DistrictCsv, name: string) {
     if (r.seats > MAX_SEATS) throw new Error(`it has ${int(r.seats)} districts, and the most is ${MAX_SEATS}`);
     // the chamber with that many districts, the one on the screen first
     const ch = [at, ...chambers].find((k) => k !== CUSTOM && data.enacted[k]?.seats === r.seats) ?? CUSTOM;
-    viewShared({ state: code, chamber: ch, seats: r.seats, assign: r.assign, name, ...(ch === CUSTOM ? { tol: customPref().tol, reps: 0 } : {}) });
+    await viewShared({ state: code, chamber: ch, seats: r.seats, assign: r.assign, name, ...(ch === CUSTOM ? { tol: customPref().tol, reps: 0 } : {}) });
     const unit = data.precincts.unit_label ?? "precinct", many = (k: number, w: string) => `${int(k)} ${w}${k === 1 ? "" : "s"}`;
     const told = [r.split ? `${many(r.split, unit)} ${r.split === 1 ? "was" : "were"} divided between districts and went to the district most of ${r.split === 1 ? "its" : "their"} people are in.` : "",
       r.missing ? csv.kind === "blocks" ? `${many(r.missing, "Census block")} ${r.missing === 1 ? "is" : "are"} not in the file.` : `${many(r.missing, unit)} in the file ${r.missing === 1 ? "is" : "are"} not on this map.` : ""].filter(Boolean).join(" ");
@@ -4322,9 +4975,11 @@ async function applyPendingPlan() {
     const own = pp.chamber === CUSTOM;
     if (own && (!(pp.seats >= 1 && pp.seats <= MAX_SEATS) || (pp.reps && !(pp.reps >= pp.seats && pp.reps <= MAX_SEATS)))) throw new Error("link");
     const seats = own ? pp.seats : data.enacted[pp.chamber].seats;
-    const assign = pp.old ? await decodePlan(pp.code, data.precincts.n, seats) : unpackPlan(codeData(pp.chamber, seats), unb64url(pp.code));
+    const was = await isOld(code, pp.v);
+    const assign = pp.old ? await decodePlan(pp.code, data.precincts.n, seats)
+      : unpackPlan(was ? await oldCode(code, pp.v!, pp.chamber, seats) : codeData(pp.chamber, seats), unb64url(pp.code));
     if (code !== STATE || drawing) return;
-    viewShared({ state: STATE, chamber: pp.chamber as View, seats, assign, name: "Shared map", ...(own ? { tol: Math.min(MAX_TOL, Math.max(MIN_TOL, pp.tol || 0.05)), reps: pp.reps } : {}) });
+    void viewShared({ state: STATE, chamber: pp.chamber as View, seats, assign, v: pp.v, name: "Shared map", ...(own ? { tol: Math.min(MAX_TOL, Math.max(MIN_TOL, pp.tol || 0.05)), reps: pp.reps } : {}) });
   } catch (err) {
     console.error(err);
     notice("This link's map couldn't be opened", "The link may be incomplete.");
@@ -4332,11 +4987,15 @@ async function applyPendingPlan() {
 }
 
 function wireDraw() {
-  $("edit-map").addEventListener("click", editShown);
+  $("edit-map").addEventListener("click", () => void editShown());
+  $("tab-draw").addEventListener("click", (e) => { (e.currentTarget as HTMLElement).blur(); void openDraw(); });
+  $("tab-explore").addEventListener("click", () => void doneEdit());
+  $("start-from").addEventListener("change", (e) => { const m = e.target as HTMLSelectElement; m.blur(); void pickStart(m.value); });
+  wireFolds();
   $("unsaved-note").addEventListener("click", (e) => { const ch = (e.target as HTMLElement).dataset.ch; if (ch && drawings.has(ch)) viewUnsaved(ch); });
-  $("new-map").addEventListener("click", showNew);
-  $("load-map").addEventListener("click", () => showMyMaps());
   for (const id of ["save-map", "edit-save"]) $(id).addEventListener("click", showSave);
+  for (const id of ["share-map", "edit-share"]) $(id).addEventListener("click", showShare);
+  if (import.meta.env.DEV) addSubmit();
   $("edit-line").addEventListener("click", (e) => {
     const d = Number((e.target as HTMLElement).closest<HTMLElement>("[data-piece]")?.dataset.piece);
     if (!d) return;
@@ -4344,8 +5003,8 @@ function wireDraw() {
     setPieceFocus(on ? d : null);
     if (on) document.querySelector(`#draw-table tr[data-d="${d}"]`)?.scrollIntoView({ block: "center" });
   });
-  $("edit-done").addEventListener("click", () => void doneEdit());
   $("edit-cancel").addEventListener("click", () => void cancelEdit());
+  $("edit-delete").addEventListener("click", () => void deleteEdited());
   for (const b of document.querySelectorAll<HTMLButtonElement>("#draw-tool button")) {
     b.addEventListener("click", () => { tool = b.dataset.tool as "paint" | "pan"; if (tool === "paint") focus.hide(); applyDrawStyle(); });
   }
@@ -4372,8 +5031,9 @@ function wireDraw() {
   window.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("notice").hidden) closeNotice(); });
   $<HTMLInputElement>("load-file").addEventListener("change", (e) => {
     const input = e.target as HTMLInputElement;
-    if (input.files?.[0]) void loadFile(input.files[0]);
+    const f = input.files?.[0];
     input.value = "";
+    if (f) void (async () => { if (!drawing || (await leaveForAnother())) await loadFile(f); })();
   });
   $("draw-table").addEventListener("click", (e) => {
     const cell = (e.target as HTMLElement).closest<HTMLElement>("td[data-focus]");
@@ -4393,6 +5053,7 @@ function wireDraw() {
     else if ((e.ctrlKey || e.metaKey) && k === "y") { e.preventDefault(); undoRedo(true); }
     else if ((e.key === "[" || e.key === "]") && drawings.has(view)) {
       const n = drawings.get(view)!.seats + 1; // 0 = unassigned (eraser)
+      noteSwitch();
       selectDistrict((selDistrict + (e.key === "]" ? 1 : n - 1)) % n);
     }
     else if (e.key === " " && !spaceDown) { e.preventDefault(); spaceDown = true; applyDrawStyle(); $("brush-cursor").hidden = true; }
@@ -4524,11 +5185,11 @@ function standings(assign: ArrayLike<number>, seats: number): Standing[] {
     if (!mine) mineBy.set(key, (mine = gerryKey(ctx, assign, seats, e.target!, e.margin ?? 0, tidyWeights())));
     const site = siteKey(i);
     const party = e.target === "rep" ? "R" : "D";
-    const fmt = (x: number) => ((e.margin ?? 0) !== 0 ? x.toFixed(2) : String(x));
-    // shown: what is ranked -- the seat score outside "Any" (95% seats past the setting's line + 5% won today), with the seats past the line beside it
+    const mg = e.margin ?? 0, fmt = (x: number) => (mg < 0 ? x.toFixed(2) : String(x));
+    // shown: what is ranked first -- In reach's seat score, with the seats past the line beside it; else the seats won by the margin
     const ms = mine.wins, ss = site.wins;
-    const unit = (e.margin ?? 0) !== 0 ? `${party} seat score` : `${party} seats`;
-    const past = (e.margin ?? 0) !== 0
+    const unit = mg < 0 ? `${party} seat score` : mg > 0 ? `${party} seats won by ${Math.round(mg * 200)}+` : `${party} seats`;
+    const past = mg < 0
       ? ` (seats past the line ${mine.expected.toFixed(2)} vs ${site.expected.toFixed(2)})` : "";
     const short: string[] = [];
     if (mine.maxDev > tol + 1e-9) short.push(`population ${(mine.maxDev * 100).toFixed(1)}% off (limit ${pctTol(tol)})`);
@@ -4554,17 +5215,7 @@ function standings(assign: ArrayLike<number>, seats: number): Standing[] {
     } else if (gap <= 1 + 1e-6) {
       status = "close"; detail = `${fmt(gap)} short on the ${unit} (${fmt(ms)} vs ${fmt(ss)})${past}`; closeness = gap;
     } else { status = "behind"; detail = `${fmt(gap)} short on the ${unit} (${fmt(ms)} vs ${fmt(ss)})${past}`; closeness = gap; }
-    if ((e.margin ?? 0) > 0 && status !== "unqualified") {
-      // the old count: districts actually over the line, against every map shown for this setting (the "most over
-      // the line" alternative is the site's best by that count)
-      let top = 0;
-      o.meta.plans.forEach((x, j) => {
-        if (x.kind === "gerrymander" && x.target === e.target && x.margin === e.margin && x.county === e.county &&
-          Math.abs((x.pp_floor ?? 0) - (e.pp_floor ?? 0)) < 1e-9) top = Math.max(top, siteKey(j).winsCount);
-      });
-      if (mine.winsCount > top) detail += ` · ${mine.winsCount} districts over the line, more than any map shown (${top})`;
-    }
-        out.push({ i, e, mine, site, status, detail, closeness, near });
+    out.push({ i, e, mine, site, status, detail, closeness, near });
   });
   return out;
 }
@@ -4621,7 +5272,7 @@ function tieRows(lv: number, seats: number, county: boolean, k: { pp: number; cr
     nums: k.map((x) => x.safety ?? 0), better: 1, hint: "Margin ÷ (margin + 10 points), averaged over seats won" });
   if (withSafety && margin !== 0) {
     const n = Math.round(Math.abs(margin) * 200), top = (n / (n + 10)).toFixed(2);
-    rows.push({ label: margin < 0 ? "Getting seats to a tie (avg of all districts)" : `Getting seats to +${n} (avg of all districts)`, level: lv + 1, weight: wt(w.safety),
+    rows.push({ label: margin < 0 ? "Safety up to a tie (avg of all districts)" : `Safety up to +${n} (avg of all districts)`, level: lv + 1, weight: wt(w.safety),
       cells: k.map((x) => (x.between ?? 0).toFixed(2)), nums: k.map((x) => x.between ?? 0), better: 1,
       hint: margin < 0 ? `From 0 for a ${n}-point loss to ${top} at a tie or better` : `From 0 for a tie or a loss to ${top} at +${n} or better` },
     { label: margin < 0 ? "Cushion of seats won (avg)" : `Cushion past +${n} (avg of those seats)`, level: lv + 1, weight: wt(Number((w.safety * CUSHION).toPrecision(3))),
@@ -4658,18 +5309,19 @@ function evalGerry(target: "dem" | "rep", margin: number, mine: ArrayLike<number
     return Array.from({ length: seats }, (_, d) => (target === "dem" ? r.share[d + 1] : 1 - r.share[d + 1])); });
   const sum = (f: (t: number) => number) => sh.map((v) => v.reduce((a, t) => a + f(t), 0));
   const won = sum((t) => (t > 0.5 ? 1 : 0));
-  const [tie, tiePts] = tieRows(margin === 0 ? 0 : 1, seats, useCounty, keys.map((k) => ({ pp: k.ppMean, crossings: k.crossings, safety: k.safety, between: k.between, cushion: k.cushion })), true, margin);
+  const [tie, tiePts] = tieRows(margin >= 0 ? 0 : 1, seats, useCounty, keys.map((k) => ({ pp: k.ppMean, crossings: k.crossings, safety: k.safety, between: k.between, cushion: k.cushion })), true, margin);
   const n2 = (v: number[]) => v.map((x) => x.toFixed(2));
   let rows: EvalRow[];
   if (margin === 0) {
     rows = [{ label: `${party} seats won`, weight: "ranked first", cells: won.map(String), nums: won, better: 1 }, ...tie];
+  } else if (margin > 0) { // seats past the line, then seats won, then the tie-breaker (user, 2026-12-28)
+    const past = keys.map((k) => k.winsCount);
+    rows = [{ label: `${party} seats won by ${Math.round(margin * 200)}+ points`, weight: "ranked first", cells: past.map(String), nums: past, better: 1 },
+      { label: `${party} seats won`, weight: "ranked second", cells: won.map(String), nums: won, better: 1 }, ...tie];
   } else {
-    const pts = Math.round(margin * 200), parts: EvalRow[] = [];
     const ex = sum((t) => winChance(t, margin));
-    parts.push(margin < 0 ? { label: "Expected seats in a 10-point better year", level: 1, weight: wt(0.95), cells: n2(ex), nums: ex, better: 1 }
-      : { label: `Seats won by ${pts}+ points (expected)`, level: 1, weight: wt(0.95), cells: n2(ex), nums: ex, better: 1,
-        hint: "Districts right at the margin count partly" },
-    { label: `${party} seats won`, level: 1, weight: wt(0.05), cells: won.map(String), nums: won, better: 1 });
+    const parts: EvalRow[] = [{ label: "Expected seats with a 10-point swing", level: 1, weight: wt(0.95), cells: n2(ex), nums: ex, better: 1 },
+      { label: `${party} seats won`, level: 1, weight: wt(0.05), cells: won.map(String), nums: won, better: 1 }];
     const total = keys.map((k, j) => k.wins - k.value + tiePts[j]);
     rows = [{ label: "Seat score", weight: "sum below", cells: total.map((x) => x.toFixed(3)), nums: total, better: 1 },
       ...parts, ...tie];
@@ -4756,21 +5408,21 @@ function evalFair(base: string, mine: ArrayLike<number>, seats: number): EvalRes
   const add = (label: string, weight: string, v: number[], d: number, better: 1 | -1, hint?: string) =>
     parts.push({ label, level: 1, weight, cells: v.map((x) => num(x, d)), nums: v, better, hint });
   if (base === "proportional")
-    add("Seats off the proportional number", wt(-1), k.map((x) => x.gap!), 3, -1, "Averaged over statewide swings");
+    add("Seats away from proportional", wt(-1), k.map((x) => x.gap!), 3, -1, "Averaged over statewide swings");
   if (base === "competitive") {
     add("Close districts", wt(1), k.map((x) => x.comp!.band), 2, 1, "1 at 50%, falling to ½ at 45% or 55%");
     const out = k.map((x) => x.comp!.out);
-    if (out.some(Number.isFinite)) parts.push({ label: "Closest other district: points from 45–55%", level: 1, weight: `${COMPETITIVE_NEAR} at 0 → 0 at 50`,
+    if (out.some(Number.isFinite)) parts.push({ label: "Next closest district: points from 45–55%", level: 1, weight: `${COMPETITIVE_NEAR} at 0 → 0 at 50`,
       cells: out.map((x) => (Number.isFinite(x) ? (x * 100).toFixed(1) : "—")), nums: out.map((x) => (Number.isFinite(x) ? x : 0)), better: -1 });
-    if (meta.symmetric?.seat_target != null) add("Seats off the symmetric map's count", wt(-COMPETITIVE_SEAT_WEIGHT), k.map((x) => x.comp!.seatOff), 2, -1,
+    if (meta.symmetric?.seat_target != null) add("Seats away from the symmetric target", wt(-COMPETITIVE_SEAT_WEIGHT), k.map((x) => x.comp!.seatOff), 2, -1,
       undefined);
   }
   if (base === "symmetric") {
     const t = meta.symmetric!;
-    add("District vote shares off the symmetric map's", wt(-t.weight), k.map((x) => x.sym!.shape), 4, -1,
+    add("District vote shares, distance from the symmetric target", wt(-t.weight), k.map((x) => x.sym!.shape), 4, -1,
       "Districts sorted by vote share and compared in order");
-    if ((t.seat_weight ?? 0) > 0) add("Seats off its count, over vote swings", wt(-t.seat_weight!), k.map((x) => x.sym!.seatOff), 2, -1);
-    if ((t.now_weight ?? 0) > 0) add("Seats off its count, 2024 result", wt(-t.now_weight!), k.map((x) => x.sym!.nowOff), 2, -1);
+    if ((t.seat_weight ?? 0) > 0) add("Seats away from the target, averaged over swings", wt(-t.seat_weight!), k.map((x) => x.sym!.seatOff), 2, -1);
+    if ((t.now_weight ?? 0) > 0) add("Seats away from the target, 2024 result", wt(-t.now_weight!), k.map((x) => x.sym!.nowOff), 2, -1);
   }
   if (base === "minority") {
     const tg = k[0].targets!;
@@ -4835,11 +5487,12 @@ function updateEvalButton(whole: boolean) {
   const b = $<HTMLButtonElement>("draw-eval");
   b.hidden = drawing || planMode[view] !== "mine";
   b.disabled = !whole || !optimized;
-  b.title = view === CUSTOM && !optimized ? "No maps of this size to compare with" : !optimized ? "No optimized maps for this chamber yet" : !whole ? "Assign every precinct to evaluate" : "";
+  b.title = evalTitle(whole);
 }
+const evalTitle = (whole: boolean) => (view === CUSTOM && !optimized ? "No maps of this size to compare with" : !optimized ? "No maps for this chamber to compare with yet" : !whole ? "Assign every precinct to evaluate" : "");
 
 function wireEval() {
-  $("draw-eval").addEventListener("click", openEval);
+  for (const id of ["draw-eval", "edit-eval"]) $(id).addEventListener("click", openEval);
   $("eval-close").addEventListener("click", () => { $("eval-dialog").hidden = true; });
   $("eval-dialog").addEventListener("click", (ev) => { if (ev.target === ev.currentTarget) $("eval-dialog").hidden = true; });
   $<HTMLSelectElement>("eval-option").addEventListener("change", (ev) => { evalSel.option = (ev.target as HTMLSelectElement).value; renderEval(); });
@@ -4934,11 +5587,11 @@ function toggleOptimize(random = false) {
       (have.size > 1 || !have.has(0) ? `; ${(100 * moved / totalPop).toFixed(1)}% of residents in a different district` : "");
   };
   const fmtW = (x: number) => (Number.isInteger(x) ? String(x) : x.toFixed(2));
-  const latest: { score: number; wins: number; steps: number; phase: string }[] = Array.from({ length: nW }, () => ({ score: -Infinity, wins: 0, steps: 0, phase: "" }));
-  const results: { assign: Int32Array; feasible: boolean; steps: number; note: string; past?: number; climbFailed?: { reached: number; wins: number } }[] = [];
+  const latest: { score: number; pp: number }[] = Array.from({ length: nW }, () => ({ score: -Infinity, pp: 0 }));
+  const results: { assign: Int32Array; feasible: boolean; steps: number; note: string; past?: number }[] = [];
   const snapshots: ({ assign: Int32Array; feasible: boolean; steps: number } | null)[] = Array.from({ length: nW }, () => null);
   const errors: string[] = [];
-  let finished = 0, lastPreview = 0, stopped = false;
+  let finished = 0, lastPreview = 0, stopped = false, stage = 0;
   const finalize = () => {
     stopOptimizing = null;
     if (stopped) {
@@ -4949,11 +5602,11 @@ function toggleOptimize(random = false) {
       const top = latest.reduce((bi, x, j) => (snapshots[j] && x.score > latest[bi].score ? j : bi), 0);
       const pick = ok[0]?.r.assign ?? snapshots[top]?.assign;
       finishOptimizing(pick ? outward(pick) : null);
-      if (!pick) { $("opt-status").textContent = "Stopped before any result."; return; }
+      if (!pick) { $("opt-status").textContent = "Stopped. No map found yet."; return; }
       const k = keyOf(pick);
       $("opt-status").textContent = `Stopped: ${fmtW(k.expected)} ${party} seats${by}; compactness ${ppText(k.ppMean)}` +
-        (ok.length ? "." : k.maxDev > tol + 1e-9 ? `; population not yet balanced (up to ${(k.maxDev * 100).toFixed(1)}% off).`
-          : ppFloor && k.ppMean < ppFloor ? "; below the compactness level." : ".") + " Undo to go back.";
+        (ok.length ? "." : k.maxDev > tol + 1e-9 ? `; population up to ${(k.maxDev * 100).toFixed(1)}% off.`
+          : ppFloor && k.ppMean < ppFloor ? ` (below ${floorPercent(ppFloor)}%).` : ".");
       return;
     }
     const ranked = results.filter((r) => r.feasible).map((r) => ({ r, k: keyOf(r.assign) }))
@@ -4962,25 +5615,25 @@ function toggleOptimize(random = false) {
       // the limits weren't all met: the best it got is kept, whatever it misses, never the drawing as it was (user, 2026-12-26)
       const got: { assign: ArrayLike<number>; past?: number }[] = results.length ? results : snapshots.filter((s) => s !== null);
       const top = got.map((r) => ({ r, k: keyOf(r.assign) }))
-        .sort((x, y) => (x.r.past ?? 0) - (y.r.past ?? 0) || Math.max(x.k.maxDev, tol + 1e-9) - Math.max(y.k.maxDev, tol + 1e-9) || better(x.k, y.k))[0];
+        .sort((x, y) => (x.r.past ?? 0) - (y.r.past ?? 0) || Math.max(x.k.maxDev, tol + 1e-9) - Math.max(y.k.maxDev, tol + 1e-9) || Math.min(y.k.ppMean, ppFloor) - Math.min(x.k.ppMean, ppFloor) || better(x.k, y.k))[0]; // (then the closest to the compactness level)
       finishOptimizing(top ? outward(top.r.assign) : null);
       if (!top) { $("opt-status").textContent = `Could not optimize: ${errors[0] ?? "no result"}.`; return; }
       const miss: string[] = [];
       if (top.k.maxDev > tol + 1e-9) {
         const big = p.pop.reduce((t, x) => Math.max(t, x), 0);
-        miss.push(`population is up to ${(top.k.maxDev * 100).toFixed(1)}% off (limit ${pctTol(tol)})` +
-          (big > (totalPop / (reps || K)) * ((mem ? Math.max(...mem) : 1) + tol) ? `; one ${p.unit_label ?? "precinct"} has ${int(big)} people, more than a district may have` : ""));
+        miss.push(`Unable to balance population within ${pctTol(tol)}: closest found is ${(top.k.maxDev * 100).toFixed(1)}% off` +
+          (big > (totalPop / (reps || K)) * ((mem ? Math.max(...mem) : 1) + tol) ? `. One ${p.unit_label ?? "precinct"} has ${int(big)} people, more than a district may have` : ""));
       }
-      if (top.k.ppMean + 1e-9 < ppFloor) miss.push(`compactness is ${floorPercent(top.k.ppMean)}% (level ≥ ${floorPercent(ppFloor)}%)`);
-      if (results.some((r) => r.note.startsWith("keep:")) && !miss.length) miss.push("it has fewer protected seats than your drawing");
-      $("opt-status").textContent = `The closest it got${miss.length ? `: ${miss.join("; ")}` : ""}. Undo to go back.`;
+      if (top.k.ppMean + 1e-9 < ppFloor) miss.push(`Unable to reach ${floorPercent(ppFloor)}% compactness: highest compactness found is ${floorPercent(top.k.ppMean)}%`);
+      if (results.some((r) => r.note.startsWith("keep:")) && !miss.length) miss.push("Unable to keep every protected seat");
+      $("opt-status").textContent = miss.length ? miss.join(". ") : "Unable to meet every limit";
       return;
     }
     const b = ranked[0];
     const report = summary(optOriginal ?? dr.assign, b.r.assign); // (before finishOptimizing, which clears optOriginal)
     finishOptimizing(outward(b.r.assign));
-    if (random) { $("opt-status").textContent = `Random map with ${sizeText(K, reps)}, all within ${pctTol(tol)}. Undo to go back.`; return; }
-    $("opt-status").textContent = `Done: ${report}. Undo to go back.`;
+    if (random) { $("opt-status").textContent = `Random map with ${sizeText(K, reps)}, all within ${pctTol(tol)}.`; return; }
+    $("opt-status").textContent = `Done: ${report}.`;
   };
   optWorkers = [];
   for (let wi = 0; wi < nW; wi++) {
@@ -4989,14 +5642,17 @@ function toggleOptimize(random = false) {
       const m = e.data;
       if (!optWorkers) return;
       if (m.type === "progress") {
-        latest[wi] = { score: m.score, wins: m.wins, steps: m.steps, phase: m.phase };
+        latest[wi] = { score: m.phase === "prepared" ? -Infinity : m.score, pp: m.pp ?? 0 };
         if (m.assign) snapshots[wi] = { assign: m.assign, feasible: m.feasible, steps: m.steps };
         const top = latest.reduce((bi, x, j) => (x.score > latest[bi].score ? j : bi), 0);
         const now = performance.now();
         if (m.assign && top === wi && now - lastPreview > 400) { lastPreview = now; previewPlan(outward(m.assign)); }
-        const phase = m.phase === "prepared" ? "Optimizing" : m.phase === "tidy" ? "Polishing" : m.phase === "polish" ? "Filling bays and trimming arms" : m.phase === "balance" ? "Balancing population" : m.phase === "climb" ? `Raising compactness to ${floorPercent(ppFloor)}% (now ${floorPercent(m.score + 2000)}%)` : "Optimizing seats";
-        $("opt-status").textContent = `${phase}…` +
-          (unbiased ? "" : ` ${party} seats so far: ${fmtW(latest[top].wins)}${by}.`);
+        // the stage of the search furthest along (they move on at different times)
+        stage = Math.max(stage, { balance: 1, shape: 2, score: 3 }[m.phase] ?? 0);
+        const steps = unbiased ? 2 : 3, pp = latest[top].pp;
+        if (stage && !random) $("opt-status").textContent = `Step ${stage} of ${steps}: ` + (stage === 1 ? "balancing population…"
+          : `${stage === 2 ? "cleaning up shapes" : `improving the ${party} ${EVAL_MARGINS.find(([x]) => x === margin)?.[1] ?? ""} score`}…` +
+            (pp ? ` ${ppText(pp)}${optimized ? " compact" : " compactness"} so far.` : ""));
       } else {
         if (m.type === "done") results.push(m); else errors.push(m.message);
         w.terminate();
@@ -5023,6 +5679,7 @@ function wireDrawMap() {
   map.on("contextmenu", (e) => {
     if (!drawing) return;
     e.preventDefault();
+    noteSwitch();
     pickDistrictAt(e.point.x, e.point.y);
   });
   map.getCanvas().addEventListener("contextmenu", (ev) => { if (drawing) ev.preventDefault(); });

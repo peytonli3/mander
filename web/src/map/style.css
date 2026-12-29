@@ -1,3 +1,9 @@
+/* Archivo on this page (user, 2026-12-29), a little smaller, since it is wide (SIL Open Font License) */
+@font-face { font-family: "Maps"; font-style: normal; font-weight: 100 900; font-display: swap; ascent-override: 95%; descent-override: 26%; line-gap-override: 0%;
+  src: url("@fontsource-variable/archivo/files/archivo-latin-wght-normal.woff2") format("woff2-variations"); }
+@font-face { font-family: "Maps"; font-style: italic; font-weight: 100 900; font-display: swap; ascent-override: 95%; descent-override: 26%; line-gap-override: 0%;
+  src: url("@fontsource-variable/archivo/files/archivo-latin-wght-italic.woff2") format("woff2-variations"); }
+:root { --head: "Maps", "Trebuchet MS", sans-serif; --body: "Maps", "Trebuchet MS", sans-serif; }
 :root {
   --ink: #1f1f1f;
   --ink-2: #555;
@@ -8,7 +14,7 @@
   --bar: #a9a9a9;
   --axis: #c4c4c4;
   --accent: #e76624;
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-family: var(--body);
   font-size: 14px;
   color: var(--ink);
 }
@@ -84,7 +90,7 @@ input[type="range"] { width: 100%; accent-color: var(--ink); }
 .seat-row { padding: 6px 8px; margin: 0 -8px; border-radius: 6px; }
 .seat-row.current { background: var(--surface-2); }
 .seat-head { display: flex; justify-content: space-between; margin-bottom: 5px; }
-.seat-nums { font-variant-numeric: tabular-nums; }
+.seat-nums { }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin: 0 2px 0 6px; }
 .seat-bar { position: relative; display: flex; gap: 2px; height: 10px; }
 .seat-bar span:first-child { border-radius: 4px 0 0 4px; }
@@ -93,7 +99,7 @@ input[type="range"] { width: 100%; accent-color: var(--ink); }
 .seat-bar .majority { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--ink); }
 
 .legend-bar { height: 12px; border-radius: 3px; }
-.legend-ticks { position: relative; height: 16px; font-size: 11px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.legend-ticks { position: relative; height: 16px; font-size: 11px; color: var(--ink-2); }
 .legend-ticks span { position: absolute; top: 2px; transform: translateX(-50%); }
 .legend-ticks span:first-child { transform: none; }
 .legend-ticks span:last-child { transform: translateX(-100%); }
@@ -103,23 +109,23 @@ input[type="range"] { width: 100%; accent-color: var(--ink); }
 #optimized-box { margin-bottom: 12px; }
 .opt-kinds button { flex: 1 1 45%; font-size: 13px; padding: 6px; }
 .seg.small { margin-top: 8px; }
-.seg.small button { font-size: 12.5px; padding: 5px 6px; }
+.seg.small button { font-size: 12px; padding: 5px 6px; }
 #gerry-controls { margin-top: 12px; }
 #gerry-controls .sub-h { margin: 12px 0 4px; }
 #margin-buttons button { flex: 1 1 auto; white-space: nowrap; }
 #seat-hero { margin: 2px 0 12px; }
 #gerry-hero { display: flex; align-items: baseline; gap: 8px; margin: 2px 0 14px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
 #gerry-hero[hidden] { display: none; }
-.gs-lbl { flex: 1; font-size: 13.5px; font-weight: 600; white-space: nowrap; }
+.gs-lbl { flex: 1; font-size: 13px; font-weight: 600; white-space: nowrap; }
 .gs-ref { font-size: 12px; color: var(--ink-2); }
-.gs-num { font-size: 34px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; white-space: nowrap; }
+.gs-num { font-size: 34px; font-weight: 600; line-height: 1; letter-spacing: -0.02em; white-space: nowrap; }
 .gs-of { font-size: 11px; color: var(--ink-3); margin-left: -4px; white-space: nowrap; line-height: 1.25; }
 .gs-few { align-self: center; line-height: 1.15; }
 .gs-ref .gs-num { font-size: 12px; letter-spacing: 0; }
 .hero-row { display: flex; align-items: flex-end; justify-content: space-between; }
 .hero { display: flex; flex-direction: column; line-height: 1; }
 .hero.rep { align-items: flex-end; }
-.hero-num { font-size: 44px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+.hero-num { font-size: 44px; font-weight: 600; letter-spacing: -0.02em; }
 .hero-lbl { font-size: 12px; color: var(--ink-2); margin-top: 4px; }
 .hero-mid { font-size: 12px; color: var(--ink-3); padding-bottom: 18px; }
 .hero-bar { margin-top: 8px; height: 12px; }
@@ -137,21 +143,21 @@ input[type="range"] { width: 100%; accent-color: var(--ink); }
 .hist-head .muted { white-space: nowrap; }
 .hist-head[hidden], #hist[hidden] { display: none; }
 #hist svg { display: block; overflow: visible; }
-#hist svg text { font-size: 10px; fill: var(--ink-2); font-variant-numeric: tabular-nums; }
+#hist svg text { font-size: 11px; fill: var(--ink-2); }
 #hist svg text.mark-label { fill: var(--ink); font-weight: 600; }
 #hist rect.hit:hover { fill: rgba(0, 0, 0, 0.04); }
 #ensemble-controls { margin-top: 10px; }
-table.placement { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+table.placement { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 12px; }
 table.placement th, table.placement td { padding: 3px 4px; text-align: right; }
 table.placement th:first-child { text-align: left; }
 table.placement thead th { font-weight: 500; color: var(--ink-2); border-bottom: 1px solid var(--line); }
 table.placement tbody th { font-weight: 500; text-align: left; }
 table.placement tbody tr { border-bottom: 1px solid var(--surface-2); }
 table.placement td { vertical-align: top; white-space: nowrap; }
-table.placement .pctile { display: block; font-size: 10.5px; color: var(--ink-3); }
+table.placement .pctile { display: block; font-size: 11px; color: var(--ink-3); }
 table.placement thead th { vertical-align: bottom; }
 
-footer { border-top: 1px solid var(--line); padding-top: 12px; font-size: 11.5px; color: var(--ink-2); line-height: 1.45; }
+footer { border-top: 1px solid var(--line); padding-top: 12px; font-size: 12px; color: var(--ink-2); line-height: 1.45; }
 footer p { margin: 0 0 6px; }
 footer a { color: inherit; }
 
@@ -169,14 +175,14 @@ footer a { color: inherit; }
 }
 .tt-title { font-weight: 600; margin-bottom: 6px; }
 .tt-votes { display: grid; grid-template-columns: 8px auto auto auto; gap: 3px 10px; align-items: center;
-  font-variant-numeric: tabular-nums; }
+  }
 .tt-votes > span:nth-child(4n + 3), .tt-votes > span:nth-child(4n + 4) { text-align: right; }
 .tt-votes .dot { margin: 0; }
 .tt-votes .lead { font-weight: 600; }
 .tt-note { font-size: 11px; margin: 3px 0 6px; }
 .statewide { margin: 0 0 10px; }
 .statewide-h { font-size: 12px; color: var(--ink-2); margin-bottom: 3px; }
-.tt-grid { display: grid; grid-template-columns: 1fr auto; gap: 3px 16px; font-variant-numeric: tabular-nums; }
+.tt-grid { display: grid; grid-template-columns: 1fr auto; gap: 3px 16px; }
 .tt-votes + .tt-grid, .tt-grid + .tt-grid { margin-top: 8px; }
 .tt-grid > span:nth-child(even) { text-align: right; }
 .tt-grid > span:nth-child(odd) { color: var(--ink-2); }
@@ -202,7 +208,7 @@ footer a { color: inherit; }
 #map-actions button:disabled { color: var(--ink-3); cursor: default; }
 #edit-head { position: sticky; top: -16px; z-index: 3; margin: 0 -18px 12px; padding: 12px 18px 8px; background: var(--surface); border-bottom: 1px solid var(--line); }
 #edit-head h2 { margin-top: 0; }
-#edit-line { margin: 8px 0 0; font-variant-numeric: tabular-nums; }
+#edit-line { margin: 8px 0 0; }
 #edit-line .warn, #plan-note .warn { color: #b3261e; font-weight: 600; }
 #edit-line [data-piece] { cursor: pointer; text-decoration: underline dotted; }
 #edit-name { overflow-wrap: anywhere; }
@@ -213,7 +219,7 @@ footer a { color: inherit; }
 .check { display: flex; gap: 6px; align-items: center; margin: 6px 0 2px; color: var(--ink-2); }
 #brush { width: 100%; margin-top: 8px; }
 .draw-actions button:disabled { color: var(--ink-3); cursor: default; }
-#draw-table table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 13px; }
+#draw-table table { width: 100%; border-collapse: collapse; font-size: 13px; }
 #draw-table th { text-align: right; font-weight: 500; color: var(--ink-2); padding: 2px 2px; }
 #draw-table th:first-child, #draw-table td:first-child { text-align: left; }
 #draw-table td { text-align: right; padding: 3px 2px; border-top: 1px solid var(--surface-2); }
@@ -238,7 +244,7 @@ footer a { color: inherit; }
   font: inherit; line-height: 1.4; cursor: pointer; }
 .alt-step button:disabled { color: var(--ink-3); cursor: default; }
 #draw-chip { position: fixed; z-index: 4; background: rgba(255,255,255,.95); border: 1px solid #ccc; border-radius: 8px;
-  padding: 6px 10px; box-shadow: 0 1px 4px rgba(0,0,0,.15); font-size: 13px; font-variant-numeric: tabular-nums;
+  padding: 6px 10px; box-shadow: 0 1px 4px rgba(0,0,0,.15); font-size: 13px;
   display: flex; gap: 10px; align-items: center; pointer-events: none; }
 #draw-chip .sw { display: inline-block; width: 14px; height: 14px; border-radius: 3px; vertical-align: -2px; margin-right: 4px; }
 #draw-chip b { font-weight: 600; }
@@ -261,7 +267,14 @@ footer a { color: inherit; }
 .notice-box ul { padding-left: 18px; margin: 8px 0 14px; }
 .notice-box li { margin: 4px 0; }
 .notice-box li button { border: 0; background: none; color: #1a5fb4; text-decoration: underline; cursor: pointer; font: inherit; padding: 0; text-align: left; }
-#notice-close { float: right; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface-2); cursor: pointer; font: inherit; }
+.notice-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.notice-foot button { padding: 7px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); cursor: pointer; font: inherit; }
+.notice-foot button:hover { background: var(--surface-2); }
+.notice-foot button.primary { background: #14233f; border-color: #14233f; color: #fff; font-weight: 600; }
+.notice-foot button.danger { background: #b3261e; border-color: #b3261e; color: #fff; font-weight: 600; }
+.notice-foot > span { display: flex; flex-wrap: wrap; gap: 8px; }
+.notice-foot > span:empty { display: none; }
+#notice-left { margin-right: auto; }
 .mymaps-save { display: flex; gap: 6px; }
 .mymaps-save input { flex: 1; min-width: 0; font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; }
 .mymaps-save button { font: inherit; padding: 6px 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-2); cursor: pointer; }
@@ -304,7 +317,7 @@ footer a { color: inherit; }
 .mh-mid { width: 1px; align-self: stretch; background: var(--ink-2); opacity: 0.5; }
 .do { margin: 10px 0 4px; }
 .do svg { display: block; }
-.do text { font-size: 10px; fill: var(--ink-2); font-variant-numeric: tabular-nums; }
+.do text { font-size: 11px; fill: var(--ink-2); }
 .mh-axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--ink-2); margin-top: 3px; }
 
 /* floating box over the map, top right (left of the zoom buttons): uniform swing and the statewide / national vote */
@@ -327,7 +340,7 @@ footer a { color: inherit; }
 #float-body #swing-label { white-space: nowrap; }
 #hist svg text.mark-label.legend { font-weight: 400; fill: var(--ink-2); }
 
-.tt-sub { grid-column: 1 / -1; margin-top: 4px; color: var(--ink-3); font-size: 11.5px; }
+.tt-sub { grid-column: 1 / -1; margin-top: 4px; color: var(--ink-3); font-size: 12px; }
 /* national "Closest races" list */
 .close-races { margin-top: 14px; }
 .close-races h3 { font-size: 13px; margin: 0 0 4px; display: flex; align-items: center; gap: 4px; }
@@ -335,9 +348,9 @@ footer a { color: inherit; }
 .close-row { display: flex; justify-content: space-between; width: 100%; border: 0; border-bottom: 1px solid #fff;
   padding: 4px 8px; font: inherit; font-size: 13px; color: #1f1f1f; cursor: pointer; text-align: left; }
 .close-row:hover { outline: 2px solid #1f1f1f; outline-offset: -2px; }
-.tip-tag { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; background: #1f1f1f;
+.tip-tag { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; background: #1f1f1f;
   color: #fff; border-radius: 3px; padding: 0 4px; margin-left: 4px; }
-.close-divider { font-size: 12px; font-weight: 700; text-align: center; padding: 5px 0; border-top: 2px solid #1f1f1f;
+.close-divider { font-size: 12px; font-weight: 600; text-align: center; padding: 5px 0; border-top: 2px solid #1f1f1f;
   border-bottom: 2px solid #1f1f1f; margin: 2px 0; }
 
 /* State view: every district of the map shown (user, 2026-12-13) */
@@ -375,7 +388,7 @@ footer a { color: inherit; }
 .eval-pick { display: flex; gap: 8px; margin-bottom: 8px; }
 .eval-pick select { font: inherit; padding: 4px 6px; flex: 1; min-width: 0; }
 #draw-eval { width: 100%; }
-.eval-table { width: 100%; border-collapse: collapse; margin-top: 6px; font-variant-numeric: tabular-nums; }
+.eval-table { width: 100%; border-collapse: collapse; margin-top: 6px; }
 .eval-table th, .eval-table td { padding: 4px 6px; border-bottom: 1px solid var(--line); text-align: right; }
 .eval-table th:first-child, .eval-table td:first-child { text-align: left; }
 .eval-table td[title] { text-decoration: underline dotted; cursor: help; }
@@ -383,18 +396,18 @@ footer a { color: inherit; }
 #draw-eval:disabled { opacity: 0.5; cursor: default; }
 .eval-table tr.eval-l1 td:first-child { padding-left: 1.2em; }
 .eval-table tr.eval-l2 td:first-child { padding-left: 2.4em; }
-.eval-table tr.eval-l1 td, .eval-table tr.eval-l2 td { color: #555; font-size: 0.93em; }
+.eval-table tr.eval-l1 td, .eval-table tr.eval-l2 td { color: #555; font-size: 12px; }
 .eval-table td { white-space: nowrap; }
 .eval-table td:first-child, .eval-table td.eval-w { white-space: normal; }
-.eval-table .eval-w { color: #888; font-size: 0.85em; text-align: left; min-width: 9em; }
+.eval-table .eval-w { color: #888; font-size: 11px; text-align: left; min-width: 9em; }
 .swing-pair { display: grid; grid-template-columns: auto 1fr; gap: 4px 6px; margin-top: 6px; }
-.swing-pair label { display: contents; font-size: 0.9em; }
+.swing-pair label { display: contents; font-size: 12px; }
 .swing-pair select { font: inherit; min-width: 0; }
 .swing-pair[hidden] { display: none; }
 
 /* custom maps and national maps (user, 2026-12-25) */
 .custom-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.custom-grid label { font-size: 12.5px; color: var(--ink-2); display: flex; flex-direction: column; gap: 3px; justify-content: flex-end; }
+.custom-grid label { font-size: 12px; color: var(--ink-2); display: flex; flex-direction: column; gap: 3px; justify-content: flex-end; }
 .custom-grid input { font: inherit; font-size: 14px; color: var(--ink); padding: 5px 7px; border: 1px solid var(--line); border-radius: 6px; width: 100%; box-sizing: border-box; background: var(--surface); }
 .custom-grid label[hidden] { display: none; }
 .district-list.reps { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
@@ -429,3 +442,77 @@ footer a { color: inherit; }
 /* phones: links in black (user, 2026-12-27) */
 @media (max-width: 760px) { #brand .go, #panel .back, #panel a, footer a { color: var(--ink); } }
 @media (max-width: 760px) { #edit-head { position: static; } } /* (user, 2026-12-27: it covered what is below) */
+
+/* fonts and a navy strip with the site's name (user, 2026-12-29) */
+h1, h2, #brand, #float-toggle { font-family: var(--head); }
+#brand { background: #14233f; border-bottom-color: #14233f; }
+#brand, #brand a, #brand .go, #brand .go > :hover, #brand .go button { color: #fff; }
+@media (max-width: 760px) { #brand .go { color: #fff; } }
+#brand { align-items: baseline; }
+#brand .go { align-items: baseline; }
+select, input, .maplibregl-map { font-family: var(--body); }
+b, strong, th, h2, h3, h4 { font-weight: 600; }
+/* (big text stays bold) */
+h1 { font-weight: 700; }
+table, .seat-nums, .close-row, #opt-status, input[type="number"] { font-variant-numeric: tabular-nums; } /* (digits of one width only where they line up or count; user, 2026-12-29) */
+/* small text is 11, 12 or 13px, whole pixels only (user, 2026-12-29: in-between sizes looked uneven) */
+/* the grade and seat numbers keep the original font (user, 2026-12-29) */
+.hero-num, .gs-num { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-weight: 700; }
+#app, .modal-backdrop { word-spacing: 0.05em; } /* (Archivo's spaces are narrow in small text) */
+
+/* Explore and Draw, and sections that open and close (user, 2026-12-29) */
+#mode-tabs { margin-top: 12px; gap: 0; }
+#mode-tabs[hidden] { display: none; }
+#mode-tabs button { flex: 1 1 0; border-radius: 0; font-weight: 600; padding: 8px; }
+#mode-tabs button:first-child { border-radius: 6px 0 0 6px; }
+#mode-tabs button:last-child { border-radius: 0 6px 6px 0; border-left: 0; }
+#mode-tabs button[aria-selected="true"] { background: #14233f; border-color: #14233f; color: #fff; }
+.fold.shut > :not(.fold-h) { display: none !important; }
+.fold-h { align-items: center; justify-content: flex-start; cursor: pointer; }
+.fold-h:hover { color: var(--ink); }
+.fold.shut > .fold-h { margin-bottom: 0; }
+.fold-b { padding: 2px 0; border: 0; background: none; font: inherit; color: inherit; text-transform: inherit; letter-spacing: inherit; cursor: pointer; }
+.fold-h::after { content: "▾"; font-size: 14px; margin-left: auto; }
+.fold.shut > .fold-h::after { content: "▸"; }
+.fold-h > .info { margin-left: 6px; }
+#draw-section { padding-top: 0; }
+#draw-section #edit-head { margin-bottom: 0; }
+#edit-actions button { flex: 1 1 auto; white-space: nowrap; }
+#draw-section > .fold { padding: 12px 0; border-bottom: 1px solid var(--line); }
+#draw-section .inner { margin-top: 10px; }
+#draw-section .inner > .fold-h { text-transform: none; letter-spacing: 0; font-size: 13px; }
+#custom-box { margin-bottom: 0; }
+.start-from { display: flex; align-items: center; gap: 8px; color: var(--ink-2); font-size: 13px; }
+.start-from select { flex: 1; min-width: 0; font: inherit; color: var(--ink); padding: 5px 6px; }
+#edit-actions button:disabled { color: var(--ink-3); cursor: default; }
+#edit-actions [hidden] { display: none; }
+.notice-box .planline + .mymaps-save { margin-top: 10px; }
+@media (max-width: 760px) { #opt-kinds button { font-size: 12px; padding-left: 3px; padding-right: 3px; } } /* (both gerrymander names on one line) */
+
+/* The 2026 results by district (user, 2026-12-29) */
+.results-note { margin: 6px 0 0; font-size: 12px; }
+.tt-seat { font-size: 12px; margin: 6px 0 2px; }
+#float-body [hidden] { display: none; } /* (the slider's title and ends, on swing maps) */
+
+/* ---- the search box on the map (user, 2026-12-29) */
+#search { position: absolute; top: 10px; left: 10px; z-index: 5; width: 300px; font-size: 14px; }
+#search-box, #search-list, #search-note, #search-open { background: rgba(255,255,255,.96); border: 1px solid #ccc; border-radius: 8px; box-shadow: 0 1px 4px rgba(0,0,0,.15); }
+#search-box { display: flex; align-items: center; height: 34px; padding: 0 4px 0 10px; }
+#search-box:focus-within { border-color: var(--ink); }
+.search-icon { display: flex; color: var(--ink-2); }
+#search-text { flex: 1; min-width: 0; height: 100%; padding: 0 8px; border: 0; outline: 0; background: none; color: var(--ink); font: inherit; }
+#search-clear { width: 28px; height: 28px; padding: 0; border: 0; background: none; font: inherit; font-size: 20px; line-height: 1; color: var(--ink-2); cursor: pointer; }
+#search-list { list-style: none; margin: 4px 0 0; padding: 4px 0; }
+#search-list li { padding: 7px 12px; overflow-wrap: anywhere; }
+#search-list [role=option] { cursor: pointer; }
+#search-list [aria-selected=true] { background: var(--surface-2); }
+#search-list .search-by { padding-top: 2px; font-size: 12px; color: var(--ink-3); }
+#search-note { margin-top: 4px; padding: 7px 12px; font-size: 13px; color: var(--ink-2); }
+#search[hidden], #search [hidden], #search-open { display: none; }
+@media (max-width: 1130px) { /* (beside the panel and the box of votes there is only room for a button) */
+  #search { top: 52px; }
+  #search:not(.open) { width: auto; }
+  #search:not(.open) #search-box { display: none; }
+  #search:not(.open) #search-open { display: flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; cursor: pointer; }
+}
+@media (max-width: 760px) { #search.open { width: calc(100% - 62px); } #search-text { font-size: 16px; } } /* (16: iPhones zoom in on smaller) */

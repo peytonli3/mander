@@ -149,7 +149,7 @@ export function histogramSvg(stats: EnsembleStats, marks: HistogramMarks, width 
     // the plan on the map has a seat count no random plan produced: mark it explicitly
     const st = `stroke="var(--ink)" stroke-width="2"`;
     vline(marks.shown, st);
-    legend.push([st, "This plan"]);
+    legend.push([st, "This map"]);
   }
   if (marks.before !== undefined) {
     const st = `stroke="var(--ink)" stroke-width="2" stroke-dasharray="6 2"`;
@@ -174,6 +174,6 @@ export function histogramSvg(stats: EnsembleStats, marks: HistogramMarks, width 
     H += legendH;
     parts.push(`<text x="0" y="${H - 5}" class="mark-label legend">${marks.voteNote}</text>`);
   }
-  return `<svg viewBox="0 0 ${width} ${H}" width="100%" role="img" aria-label="Histogram of Democratic seats across ${stats.n_plans} random plans">${parts.join("")}</svg>`;
+  return `<svg viewBox="0 0 ${width} ${H}" width="100%" role="img" aria-label="Histogram of Democratic seats across ${stats.n_plans} random maps">${parts.join("")}</svg>`;
 }
 

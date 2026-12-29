@@ -6,7 +6,7 @@
 // Map tiles are cut into parts (TILE_PART), and each set of random maps gets its districts' shares in a file of their own, so
 // the maps themselves are only downloaded when one is shown (user, 2026-12-27; free hosting, faster pages).
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { gunzipSync, gzip } from "node:zlib";
@@ -19,8 +19,8 @@ export const TILE_PART = { US: 32 * 1024, state: 64 * 1024 };
 /** Files with long lists, stored packed (pack.ts). */
 const PACKED = /^(precincts|graph|demographics|census_extra|centroids|enacted|election_\w+|ensemble_[a-z]+_stats)\.json$/;
 const zip = promisify(gzip);
-const STATE_FILES = /^(precincts|enacted|graph|water_edges|lake_borders|links|piece_land_edges|crossings|centroids|demographics|census_extra|elections|election_\w+|representative_congress|optimized_[a-z]+|ensemble_[a-z]+_stats)\.json$|^(optimized|ensemble)_[a-z]+\.bin\.gz$|^precincts\.pmtiles$|^shapes\.topo\.json\.gz$|^blocks\.csv\.gz$|^blockpop\.bin\.gz$/;
-const US_FILES = /^(states\.geojson|states_extra\.json|findings\.json|sources\.json|states\.pmtiles)$/;
+const STATE_FILES = /^(precincts|enacted|graph|water_edges|lake_borders|links|piece_land_edges|crossings|centroids|demographics|census_extra|elections|places|results2026|results2026_counties|was_\w+|election_\w+|representative_congress|optimized_[a-z]+|ensemble_[a-z]+_stats)\.json$|^(optimized|ensemble)_[a-z]+\.bin\.gz$|^precincts\.pmtiles$|^shapes\.topo\.json\.gz$|^blocks\.csv\.gz$|^blockpop\.bin\.gz$/;
+const US_FILES = /^(states\.geojson|states_extra\.json|findings\.json|places\.json|statescores\.json|results2026\.json|was\.json|sources\.json|states\.pmtiles)$/;
 
 /** Files to publish, by state folder. */
 function listFiles(root: string): Map<string, string[]> {
@@ -97,6 +97,15 @@ export async function writeSiteData(root: string, out: string, cache: string): P
   };
   const json = (f: string) => JSON.parse(readFileSync(f, "utf8"));
   const text = async (path: string, x: unknown) => put(`${path}.gz`, await packed(pack(x)));
+  // (the statewide grades are worked out ahead: scripts/state-scores.mjs)
+  const scored = join(root, "US/statescores.json");
+  if (existsSync(scored)) for (const [st] of listFiles(root)) for (const f of ["enacted.json", "optimized_congress.json", "ensemble_congress_stats.json", "representative_congress.json"]) {
+    if (existsSync(join(root, st, f)) && statSync(join(root, st, f)).mtimeMs > statSync(scored).mtimeMs) throw new Error(`${st}/${f} is newer than US/statescores.json: run node scripts/state-scores.mjs`);
+  }
+  for (const [st] of listFiles(root)) { // (the search box's places are by precinct: pipeline/site/places.py)
+    const [a, b] = ["places.json", "blocks.csv.gz"].map((f) => join(root, st, f));
+    if (existsSync(a) && existsSync(b) && statSync(b).mtimeMs > statSync(a).mtimeMs) throw new Error(`${st}/blocks.csv.gz is newer than places.json: run pipeline/site/places.py`);
+  }
   const national: Record<string, unknown> = {}, shapes: Record<string, Record<string, unknown>> = {}; // (what the national map opens with, all states)
   for (const [st, files] of listFiles(root)) {
     const dir = join(root, st);

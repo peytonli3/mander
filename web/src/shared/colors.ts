@@ -67,6 +67,23 @@ export function thirdValue(v: number, tp: number, third: number): number {
  *  independent; user, 2026-12-23). */
 export const presShareColorExpression = (stateKey: string): unknown => shareColorExpression(stateKey, DEM_STOPS);
 
+/** 2026 results by district: the margin's color, or a party's flat color for a race without a Democrat against a
+ *  Republican: the scale's deepest shade where only that party ran (user, 2026-12-29). */
+export const RESULT_FLAT = { D: 10, R: 11, I: 12, onlyD: 13, onlyR: 14 };
+export function resultColorExpression(stateKey: string): unknown {
+  const v = ["coalesce", ["feature-state", stateKey], -1];
+  return ["case", ["<", v, 0], NO_DATA, [">=", v, 14], DEM_STOPS[0][1], [">=", v, 13], DEM_STOPS[DEM_STOPS.length - 1][1], [">=", v, 12], IND_GOLD, [">=", v, 11], REP, [">=", v, 10], DEM_BLUE,
+    ["interpolate", ["linear"], v, ...DEM_STOPS.flatMap(([s, c]) => [s, c])]];
+}
+
+/** Gerrymander grades by state (statescores.ts scoreValue): the favored party's color; no party: white for an A+, then light grays for
+ *  A, A− and B+ or lower; one-seat states: a darker gray (user, 2026-12-29). */
+export function gradeColorExpression(stateKey: string): unknown {
+  const v = ["coalesce", ["feature-state", stateKey], -1];
+  return ["case", ["<", v, 0], "#a8a8a8", [">=", v, 10], ["step", v, "#f7f7f7", 14, "#e6e6e6", 17, "#dcdcdc", 20, "#d0d0d0"],
+    ["interpolate", ["linear"], v, ...DEM_STOPS.flatMap(([s, c]) => [s, c])]];
+}
+
 export const LEGEND_MIN = 0.2;
 export const LEGEND_MAX = 0.8;
 

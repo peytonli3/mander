@@ -218,18 +218,18 @@ def reach_count(t, margin):
 
 
 def first_level(t, margin):
-    """First ranking level: "Any" (margin 0): seats won; every other setting: the seat score (reach_count; there are
-    no levels -- the ranking is the seat score plus the tie-breakers, see gerry_key)."""
-    if margin != 0:
+    """First ranking level: "Any" (margin 0): seats won; +5..+20: seats won by more than the margin (user, 2026-12-28); In
+    reach: the seat score (reach_count; no levels there -- the seat score plus the tie-breakers, see gerry_key)."""
+    if margin < 0:
         return reach_count(t, margin)
-    return int((np.asarray(t) > 0.5).sum())
+    return int((np.asarray(t) > 0.5 + margin).sum())
 
 
 def shown_wins(share, target, margin):
-    """Seat count shown and stored for a served gerrymander: "Any": seats won; every other setting: expected seats
-    (to 0.01)."""
+    """Seat count shown and stored for a served gerrymander: "Any" and +5..+20: seats won by more than the margin; In reach:
+    expected seats (to 0.01)."""
     t = np.asarray(share, dtype=float) if target == "dem" else 1 - np.asarray(share, dtype=float)
-    return round(expected_count(t, margin), 2) if margin != 0 else first_level(t, margin)
+    return round(expected_count(t, margin), 2) if margin < 0 else first_level(t, margin)
 
 
 def hard_wins(share, target, margin):
@@ -239,9 +239,9 @@ def hard_wins(share, target, margin):
 
 
 def second_level(t, margin):
-    """Second ranking level of a gerrymander ("Any", margin 0): total seats actually won (the same as the first
-    there). None for the other settings: seats won would beat a better expected count (as in the Rust objective)."""
-    if margin != 0:
+    """Second ranking level of a gerrymander: total seats actually won ("Any": the same as the first; +5..+20: user,
+    2026-12-28). None for In reach: seats won would beat a better expected count (as in the Rust objective)."""
+    if margin < 0:
         return 0
     return int((np.asarray(t) > 0.5).sum())
 
@@ -387,8 +387,17 @@ def line_safety(t, margin):
     return between + CUSHION * cushion
 
 
+def search_score(share, target, margin, value):
+    """What the searches climb outside "Any" (as in the Rust objective and the browser's): the seat score plus the
+    tie-breaker value, one straight sum. Maps are picked by gerry_key."""
+    return round(reach_count(share if target == "dem" else 1 - share, margin) + value, 9)
+
+
 def gerry_key(share, target, margin, pp, tidy, crossings=0):
-    """Ranking key for a gerrymander: (seats won by more than `margin`, total seats won, tidy value, safety).
+    """Ranking key for a gerrymander: (seats won by more than `margin`, total seats won, tidy value, safety), compared in
+    that order; In reach has one level, the seat score plus the tidy value. (user, 2026-12-28: +5..+20 were one sum too, and an
+    extra seat past the line or won at all could lose to compactness. The searches still climb that sum, search_score,
+    whose soft line tells them when a seat is close.)
 
     share: Dem two-party share per district; pp: Polsby-Popper per district; tidy: absolute weights
     {"safety", "pp_mean" (compactness), "water"}. Safety: "Any", the mean of seat_safety over won seats; the others,
@@ -404,7 +413,7 @@ def gerry_key(share, target, margin, pp, tidy, crossings=0):
     # compactness, which counts once per map); every other setting: line_safety
     value = tidy["safety"] * safety
     value += tidy_terms(pp, tidy, crossings, len(share))
-    if margin != 0:  # a straight sum: seat score plus the tie-breakers (one exchange rate, no levels)
+    if margin < 0:  # In reach, a straight sum: seat score plus the tie-breakers (one exchange rate, no levels)
         return round(reach_count(t, margin) + value, 9), 0, value, safety
     # (seats won, total seats won, tie-breaker value, safety): compared in that order
     return first_level(t, margin), second_level(t, margin), value, safety

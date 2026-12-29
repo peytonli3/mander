@@ -31,6 +31,8 @@ export interface CountyPart { name: string; dem: number; rep: number; total: num
  *  in margin); or a population view, circles sized by a weight (adults) in a color from the part's precincts. */
 export type FocusSpec =
   | { kind: "votes" }
+  /** a race's own votes by county, of(district, county): the two candidates' and all others', and the two's colors */
+  | { kind: "results"; of: (d: number, county: string) => ArrayLike<number> | undefined; colors: [string, string] }
   | { kind: "swing"; from: { dem: ArrayLike<number>; rep: ArrayLike<number> } }
   | { kind: "size"; weight: ArrayLike<number>; color: (ids: number[]) => string };
 
@@ -70,6 +72,7 @@ export class DistrictFocus {
   precincts = false; // showing every precinct (showPrecincts)
   parts: CountyPart[] = []; // circle feature id -> its county part
   private arrowSpec: { id: number; x: number; y: number; pts: number }[] = []; // swing arrows: base and shift (points)
+  private colors: [string, string] | null = null; // of a race shown by its own votes
   private spots: { id: number; at: [number, number] }[] = []; // where the circles sit (update)
   constructor(map: MLMap, src: string) { this.map = map; this.src = src; }
 
@@ -111,6 +114,7 @@ export class DistrictFocus {
     if (!pts || pts.length !== assign.length) return false;
     this.hide();
     this.district = d;
+    this.colors = spec.kind === "results" ? spec.colors : null;
     this.assign = assign; this.p = p; this.edges = edges;
     const n = assign.length;
     // every district's county parts: votes (for one circle scale across the whole state's map)
@@ -126,6 +130,12 @@ export class DistrictFocus {
       if (spec.kind === "size") v.w += spec.weight[i] || 0;
       votes.set(k, v);
       if (assign[i] === d) (ids.get(k) ?? ids.set(k, []).get(k)!).push(i);
+    }
+    if (spec.kind === "results") {
+      for (const [k, v] of votes) {
+        const [x, c] = k.split("|"), g = spec.of(Number(x), c);
+        v.dem = g?.[0] ?? 0; v.rep = g?.[1] ?? 0; v.total = v.dem + v.rep + (g?.[2] ?? 0);
+      }
     }
     const shiftOf = (v: { dem: number; rep: number; fd: number; fr: number }) =>
       v.dem + v.rep > 0 && v.fd + v.fr > 0 ? (v.dem - v.rep) / (v.dem + v.rep) - (v.fd - v.fr) / (v.fd + v.fr) : NaN;
@@ -178,6 +188,7 @@ export class DistrictFocus {
     this.arrowSpec = [];
     for (const [c, pos] of best) {
       const v = votes.get(`${d}|${c}`)!;
+      if (spec.kind === "results" && !v.total) continue; // (no votes counted there)
       const net = v.dem - v.rep, mine = ids.get(`${d}|${c}`) ?? [];
       this.parts.push({ name: p.county_names?.[c] ?? c, dem: v.dem, rep: v.rep, total: v.total, county: c, ids: mine });
       const id = this.parts.length - 1;
@@ -189,9 +200,9 @@ export class DistrictFocus {
         this.arrowSpec.push({ id, x: pos.x, y: pos.y, pts: sh * 100 }); // (drawn by drawArrows, for the zoom shown)
         continue;
       }
-      if (spec.kind === "votes") this.spots.push({ id, at: [pos.x, pos.y] });
+      if (spec.kind !== "size") this.spots.push({ id, at: [pos.x, pos.y] });
       feats.push({ type: "Feature", id, geometry: { type: "Point", coordinates: [pos.x, pos.y] },
-        properties: { s: sizeOf(v), c: spec.kind === "size" ? spec.color(mine) : net >= 0 ? DEM : REP } });
+        properties: { s: sizeOf(v), c: spec.kind === "size" ? spec.color(mine) : spec.kind === "results" ? spec.colors[net >= 0 ? 0 : 1] : net >= 0 ? DEM : REP } });
     }
     feats.sort((a, b) => b.properties.s - a.properties.s); // (small circles drawn on top of big ones)
     // the district's precincts and lines get a state (only those: a click changes a few hundred, not every precinct)
@@ -289,7 +300,7 @@ export class DistrictFocus {
         const c = this.parts[id];
         c.dem = c.rep = 0;
         for (const i of c.ids) { c.dem += dem[i]; c.rep += rep[i]; }
-        m = { votes: Math.abs(c.dem - c.rep), color: c.dem >= c.rep ? DEM : REP };
+        m = { votes: Math.abs(c.dem - c.rep), color: (this.colors ?? [DEM, REP])[c.dem >= c.rep ? 0 : 1] };
       }
       if (m.votes > 0) feats.push({ type: "Feature", id, geometry: { type: "Point", coordinates: at }, properties: { s: Math.sqrt(m.votes), c: m.color } });
     }

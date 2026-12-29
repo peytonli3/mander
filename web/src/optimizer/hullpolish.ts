@@ -1,5 +1,5 @@
-// The pipeline's strongest polish (pipeline/optimize/hull_polish.py + hull_polish.c), for the browser's Heavy runs (user,
-// 2026-12-22). The gaps between a district and its convex hull show where its bays and arms are. Over and over:
+// The pipeline's strongest polish (pipeline/optimize/hull_polish.py + hull_polish.c), for the browser (user, 2026-12-22;
+// at every effort, on shape alone, since 2026-12-28). The gaps between a district and its convex hull show where its bays and arms are. Over and over:
 //  1. Candidates per district: each bay (the other districts' precincts inside its hull, the 6 largest by area) filled in
 //     slices from its deepest end (1/8, 1/4, 1/2, all of its people); the district's arms -- its part beyond a line
 //     through the bay's deepest point, in 12 directions -- given to each neighbor they touch; and its parts of the
@@ -9,7 +9,9 @@
 //     annealed single-precinct moves (populations evened out, seats kept, borders shortened; a district never gets
 //     more pieces).
 //  4. Kept only if the finished map meets every rule and ranks higher on the site's ranking (`key`).
-// Ends when every candidate has been tried and a whole-map smoothing gains nothing, or at `until`.
+// A round: every candidate tried, then a whole-map reshuffle. DRY rounds in a row on the same map without any gain, however small
+// (user, 2026-12-28), and it is stuck: the best map is shaken up (a hot annealing) and cleaned again, until `kicks` shake-ups in
+// a row gave nothing better, or at `until`.
 
 import { seatShare } from "../shared/members";
 
@@ -27,9 +29,12 @@ export interface HullInput {
   protect: boolean; // keep every seat the party wins now (false: Unbiased)
   margin: number; // the setting's line above 50% (seats past it are kept past it too)
   rand: () => number;
+  kicks: number; // shake-ups in a row without a better map before it ends (0: none)
   key: (asg: Int32Array) => number | null; // the site's ranking of a map, null if it breaks a rule
 }
 
+const KICK_T = [1e-3, 3e-3, 1e-2]; // the shake-ups' starting temperatures, in turn
+const DRY = 3; // rounds in a row without a gain before it counts as stuck
 const PER_D = 20_000; // repair proposals per district involved
 
 export function hullPolish(I: HullInput, a0: Int32Array, until: number, stop: () => boolean, say?: (s: string, asg: Int32Array) => void): Int32Array {
@@ -316,10 +321,27 @@ export function hullPolish(I: HullInput, a0: Int32Array, until: number, stop: ()
     return true;
   };
   const everyone = new Uint8Array(k + 1).fill(1);
+  let champ = a, champKey = cur, idle = 0, kicked = 0; // the best map; the work goes on from a shaken-up copy of it
+  const tell = (s: string) => { if (cur! > champKey) say?.(s, a); };
+  /** Stuck: note the map if it is the best, then shake the best one up; false once `kicks` in a row gave nothing. */
+  const kick = () => {
+    if (cur! > champKey) { champ = a; champKey = cur!; idle = 0; } else if (kicked) idle++;
+    while (idle < I.kicks && performance.now() < until && !stop()) {
+      a = champ;
+      stage();
+      const b = anneal(Int32Array.from(champ), everyone, PER_D * k * 4, KICK_T[kicked++ % KICK_T.length], 1e-5), kb = I.key(b);
+      if (kb === null) { idle++; continue; }
+      a = b; cur = kb;
+      failed.clear(); gained = false; dry = 0;
+      return true;
+    }
+    return false;
+  };
+  const failed = new Set<string>();
+  let gained = false, dry = 0;
   stage();
   for (const T of [3e-4, 1e-4]) { if (!stop() && performance.now() < until) take(anneal(Int32Array.from(a), everyone, PER_D * k * 2, T, 3e-6)); }
-  say?.("smoothed", a);
-  const failed = new Set<string>();
+  tell("smoothed");
   const cache = new Map<number, { sig: string; c: Cand[] }>();
   const sigOf = (d: number) => { let h = 0, c = 0; for (let u = 0; u < n; u++) if (a[u] === d) { h = (h * 31 + u) | 0; c++; } return `${c}:${h}`; };
   while (performance.now() < until && !stop()) {
@@ -332,10 +354,12 @@ export function hullPolish(I: HullInput, a0: Int32Array, until: number, stop: ()
     }
     cands = cands.filter((c) => !failed.has(c.id)).sort((p, q) => q.g - p.g);
     if (!cands.length) {
-      if (!failed.size) break;
-      failed.clear(); // everything was tried: a whole-map reshuffle, then again; stop once it gains nothing
+      failed.clear(); // everything was tried: a whole-map reshuffle, then everything again
       stage();
-      if (!take(anneal(Int32Array.from(a), everyone, PER_D * k * 2, 5e-4, 3e-6))) break;
+      if (take(anneal(Int32Array.from(a), everyone, PER_D * k * 2, 5e-4, 3e-6))) { gained = true; tell("reshuffled"); }
+      dry = gained ? 0 : dry + 1;
+      gained = false;
+      if (dry >= DRY && !kick()) break;
       continue;
     }
     for (const c of cands) {
@@ -359,8 +383,8 @@ export function hullPolish(I: HullInput, a0: Int32Array, until: number, stop: ()
       let cnt = 0;
       for (let d = 1; d <= k; d++) cnt += act[d];
       stage();
-      if (take(anneal(b, act, PER_D * cnt, 3e-4, 3e-6))) { say?.(`${c.kind} of ${c.S.length} precincts`, a); break; }
+      if (take(anneal(b, act, PER_D * cnt, 3e-4, 3e-6))) { gained = true; tell(`${c.kind} of ${c.S.length} precincts`); break; }
     }
   }
-  return a;
+  return cur! > champKey ? a : champ;
 }

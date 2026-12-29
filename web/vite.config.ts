@@ -1,4 +1,5 @@
-import { cpSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
@@ -86,10 +87,78 @@ function siteData(): Plugin {
   };
 }
 
+/** Localhost only (user, 2026-12-28; it was on the site until 2026-12-25): POST /__submit-plan saves a drawn map in
+ *  data/submissions/<STATE>/ and pools it with the chamber's maps (optimize.py --merge --add-plans), so it becomes the best map
+ *  wherever it ranks first. Then a short search from it, where it is close (scheduler.py --submission). One at a time. A map
+ *  that leads to nothing isn't kept. */
+function submitPlan(): Plugin {
+  const python = (args: string[]) => new Promise<{ ok: boolean; out: string }>((done) => {
+    execFile(resolve(ROOT, "pipeline/limited.sh"), [resolve(ROOT, ".venv/bin/python"), "-W", "ignore", ...args],
+      { cwd: ROOT, maxBuffer: 5e7, env: { ...process.env, MANDER_WORKERS: "4" } }, (err, stdout, stderr) => done({ ok: !err, out: stdout + stderr }));
+  });
+  let merges: Promise<unknown> = Promise.resolve(), searches: Promise<unknown> = Promise.resolve();
+  const index = resolve(DATA, "submissions.json");
+  type Entry = { id: string; state: string; best?: unknown[]; alternatives?: number };
+  const entries = (): Entry[] => (existsSync(index) ? JSON.parse(readFileSync(index, "utf8")) : []);
+  const save = (x: Entry[]) => writeFileSync(index, JSON.stringify(x, null, 1));
+  const found = (out: string, tag: string) => { const l = out.split("\n").find((x) => x.startsWith(tag)); return l ? JSON.parse(l.slice(tag.length)) : null; };
+  return {
+    name: "mander-submit-plan",
+    apply: "serve",
+    configureServer(server) {
+      server.middlewares.use("/__submit-plan", (req, res) => {
+        const reply = (status: number, body: object) => {
+          res.statusCode = status;
+          res.setHeader("content-type", "application/json");
+          res.end(JSON.stringify(body));
+        };
+        if (req.method !== "POST") return reply(405, { error: "POST only" });
+        let raw = "";
+        req.on("data", (c) => { raw += c; if (raw.length > 5e6) req.destroy(); });
+        req.on("end", async () => {
+          try {
+            const j = JSON.parse(raw);
+            if (!(j?.format === "mander-plan" && /^[A-Z]{2}$/.test(j.state) && /^[a-z]+$/.test(j.chamber) && Array.isArray(j.assignment) &&
+              j.assignment.length === j.n_precincts && j.assignment.every((x: unknown) => Number.isInteger(x) && (x as number) >= 1 && (x as number) <= j.seats)))
+              return reply(400, { error: "every precinct needs a district" });
+            j.author = String(j.author ?? "").trim().slice(0, 40) || "anonymous";
+            const id = `${j.chamber}-${new Date().toISOString().replace(/[-:]/g, "").replace(/\..*/, "").replace("T", "-")}`;
+            const file = resolve(ROOT, "data/submissions", j.state, `${id}.json`), served = resolve(DATA, j.state, "submissions", `${id}.json`);
+            for (const f of [file, served]) { mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, JSON.stringify(j)); }
+            save([...entries(), { id, state: j.state, author: j.author, chamber: j.chamber, submitted: new Date().toISOString(),
+              plan: `${j.state}/submissions/${id}.json`, best: [], alternatives: 0 } as Entry]);
+            const drop = () => { for (const f of [file, served]) rmSync(f, { force: true }); save(entries().filter((r) => !(r.id === id && r.state === j.state))); };
+            const web = `web/public/data/${j.state}`;
+            const merge = () => python(["pipeline/optimize/optimize.py", j.state, j.chamber, "--merge", web, "--add-plans", file, "--out", web]);
+            const job = merges.then(merge, merge);
+            merges = job;
+            const { ok, out } = await job;
+            const settings: { rank: number }[] = found(out, "SUBMISSION_RESULT ")?.settings ?? [];
+            if (!ok) { drop(); return reply(500, { error: "the merge failed", log: out.slice(-4000) }); }
+            save(entries().map((r) => (r.id === id && r.state === j.state
+              ? { ...r, best: settings.filter((x) => x.rank === 0), alternatives: settings.filter((x) => x.rank > 0).length } : r)));
+            const search = async () => {
+              const r = await python(["pipeline/optimize/scheduler.py", j.state, j.chamber, "--submission", file]);
+              const dir = resolve(ROOT, "data/build", j.state);
+              mkdirSync(dir, { recursive: true });
+              appendFileSync(resolve(dir, "submission_followups.log"), `=== ${new Date().toISOString()} ${id} ${r.ok ? "done" : "FAILED"}\n${r.out.slice(-6000)}\n`);
+              if (r.ok && !settings.length && !(found(r.out, "SUBMISSION_FOLLOWUP ")?.credited > 0)) drop();
+            };
+            searches = searches.then(search, search);
+            reply(200, { settings });
+          } catch (err) {
+            reply(400, { error: String(err) });
+          }
+        });
+      });
+    },
+  };
+}
+
 // Relative base so the built site works from any static host path.
 export default defineConfig(({ command }) => ({
   base: "./",
-  plugins: [pageTags(), firstFiles(), siteData()],
+  plugins: [pageTags(), firstFiles(), siteData(), submitPlan()],
   define: { __TILE_PART__: TILE_PART, __DATA_V__: JSON.stringify(command === "build" ? dataVersions(DATA) : null) },
   server: { fs: { allow: [ROOT] } }, // the text pages read docs/pages/*.md
   build: {

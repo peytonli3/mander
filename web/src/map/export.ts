@@ -6,6 +6,7 @@ import { merge } from "topojson-client";
 import type { Topology, GeometryCollection } from "topojson-specification";
 import { dataUrl, getBytes, type Precincts } from "../shared/data";
 import type { ExportFormat } from "./exportformats";
+import sizes from "./exportsizes.json";
 
 /** Carried in every file that has room for it (user, 2026-12-17). Block and precinct CSVs have none: a note line would
  *  break imports into other programs, so the export dialog shows the terms instead. */
@@ -13,8 +14,8 @@ export function termsNote(): string {
   return "For noncommercial, nonpartisan use only, and never for gerrymandering: drawing a plan, district or community of " +
     "interest map to favor or disfavor an incumbent, candidate, donor or political party, or to deny racial or language " +
     "minorities an equal opportunity to participate and elect representatives of their choice. Anyone it is shared with must " +
-    "agree to the same terms; any other use needs written permission. Maps may not be submitted or proposed for adoption to any commission, " +
-    "legislature, court or other governmental body without prior written permission. Credit Mandle in any use. " +
+    "agree to the same terms; any other use needs written permission. Ask for written permission before submitting or proposing a map for " +
+    "adoption to any commission, legislature, court or other governmental body. Credit Mandle in any use. " +
     `Terms of use: ${new URL("./terms.html", location.href).href}. ` +
     "This map was created using data from the Redistricting Data Hub. Precinct boundaries: The New York Times " +
     "(NYT Computational Use of Data Agreement, Non-Commercial).";
@@ -35,13 +36,8 @@ export interface ExportPlan {
   precincts: Precincts;
 }
 
-function save(data: BlobPart, name: string, type: string) {
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([data], { type }));
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-}
+/** A file ready to download, and a short note for the status line. */
+interface Built { data: BlobPart; name: string; type: string; note: string }
 
 const csvCell = (s: string) => (/[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
 
@@ -74,7 +70,7 @@ function totals(plan: ExportPlan): DistrictProps[] {
 }
 
 /** Signed area of a ring in square meters, near enough (positive: counterclockwise). */
-function ringArea(r: number[][]): number {
+export function ringArea(r: number[][]): number {
   const kx = Math.cos((r[0][1] * Math.PI) / 180) * 111320, ky = 110574;
   let a = 0;
   for (let i = 1; i < r.length; i++) a += (r[i - 1][0] - r[0][0]) * (r[i][1] - r[0][1]) - (r[i][0] - r[0][0]) * (r[i - 1][1] - r[0][1]);
@@ -91,6 +87,7 @@ function simpleRings(r: number[][]): number[][][] {
       for (const q of path.splice(from + 1)) at.delete(`${q[0]},${q[1]}`);
     } else { at.set(k, path.length); path.push(pt); }
   }
+  if (path.length > 2) out.push([...path, path[0]]); // (merge can leave a ring a few meters short of closed: it lost the whole district)
   return out;
 }
 
@@ -153,8 +150,30 @@ function kml(fc: GeoJSON.FeatureCollection, title: string): string {
   return `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>${title}</name><description>${termsNote().replace(/&/g, "&amp;").replace(/</g, "&lt;")}</description>\n${marks}\n</Document></kml>\n`;
 }
 
+/** About how large each format's file will be, in bytes, without the shapes and blocks it is made of (scripts/export-sizes.mjs;
+ *  the precinct CSV is exact). Null where nothing is drawn. */
+export async function fileSizes(plan: ExportPlan, graph: [number, number, number][]): Promise<Record<ExportFormat, number> | null> {
+  const s = (sizes as unknown as Record<string, Record<"geojson" | "kml" | "shapefile", [number, number]> & { blocks: number }>)[plan.state];
+  let drawn = 0, digits = 0, km = 0;
+  for (let i = 0; i < plan.assign.length; i++) if (plan.assign[i] > 0) { drawn++; digits += String(plan.assign[i]).length; }
+  if (!s || !drawn) return null;
+  for (const [a, b, l] of graph) if (plan.assign[a] !== plan.assign[b]) km += l / 1000; // (the lines between districts)
+  const part = drawn / plan.assign.length, shape = ([base, slope]: [number, number]) => Math.max(base * part + slope * km, 0.4 * slope * km);
+  return { blocks: s.blocks * part * (17 + digits / drawn), geojson: shape(s.geojson), kml: shape(s.kml), shapefile: shape(s.shapefile),
+    units: new Blob([(await buildFile(plan, "units")).data]).size };
+}
+
 /** Builds and downloads the file; returns a short note for the status line. */
 export async function exportPlan(plan: ExportPlan, format: ExportFormat): Promise<string> {
+  const f = await buildFile(plan, format), a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([f.data], { type: f.type }));
+  a.download = f.name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  return f.note;
+}
+
+export async function buildFile(plan: ExportPlan, format: ExportFormat): Promise<Built> {
   const base = `${plan.state}-${plan.chamber}-plan`;
   const p = plan.precincts;
   const undrawn = Array.from(plan.assign).filter((k) => !(k > 0)).length;
@@ -167,8 +186,7 @@ export async function exportPlan(plan: ExportPlan, format: ExportFormat): Promis
       rows.push([csvCell(id), csvCell(name), csvCell(p.county_names[p.county[i]] ?? p.county[i]),
         plan.assign[i] > 0 ? plan.assign[i] : "", p.pop[i], p.dem[i], p.rep[i], p.total[i]].join(","));
     }
-    save(rows.join("\n") + "\n", `${base}-precincts.csv`, "text/csv");
-    return "Saved the precinct CSV.";
+    return { data: rows.join("\n") + "\n", name: `${base}-precincts.csv`, type: "text/csv", note: "Saved the precinct CSV." };
   }
   if (format === "blocks") {
     const text = new TextDecoder().decode(await gzFile(dataUrl(plan.state, "blocks.csv.gz")));
@@ -183,22 +201,19 @@ export async function exportPlan(plan: ExportPlan, format: ExportFormat): Promis
       else skipped++;
       start = end + 1;
     }
-    save(out.join("\n") + "\n", `${base}-blocks.csv`, "text/csv");
-    return `Saved the block assignment CSV (${(out.length - 1).toLocaleString()} blocks).` +
-      (skipped ? ` ${skipped.toLocaleString()} blocks in units not assigned to a district are left out.` : "");
+    return { data: out.join("\n") + "\n", name: `${base}-blocks.csv`, type: "text/csv", note: `Saved the block assignment CSV (${(out.length - 1).toLocaleString()} blocks).` +
+      (skipped ? ` ${skipped.toLocaleString()} blocks in units not assigned to a district are left out.` : "") };
   }
   const fc = await districtShapes(plan);
   if (format === "geojson") {
-    save(JSON.stringify({ ...fc, terms: termsNote() }), `${base}.geojson`, "application/geo+json");
-    return `Saved the GeoJSON.${note}`;
+    return { data: JSON.stringify({ ...fc, terms: termsNote() }), name: `${base}.geojson`, type: "application/geo+json", note: `Saved the GeoJSON.${note}` };
   }
   if (format === "kml") {
-    save(kml(fc, `${plan.state} ${plan.label}`), `${base}.kml`, "application/vnd.google-earth.kml+xml");
-    return `Saved the KML.${note}`;
+    return { data: kml(fc, `${plan.state} ${plan.label}`), name: `${base}.kml`, type: "application/vnd.google-earth.kml+xml", note: `Saved the KML.${note}` };
   }
   const shp = await import("@mapbox/shp-write");
   // (column names in a shapefile have 10 characters at most)
-  const short = { ...fc, features: fc.features.map((f) => {
+  const short = { ...fc, features: fc.features.filter((f) => (f.geometry as GeoJSON.MultiPolygon).coordinates.length).map((f) => {
     const { district, population, deviation_pct: dev_pct, harris, trump, harris_share: harris_shr } = f.properties as DistrictProps;
     return { ...f, properties: { district, population, dev_pct, harris, trump, harris_shr } };
   }) };
@@ -208,6 +223,5 @@ export async function exportPlan(plan: ExportPlan, format: ExportFormat): Promis
   const JSZip = (await import("jszip")).default;
   const z = await JSZip.loadAsync(zip);
   z.file("TERMS.txt", termsNote() + "\n");
-  save(await z.generateAsync({ type: "blob", compression: "DEFLATE" }), `${base}-shapefile.zip`, "application/zip");
-  return `Saved the shapefile.${note}`;
+  return { data: await z.generateAsync({ type: "blob", compression: "DEFLATE" }), name: `${base}-shapefile.zip`, type: "application/zip", note: `Saved the shapefile.${note}` };
 }

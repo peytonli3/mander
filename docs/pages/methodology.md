@@ -15,13 +15,13 @@ All maps use 2024 presidential results, counting only the two major parties. Mar
 
 Each district gets a Polsby-Popper score, `4π × area ÷ perimeter²`. A circle scores the maximum possible score of 1.
 
-Each map's score is calculated as `1 ÷ average of (1 ÷ district score)`. In a plain average, a few neat districts can hide a terrible one. Using a harmonic mean, one very irregular district significantly lowers the whole map's score.
+Each map's score is calculated as `1 ÷ average of (1 ÷ district score)`. In a plain average, a few neat districts can hide a terrible one. By using a harmonic mean, one irregular district significantly lowers the whole map's score.
 
 Compactness is shown as a percentage. 0% is set as the average score of the least compact 5% of the state's random maps, and 100% is the most compact map found. With counties kept whole, meanwhile, 100% is the most compact map that does so. Coastlines and state shapes limit how compact a map can be, so the raw scores can't be compared between states.
 
 ## Gerrymander grade
 
-The grade compares a map with the state's random maps. A map gets a worse grade the more seats it gives one party beyond what random maps give it, and the fewer competitive districts it has.
+The gerrymander grade compares a map with the state's random maps. A map gets a worse grade the more seats it gives one party beyond what random maps give it, and the fewer competitive districts it has.
 
 ### Extra seats
 
@@ -48,7 +48,7 @@ A map with fewer competitive districts than the median random map gets up to 10 
 
 Gerrymander grades start at these points: A+ 0, A 4, A− 7, B+ 10, B 13, B− 17, C+ 20, C 30, C− 40, F 50. The grade names a party when that party's extra seats alone are worth at least 7 points.
 
-## Contiguity
+## Map rules
 
 - **Population:** districts are within ±1% of equal for the U.S. House and ±5% for statehouses.
 - **Connected districts:** every district must be one connected piece: touching at a corner doesn't count.
@@ -58,7 +58,7 @@ Gerrymander grades start at these points: A+ 0, A 4, A− 7, B+ 10, B 13, B− 1
 
 ## Tie-breaker
 
-Every optimized setting except for Most Compact and Fewest County splits add a small tie-breaker to their score for neat maps, which mostly decides between maps that are otherwise about equal. It has two parts:
+Every setting except for Most compact and Fewest county splits adds a small tie-breaker for neat maps to its score, which mostly decides between maps that are otherwise about equal. It has two parts:
 
 - **Compactness**, up to 0.2 seats: `0.2 × (1 − e^(−2c)) ÷ (1 − e^(−2))`, where c is the compactness percentage. A map at 50% gets 0.15 and a map at 100% gets 0.2, so improving an ugly map is worth more than improving a neat one.
 - **Few detached pieces**, up to 0.2 seats: `0.2 × (1 − pieces ÷ cap)`. A detached piece is a part of a district joined to the rest only across water. The cap is 30, or twice the number of districts if that is larger.
@@ -75,15 +75,21 @@ A seat's safety is `margin ÷ (margin + 10)`: 0 for a tie, 0.5 for a 10-point wi
 
 ### +5, +10, +15 and +20
 
-These look for the most seats won by at least the chosen margin. The score is `0.95 × seats past the margin + 0.05 × seats won + 1.6 × safety + 0.4 × cushion + tie-breaker`.
+Maps are ranked by three metrics in order:
 
-- **Seats past the margin** has a slightly soft edge, so the search gets credit for coming close. A district exactly at the margin counts 0.5, and one that is 0.5 points of vote share past it counts 0.99 (a normal curve, 0.2 points wide).
-- **Safety** is the formula above, but it stops growing at the chosen margin and is averaged over all districts.
+1. The most seats won by more than the chosen margin.
+2. The most seats won by any margin.
+3. The highest `1.6 × safety + 0.4 × cushion + tie-breaker`.
+
+- **Safety**, like in Any margin, is `margin ÷ (margin + 10)`, but it is capped at the chosen margin and is averaged over all districts.
 - **Cushion** is the safety that seats have beyond the chosen margin, averaged over those seats.
 
 ### In reach
 
-These look for the most seats a party would win in a year 10 points better for it. The score is the same with the margin set to a 10-point loss, and with a softer edge (2 points of vote share wide). Safety counts from a 10-point loss up to a tie, and cushion counts past a tie.
+This setting looks for the most seats a party would win in a year 10 points better for it. The score is `0.95 × seats in reach + 0.05 × seats won + 1.6 × safety + 0.4 × cushion + tie-breaker`.
+
+- **Seats in reach** has a soft edge. A district lost by exactly 10 points counts 0.5, and one lost by 1 point counts 0.99 (a normal curve, 2 points of vote share wide).
+- **Safety** counts from a 10-point loss up to a tie, and **cushion** counts past a tie.
 
 ## Statehouse gerrymanders
 
@@ -108,7 +114,7 @@ The gap is averaged over statewide shifts toward either party, with small shifts
 
 ### Highly competitive
 
-The score is `district credit + closeness − seat gap + tie-breaker`.
+The score here is `district credit + closeness − seat gap + tie-breaker`.
 
 - **District credit** is 1 for each district between 49.5% and 50.5%. It falls evenly to 0.5 at 45% and 55%, and is 0 outside that range.
 - **Closeness**, up to 0.25, is how near the next closest district is to the 45–55% range. It tells the search which district to work on next.
@@ -142,9 +148,9 @@ The map with the fewest splits. Among maps with the same number, the most compac
 
 ## Near-best alternatives
 
-When several clearly different maps are nearly as good, the arrows step through up to 5 of them, best first. Each has at least 15% of residents in a different district from every map already listed, is at least 85% as compact as the best, and scores close to it:
+When several clearly different maps are nearly as good, the maps page displays up to 5 of them. Each has at least 15% of residents in a different district from every map already listed, is at least 85% as compact as the best, and scores close to it.
 
-Gerrymanders at Any margin may also list up to 2 safer maps, which win the same seats more safely and are at least 30% as compact as the best. The other U.S. House gerrymanders may list the map with the most seats past the margin, if the best map gave some up for compactness or safety.
+Gerrymanders at Any margin may also list up to 2 "safer maps", which win the same seats more safely but only have to be at least 30% as compact as the best. The other U.S. House gerrymanders may list the map with the most seats past the margin, if the best map gave some up for compactness or safety.
 
 ## Where the maps come from
 
@@ -156,9 +162,9 @@ The **optimized maps** come from computer searches that start from random maps, 
 
 **Evaluate** scores your map with the formulas above, next to the enacted map and the best map found for the same setting.
 
-**Balance & polish** evens out population first, then improves compactness, detached pieces and county splits.
+**Balance & polish** evens out population first, then cleans up district shapes, then improves the map's score for the margin you pick. If the map can't reach the compactness level you pick, it skips the last step.
 
 - **Protect D or R seats** keeps every seat that party holds past the margin you pick. It gives one up only if population can't be balanced otherwise.
-- **Unbiased** ignores votes.
-- **Light** only adjusts borders, **Medium** also redraws pairs of districts, and **Heavy** also fills in bays and trims arms.
-- Empty districts are filled in at random first. Light then redraws pairs too.
+- **Unbiased** ignores votes and only improves shape.
+- It smooths borders, fills in bays and trims arms. **Light** stops once it runs out of improvements, while **Medium** and **Heavy** keep trying for longer.
+- Empty districts are filled in at random first.

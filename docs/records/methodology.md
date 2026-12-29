@@ -253,7 +253,8 @@ page; tooltips on the site stay short and point here.
 
 ## Ranking maps within a setting
 
-In "Any": 1. **seats won**, 2. **a tie-breaker**, always less than one seat (below). Every other setting: **the seat
+In "Any": 1. **seats won**, 2. **a tie-breaker** (below). In "+5" to "+20" (since 2026-12-28): 1. **seats won by more
+than the margin**, 2. **all seats won**, 3. **the tie-breaker**. In reach: **the seat
 score plus the same tie-breaker terms, as one straight sum** (no rounding to seats, so compactness and expected
 seats trade at one fixed rate everywhere). The terms:
    - compactness (weight 3.0) with smoothly diminishing returns: m × (1 − e^(−c/m)), where c is the map's
@@ -274,16 +275,7 @@ check (`pipeline/optimize/parity.py`) confirms all three give the same scores.
 
 - Up to 5 clearly different maps per setting: same seats, tie-breaker within 0.25 of the best, average compactness
   at least 85% of the best's, and at least 15% of residents in a different district from every map already shown.
-- Then, outside "Any", the map with the most seats past the line at the best map's level, if the best map gave some of
-  that up to be more compact (kept however much less compact it is).
-- In "+5" to "+20", listed first: the map with the most districts actually over the setting's line (the old way of
-  counting: some only barely over), if no map shown already has that many, however many seats past the line it gives up.
-  Besides every map the search finds, each round "parks" the best maps of the setting and of the lower margins (same
-  party, county mode and compactness level): votes move from districts with room to spare toward those just under
-  the line, through chains of districts, population first, never pushing a district over the line back under. A
-  map built for a lower margin often has spare votes spread more widely, so it can clear more districts at +N.
-  Submitted maps compete for this slot too, and one at or near the most districts over a line triggers a quick search
-  there.
+- Then, in In reach, the map with the most seats past the line, if the best map gave some of that up to be more compact.
 - Then up to 2 safer maps: same seats, safer won seats than the best, average compactness at least 30% of the
   best's, and still meeting the setting's compactness level.
 
@@ -306,6 +298,41 @@ check (`pipeline/optimize/parity.py`) confirms all three give the same scores.
   over seats in reach only would lower the score when a weak seat is added (up to 1.2 expected seats lost on 240 saved
   settings; three Kentucky seats at R+5 would rank below two won ones). Over all districts: 51 picks safer, none less
   safe, at most 0.2 expected seats lost.
+- 2026-12-28 (user), +5 to +20 ranked by levels instead of one sum: seats won by more than the margin, then all seats won, then
+  safety, cushion, compactness and detached pieces as before. In the sum a seat won short of the line was worth 0.05 and safety paid
+  for getting nearer the line, so in a state like Utah a Democratic map at D+11 and D+1 lost to one at D+30 with one seat. Weights such as
+  0.85 + 0.15 were considered and dropped: any weight lets compactness buy a seat somewhere. The "most districts over
+  the line" alternative is gone, since the best map now always has the most. The searches still climb the old sum (its soft line
+  tells them when a seat is close); only the choice between maps uses the levels. `seat_push.py` counts a seat from just past the line
+  (0.9 points past it before), and `seat_add.py` searches for one more seat where the votes allow it.
+- 2026-12-28 (user), random U.S. House maps whose districts were in pieces: six states (GA, IN, MD, MO, MS, NY) drawn again from scratch.
+  Random maps are never repaired or edited, and the compactness levels move with the new draws; saved maps that end up under
+  a level that moved are polished back over it (`nudge.py`), without a new search. Every state's set was re-picked on 2026-12-28 and 29.
+- 2026-12-28 and 29 (user), searches under the new ranking, only for settings below the best possible: `seat_past.py` for one more seat past
+  the margin (starting from the In reach and Any maps), `seat_add.py` for one more seat over even, `seat_levels.py` for the compactness
+  levels from the lowest up (a level is skipped when the best map of the level below already meets it). `clean_first.py` polishes on
+  shape alone before the full formula, and its --lift option raises the votes to spare first; the later searches have that cleanup built in.
+  Seats past the margin gained in the last round: MI D+5 (10 to 11); VA D+15 (8 to 9) and D+20 (7 to 8); NJ R+15 (4 to 5) and R+20 (2 to 3);
+  NC D+10 (10 to 11) and R+20 (9 to 10); GA R+15 (11 to 12); OH R+15 (13 to 14), D+15 (6 to 8) and D+20 (5 to 6). Some of these win fewer seats in all, which the ranking allows.
+- 2026-12-29 (user), 2026 results by district: in Shown while a chamber's current enacted map is on screen, for display only. Margin colors where
+  the two leading candidates are a Democrat and a Republican (Arizona's two-seat house districts: votes per candidate; two contests in a district: their
+  average), else the winner's party in a flat color, the scale's deepest where only that party ran. The swing slider moves the Democrat-Republican
+  races; the grade, metrics and random maps stay on 2024.
+- 2026-12-29 (user), swing maps can have the 2026 results of the current enacted map's chamber on either side: each district's shift in two-party
+  margin, only where the two leading candidates were a Democrat and a Republican (else gray). U.S. House districts open to arrows by county.
+- 2026-12-29 (user), saved maps, share links and map files carry a stamp of the state's precincts (`web/src/map/versions.ts`). After a rebuild,
+  `pipeline/build/precinct_versions.py ST <copy from before>` writes the file that carries older maps over; each precinct takes the district
+  of the earlier precinct most of its people lived in.
+- 2026-12-29 (user), Statewide totals view: besides the presidential vote, the seats of one map type (the U.S. House menu's). States are colored
+  by the Democratic share of their seats (even: middle of the scale, all: its end), or by gerrymander grade: blue or red for the party
+  favored, deeper in proportion to the points; no party favored: white for an A+, light grays below it; one-seat states: a darker gray.
+  Points are not shown, only grades. Seats follow the election shown and the swing; grades are always from 2024 votes. The numbers are worked out ahead by `web/scripts/state-scores.mjs` (`US/statescores.json`) with the site's own code; run it again
+  after any U.S. House map, random maps or votes change (the site build stops if the file is older than the maps).
+- 2026-12-29 (user), Montana's Democratic seat past +5 brought back: a D+5.9 map from the precincts before the 2026-12-24 rebuild had not
+  come through it. Carried over by blocks and mended (`repair_maps.py`, 0.5% of residents moved), it wins the seat by 5.2 points. Every
+  backup on file with its precincts was then compared with the served U.S. House maps: no other setting had fewer seats past its margin.
+- 2026-12-28 (user), the web optimizer works in stages: population balance, then shape, then the score. The score stage is skipped when the
+  compactness level isn't reached.
 - 2026-12-21, later: the chance to hold is worth about the same per point from a tie to 8 points, so Georgia's Republican
   map went from 14 seats at R+1.7 to R+4.1 to eight seats under R+1. Safety is now the average of margin / (margin + 10
   points), still at weight 8: over 76 maps, 13 weakest seats 2 points or more safer and 2 weaker than before the day's

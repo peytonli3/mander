@@ -42,7 +42,16 @@ if (DATA_QS) for (const a of doc.querySelectorAll<HTMLAnchorElement>('a[href^=".
   const [l, h] = a.getAttribute("href")!.split("#");
   a.setAttribute("href", keep(l) + (h ? `#${h}` : ""));
 }
+// (a full address: a relative one would be looked up next to the built style sheet)
+const art = (name: string) => `--art: url("${new URL(`./art/${name}.svg`, document.baseURI).href}")`;
 if (page === "home") drawHome(doc);
+else { // the header and the page's title on a navy banner with a line drawing
+  const hero = document.createElement("div");
+  hero.id = "hero";
+  hero.append(document.getElementById("site")!, doc.querySelector("h1")!);
+  doc.before(hero);
+}
+document.querySelector("#hero, #band")!.setAttribute("style", art(["findings", "detecting", "methodology", "sources"].includes(page) ? page : "home"));
 // pointing at a link to the maps starts loading that page's code (user, 2026-12-27)
 let mapsAhead = false;
 for (const kind of ["pointerover", "touchstart", "focusin"]) document.addEventListener(kind, (e) => {
@@ -57,6 +66,6 @@ for (const kind of ["pointerover", "touchstart", "focusin"]) document.addEventLi
     }
   }).catch(() => {});
 }, { passive: true });
-doc.insertAdjacentHTML("afterend", `<footer id="site-foot"><a href="./terms.html">Terms of use</a>${EMAIL ? ` · <a href="./contact.html">Contact</a>` : ""}</footer>`);
+doc.insertAdjacentHTML("afterend", `<footer id="site-foot" style='${art("sources")}'><div><a class="name" href="${keep("./")}">${SITE}</a>${nav}<a href="./terms.html">Terms of use</a>${EMAIL ? `<a href="./contact.html">Contact</a>` : ""}</div></footer>`);
 void drawCharts(doc);
 if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();

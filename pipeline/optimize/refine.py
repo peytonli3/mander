@@ -30,7 +30,7 @@ import time
 
 import numpy as np
 
-from metrics import PlanContext, first_level, gerry_key, compactness, line_safety, seat_safety, second_level, tidy_from_meta  # noqa: E402
+from metrics import PlanContext, first_level, gerry_key, compactness, line_safety, reach_count, search_score, seat_safety, second_level, tidy_from_meta  # noqa: E402
 from water_cross import crossing_pairs, violations  # noqa: E402
 
 data_crosses = []  # [(crossing pairs, edge ends a/b and land mask in graph.json order, piece land edges)], set in main
@@ -636,10 +636,11 @@ def refine_one(job):
         def total(levels, frac):  # tie-breakers squeezed into (0, 1) below the seat levels (as in the Rust objective)
             wins, any_ = levels
             tie = 0.5 + 0.5 * frac / (1.0 + abs(frac))  # in (0, 1), never saturates (as in the Rust objective)
-            return wins if margin != 0 else wins + tie  # margin != 0: wins is already the straight score
+            return wins + tie
         if w is None:  # tidy: seats, then safety traded against compactness
             wins, any_, value, safety = gerry_key(Dv[1:] / Vv[1:], target, margin, 4 * math.pi * Av[1:] / Pv[1:] ** 2, tidy)
-            return total((wins, any_), value), (wins, any_), value
+            one = total((wins, any_), value) if margin == 0 else search_score(Dv[1:] / Vv[1:], target, margin, value)
+            return one, (wins, any_), value
         s = Dv[1:] / Vv[1:]
         t = s if target == "dem" else 1 - s
         won = t > thr
@@ -649,7 +650,8 @@ def refine_one(job):
         lost = ~won
         progress = float(t[lost].max() / thr) if lost.any() else 0.0
         packing = float(np.clip(((1 - t[lost]) - 0.5) / 0.30, 0, 1).mean()) if lost.any() else 1.0
-        return total(levels, w[0] * progress + w[1] * safety + w[2] * packing), levels, safety
+        one = total(levels, w[0] * progress + w[1] * safety + w[2] * packing) if margin == 0 else reach_count(t, margin)
+        return one, levels, safety
 
     def pp_mean(Av, Pv):
         return compactness(4 * math.pi * Av[1:] / Pv[1:] ** 2)

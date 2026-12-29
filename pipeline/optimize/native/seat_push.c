@@ -3,6 +3,10 @@
 // reaches its vote floor; votes in given-up districts cost wl per share point of 1, votes over a wanted district's floor
 // cost ws (less), so votes flow from given-up to wanted districts and on to the ones still short.
 #include "hull_polish.c"
+// A compactness level to hold (seat_add.py, user, 2026-12-28; 0: none): what the map is under it costs WLEV per point of 1.
+static double LEV=0,WLEV=0;
+void set_level(double level,double w){LEV=level;WLEV=w;}
+static inline double f_lev(double c){return c<LEV?WLEV*(LEV-c):0;}
 static inline double f_want(double D,double V,double thr,int want,double wl,double ws){double t=D/V; if(!want)return wl*t;
   double e=thr-t; return e>0?WV*e:-ws*e;}
 double push(i32 n,i32 k,const i32*nx,const i32*nadj,const double*nlen,const i32*lx,const i32*ladj,const i32*jx,const i32*jadj,
@@ -35,7 +39,7 @@ double push(i32 n,i32 k,const i32*nx,const i32*nadj,const double*nlen,const i32*
     i32 c=county[u],dp=0; if(split_cap>=0){i32 np=pr[c]-(cc[(size_t)s*nc+c]==1)+(cc[(size_t)t*nc+c]==0);
       dp=(np>1?np-1:0)-(pr[c]>1?pr[c]-1:0);}
     double Ds=D[s]-own_[u],Dt=D[t]+own_[u],Vs=V[s]-tp[u],Vt=V[t]+tp[u];
-    double dE=-wcomp*(k/Sn-k/S)+f_spl(spl+dp,split_cap)-f_spl(spl,split_cap);
+    double dE=-wcomp*(k/Sn-k/S)+f_lev(k/Sn)-f_lev(k/S)+f_spl(spl+dp,split_cap)-f_spl(spl,split_cap);
     dE+=f_pop(P[s]-pop[u],lo,hi,id)+f_pop(P[t]+pop[u],lo,hi,id)-f_pop(P[s],lo,hi,id)-f_pop(P[t],lo,hi,id);
     dE+=FW(Ds,Vs,s)+FW(Dt,Vt,t)-FW(D[s],V[s],s)-FW(D[t],V[t],t);
     if(dE>0&&ru()>=exp(-dE/T))continue;

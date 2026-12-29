@@ -8,6 +8,7 @@ export interface MyMap {
   state: string;
   chamber: string; // a chamber of the state, or "custom" (any number of districts)
   n: number; // precincts when saved
+  v?: string; // and the stamp of the data then (versions.ts)
   seats: number; // districts
   reps?: number; // districts of several reps: the state's in all
   mem?: number[]; // and each district's (index 1..seats)
