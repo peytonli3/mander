@@ -365,6 +365,37 @@ export function hullPolish(I: HullInput, a0: Int32Array, until: number, stop: ()
     }
     return c;
   };
+  /** The map's pieces over the links districts may rely on (k: every district in one). */
+  const allPieces = (asg: Int32Array): number[][] => {
+    stamp += 1;
+    const S = stamp, out: number[][] = [];
+    for (let s = 0; s < n; s++) {
+      if (mark[s] === S) continue;
+      const q = [s];
+      mark[s] = S;
+      for (let h = 0; h < q.length; h++) for (let e = start[q[h]]; e < start[q[h] + 1]; e++) { const w = nbr[e]; if (usable[e] && asg[w] === asg[s] && mark[w] !== S) { mark[w] = S; q.push(w); } }
+      out.push(q);
+    }
+    return out;
+  };
+  /** Parts cut off from their districts (a county's share moves as one, also where only its neighbors joined it) go to the district
+   *  they border most; the repair that follows evens out the rest. */
+  const attach = (asg: Int32Array): Int32Array => {
+    for (let round = 0; round < 20; round++) {
+      const all = allPieces(asg), size = all.map((q) => q.reduce((t, u) => t + pop[u], 0)), main = new Map<number, number>();
+      if (all.length <= k) break;
+      all.forEach((q, i) => { const d = asg[q[0]], m = main.get(d); if (m === undefined || size[i] > size[m]) main.set(d, i); });
+      all.forEach((q, i) => {
+        const d = asg[q[0]];
+        if (main.get(d) === i) return;
+        const by = new Map<number, number>();
+        for (const u of q) for (let e = start[u]; e < start[u + 1]; e++) if (usable[e] && asg[nbr[e]] !== d) by.set(asg[nbr[e]], (by.get(asg[nbr[e]]) ?? 0) + elen[e] + 1e-9);
+        const to = [...by].sort((x, y) => y[1] - x[1])[0]?.[0];
+        if (to !== undefined) for (const u of q) asg[u] = to;
+      });
+    }
+    return asg;
+  };
   /** Set S in connected parts over land. */
   const parts = (S: number[]) => {
     const left = new Set(S), out: number[][] = [];
@@ -510,7 +541,7 @@ export function hullPolish(I: HullInput, a0: Int32Array, until: number, stop: ()
   const ended = () => stop() || enough() || performance.now() >= until;
   const take = (b: Int32Array) => {
     const kb = I.key(b);
-    if (kb === null || kb <= cur!) { fails++; I.tried?.(b); return false; }
+    if (kb === null || kb <= cur! || allPieces(b).length > Math.max(k, allPieces(a).length)) { fails++; I.tried?.(b); return false; }
     a = b; cur = kb; changes++; fails = 0;
     return true;
   };
@@ -568,7 +599,7 @@ export function hullPolish(I: HullInput, a0: Int32Array, until: number, stop: ()
   };
   /** Heavy's next map to try: a redraw, or with a county limit as often whole counties moved. */
   let byCounty = false;
-  const next = (asg: Int32Array) => { byCounty = cap >= 0 && I.rand() < 0.5; if (!byCounty) return I.redraw!(asg); stage(); return countyMoves(asg); };
+  const next = (asg: Int32Array) => { byCounty = cap >= 0 && I.rand() < 0.5; if (!byCounty) return I.redraw!(asg); stage(); return attach(countyMoves(asg)); };
   let champ = a, champKey: number = cur, idle = 0, kicked = 0; // the best map; the work goes on from a shaken-up copy of it
   const tell = (s: string) => { if (cur! > champKey) say?.(s, a); };
   /** Stuck: note the map if it is the best, then shake the best one up; false once `kicks` in a row gave nothing. */
