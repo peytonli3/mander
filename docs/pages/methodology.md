@@ -21,11 +21,9 @@ Compactness is shown as a percentage. 0% is set as the average score of the leas
 
 ## Gerrymander grade
 
-The gerrymander grade compares a map with the state's random maps. A map gets a worse grade the more seats it gives one party beyond what random maps give it, and the fewer competitive districts it has.
+The gerrymander grade compares a map with the state's random maps. A map gets a worse grade the more extra seats it gives one party beyond what random maps give it, and the fewer competitive districts it has.
 
-### Extra seats
-
-Extra seats are the seats a party wins beyond the median random map. Each one counts more the rarer it is: `1 − 2 × the share of random maps where the party wins that many`.
+Each extra seat counts more the rarer it is: `1 − 2 × the share of random maps where the party wins that many`.
 
 For example, Democrats win 5 of 14 seats in the median random map and 8 in the map being graded:
 
@@ -37,8 +35,6 @@ That adds up to 2.3 extra seats, before two adjustments:
 
 - Extra seats that only bring a party up to its share of the statewide vote count a quarter as much.
 - Close seats are counted partly. Half of a district's seat goes to whoever won it, and the other half is split by each party's chance of winning it (a normal curve, 2 points of vote share wide). Otherwise a single seat won by a handful of votes could change the grade.
-
-### From extra seats to a letter
 
 Extra seats are counted for the 2024 result, and again with the whole state shifted by up to 20 points of vote share toward either party. The 2024 result is half the score and the average of the shifts is the other half, with small shifts counting most (a Student t curve, 4 degrees of freedom, 5 points wide). The shifts catch maps where several seats sit just out of the other party's reach.
 

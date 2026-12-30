@@ -8,7 +8,7 @@ Gerrymanders are found and judged solely using voting data from the 2024 preside
 
 With random maps, Trump wins about 235 of the 435 House seats and Harris about 200. If Republicans drew every map, they could win 366. Meanwhile, if Democrats did, they could win 356, for an overall swing of approximately 290 seats. However, many of these seats would be extremely fragile and susceptible to flipping.
 
-The current maps give Democrats 201 seats, almost exactly the random average. Several are strong gerrymanders, but they go in both directions and roughly offset each other.
+Harris carried 201 of the current districts, almost exactly the random average. Several of the current maps are strong gerrymanders, but they go in both directions and roughly offset each other.
 
 ## Compact maps don't stop gerrymandering
 
@@ -18,11 +18,9 @@ Here, a map's compactness is scored from 0%, about what the messiest random maps
 
 [[chart: limits]]
 
-Democrats lose more to compactness restrictions than Republicans do. The likely reason is that their voters are concentrated in cities, and spreading them over many districts takes long, thin districts.
-
 ## Keeping counties whole removes some of the advantage
 
-The other common rule is to avoid splitting counties. With no compactness rule at all, it removes about a third of the Republican advantage and 40% of the Democratic one. Adding the strictest compactness rule on top brings both parties to their lowest totals. Even then, Republicans can still win 71 seats more than random maps give them, and Democrats 75.
+The other common rule is to avoid splitting counties. With no compactness rule at all, it removes about a third of the Republican advantage and 40% of the Democratic one. Adding the strictest compactness rule on top brings both parties to their lowest totals. Even then, Republicans can still win 69 seats more than random maps give them, and Democrats 71.
 
 ## Gerrymanders rely on narrow wins
 
@@ -36,7 +34,7 @@ There is a tradeoff here between more seats and safer seats: if a mapmaker would
 
 ## Far more districts could be competitive
 
-On the current maps, 76 of the 435 districts are decided by a margin under 10%, while random maps average 114. Meanwhile, maps drawn for as many close districts as possible have 269. Many of today's safe seats could be competitive with different boundaries.
+On the current maps, the 2024 presidential margin was under 10 points in 76 of the 435 districts, while random maps average 114. Meanwhile, maps drawn for as many close districts as possible have 277. Many of today's safe seats could be competitive with different boundaries.
 
 ## Statehouses
 
@@ -64,9 +62,9 @@ Maps drawn by courts, independent commissions or both parties together score far
 
 Each map is measured by how far it is from giving each racial and ethnic group a share of the districts that matches its share of the state's adults. Each district counts toward the groups that live there, mostly the largest one, and the score adds up how far each group ends up from its fair share. The comparison covers the 37 states with three or more districts.
 
-- Most current maps come closer than random maps. In 28 of the 37 states, the map in use is closer than a typical random map, and in 19 it is closer than 9 out of 10 random maps. Mapmakers draw districts around minority communities on purpose, often because the Voting Rights Act requires it, while random maps tend to split those communities up.
-- Republican gerrymanders are usually further off. In 21 states, the strongest Republican gerrymander is further off than 9 out of 10 random maps. Race and party overlap, especially in the South, so a map that splits up or packs in Democratic voters does the same to Black and Hispanic voters.
-- Democratic gerrymanders vary by region. In Maryland, Michigan, Minnesota, New Jersey, Pennsylvania and Virginia, the strongest Democratic map is further off than any random map, because it spreads dense city neighborhoods across several districts. In Alabama, Louisiana and Mississippi it comes closer than the map in use: to win more seats there, Democrats have to draw more districts where Black voters are a majority or close to one.
+- Most current maps come closer than random maps. In 28 of the 37 states, the map in use is closer than a typical random map, and in 19 it is closer than 9 out of 10 random maps.
+- Republican gerrymanders are usually further off. In 20 states, the strongest Republican gerrymander is further off than 9 out of 10 random maps.
+- Democratic gerrymanders vary by region. In Maryland, Michigan, Minnesota, New Jersey, Pennsylvania and Virginia, the strongest Democratic map is further off than any random map. In Alabama, Louisiana and Mississippi it comes closer than the map in use.
 - Tennessee's current map is further off than every random map: it divides Nashville's and Memphis' Black populations among three districts each.
 
 ## Mid-decade redraws
@@ -81,8 +79,8 @@ A gerrymander wins many seats by narrow margins, so a big enough swing can flip 
 
 The 2026 Senate races give some idea of this. In North Carolina, South Carolina, Florida, Louisiana and Mississippi, Democrats did 5 to 12 points better than Harris did in 2024. With those Senate votes applied to the same maps:
 
-- The strongest Republican gerrymanders, which give Democrats no seats on the 2024 vote in any of these states, give them all 14 seats in North Carolina, 12 of 28 in Florida and at least half the seats in the other three states. Even the maps built to hold every seat by 10 points fail in North Carolina.
+- The strongest Republican gerrymanders, which give Democrats no seats on the 2024 vote in any of these states, give them all 14 seats in North Carolina, 13 of 28 in Florida and at least half the seats in the other three states. Even the maps built to hold every seat by 10 points fail in North Carolina.
 - The strongest Democratic gerrymanders gain almost nothing. Their seats were already spread as far as they go, so a good year can't add more.
 - The most compact maps move with the vote, from 6 to 12 Democratic seats in North Carolina and from 8 to 11 in Florida.
 
-However, these results use 2026 US Senate results rather than House results, and strong performers like Roy Cooper (North Carolina) run well ahead of other candidates from their parties.
+However, these results use 2026 U.S. Senate results rather than House results, and strong performers like Roy Cooper (North Carolina) run well ahead of other candidates from their parties.
