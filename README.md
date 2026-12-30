@@ -50,8 +50,8 @@ come from `pipeline/site/site_findings.py`. [docs/records/methodology.md](docs/r
   population, deviation, Harris share and warnings for disconnected districts. Color by Districts (each its own color),
   District totals or Precinct totals; the last two follow the "Shown" choice (any election on file, or a group's share of
   the voting-age population), as does the district table. "Balance & polish" runs a search in the browser (Web Worker)
-  from the drawing: it balances population first (giving up a seat only as a fallback), then polishes compactness and
-  removes small county splits. Exit goes back to viewing and asks once whether to save a new map.
+  from the drawing: it balances population first (giving up a seat only as a fallback), then polishes shapes and the
+  map's score. Exit goes back to viewing and asks once whether to save a new map.
 - **Saving:** Save puts a map in "My maps" (kept in the browser), copies a link (`web/src/map/plancode.ts`), downloads a map
   file (JSON) or exports to other formats. A saved map is saved again as it is edited, undo history included
   (`web/src/map/history.ts`). Load opens My maps or a file: a map file, a 2020 Census block assignment CSV or an exported
@@ -64,6 +64,17 @@ copies only the files visitors use, packed (`web/scripts/pack.ts`) and compresse
 browsers keep everything under `data/` for good. Map tiles (`.pmtiles`) are cut into 64 KB parts (32 KB for the national file; `web/src/shared/tiles.ts`),
 so any static host works: no range requests needed and no file is over 25 MB. `web/public/data-trial`, a link to `data/trial` made for trial
 work, is left out.
+
+## Tests
+
+Run both before every upload, after the build (about a minute and a half together):
+
+```sh
+pipeline/limited.sh .venv/bin/python -m pytest tests   # every optimized map follows its rules; LICENSE, build
+cd web && npm test                                     # the page's optimizer on real states
+```
+
+`MAPS=data/staging/...` in front of the first checks another set of maps before it goes on the site.
 
 ## Data pipeline
 
