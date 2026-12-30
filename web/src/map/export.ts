@@ -11,11 +11,12 @@ import sizes from "./exportsizes.json";
 /** Carried in every file that has room for it (user, 2026-12-17). Block and precinct CSVs have none: a note line would
  *  break imports into other programs, so the export dialog shows the terms instead. */
 export function termsNote(): string {
-  return "For noncommercial, nonpartisan use only, and never for gerrymandering: drawing a plan, district or community of " +
-    "interest map to favor or disfavor an incumbent, candidate, donor or political party, or to deny racial or language " +
-    "minorities an equal opportunity to participate and elect representatives of their choice. Anyone it is shared with must " +
-    "agree to the same terms; any other use needs written permission. Ask for written permission before submitting or proposing a map for " +
-    "adoption to any commission, legislature, court or other governmental body. Credit Mandle in any use. " +
+  return "For noncommercial use only, and in a manner which will not involve any gerrymandering in an actual redistricting process: " +
+    "drawing a plan, district or community of interest map for adoption by any commission, legislature, court or other governmental " +
+    "body, or submitting, proposing or advocating for the adoption of one, to favor or disfavor an incumbent, candidate, donor or " +
+    "political party, or to deny racial or language minorities the equal opportunity to participate in the political process and elect " +
+    "representatives of their choice. Anyone it is shared with must agree to the same terms; any other use needs prior written consent. " +
+    "Not an official map, and not sponsored or endorsed by Mandle. Credit Mandle in any use. " +
     `Terms of use: ${new URL("./terms.html", location.href).href}. ` +
     "This map was created using data from the Redistricting Data Hub. Precinct boundaries: The New York Times " +
     "(NYT Computational Use of Data Agreement, Non-Commercial).";

@@ -1,34 +1,34 @@
 # Terms of use
 
-Effective date: December 29, 2026
+Effective date: December 30, 2026
 
 These terms are an agreement between you and the operators of mandlemaps.org ("Mandle", "we" and "us"). They cover the website at mandlemaps.org, and the maps, data, files and tools made available through it (together, the "Service"). By using the Service, or by downloading anything from it, you agree to these terms. If you do not agree to any of these terms, please do not use the Service.
 
 ## Permitted use
 
-We grant you permission to use the Service, and to copy and share the maps and data obtained from it, solely for noncommercial use, not for any resale, not for any illegal purposes, and in a nonpartisan manner which will not involve any gerrymandering.
+We grant you permission to use the Service, and to copy and share the maps and data obtained from it, solely for noncommercial use, not for any resale, not for any illegal purposes, and in a manner which will not involve any gerrymandering in a redistricting process.
 
 "Noncommercial" means not primarily intended for or directed towards commercial advantage or monetary compensation.
 
-"Gerrymandering" means drawing a community of interest map, legislative district or districting plan to favor or disfavor an incumbent, candidate, donor or political party, or to deny racial or language minorities the equal opportunity to participate in the political process and elect representatives of their choice.
+"Gerrymandering in a redistricting process" means drawing a community of interest map, legislative district or districting plan for adoption by any commission, legislature, court or other governmental body, or submitting, proposing or advocating for the adoption of one, to favor or disfavor an incumbent, candidate, donor or political party, or to deny racial or language minorities the equal opportunity to participate in the political process and elect representatives of their choice. The foregoing does not restrict the creation, analysis or sharing of maps solely for research, educational or informational purposes.
 
 The Service includes districting plans generated to favor a political party ("Example Maps"). Example Maps are provided solely for research, educational and informational purposes.
 
-Ask for our written consent before using any map obtained from or drawn with the Service, including any Example Map, or any plan substantially derived from one, in a submission, proposal or testimony to a commission, legislature, court or other governmental body, or in advocating for its adoption by one. You can ask through the [contact page](./contact.html). Our consent does not waive the license or terms of any data source.
+Subject to these terms, you may use any map obtained from or drawn with the Service in public testimony and in submissions to commissions, legislatures, courts or other governmental bodies. You may not assert or imply that any such map is an official map, or that it is connected with, or sponsored, endorsed, or granted official status by, Mandle.
 
-You must obtain our prior written consent to use the Service for any other purposes. We reserve all rights that are not expressly granted to you under these terms or by law.
+You must obtain our prior written consent to use the Service for any other purposes. Our consent does not waive the license or terms of any data source. We reserve all rights that are not expressly granted to you under these terms or by law.
 
 ## Sharing and credit
 
 You agree not to make the maps or data available, in whole or in part, to any other person or entity unless they agree to use them under these terms.
 
-In any public use of the maps, the data, or a map drawn with the Service, including publications and any submission or testimony we have consented to, you agree to credit Mandle and the sources of the data used, in the manner each source requires. If data from the Redistricting Data Hub was used, you agree to state: "This map was created using data from the Redistricting Data Hub." If data from The New York Times was used, you must give credit to The New York Times.
+In any public use of the maps, the data, or a map drawn with the Service, including academic use, public testimony, submissions to commissions, legislatures or courts, or other dissemination, you agree to credit Mandle and the sources of the data used, in the manner each source requires. If data from the Redistricting Data Hub was used, you agree to state: "This map was created using data from the Redistricting Data Hub." If data from The New York Times was used, you must give credit to The New York Times.
 
 Nothing in these terms constitutes or may be construed as permission to assert or imply that you are, or that your use of the Service is, connected with, or sponsored, endorsed, or granted official status by, Mandle or any of the data sources credited here.
 
 ## Data from other sources
 
-The data comes from many sources, all listed under [Sources and credits](./sources.html). Data from another source remains subject to that source's own license or terms. If those conflict with these terms, the source's license or terms apply to that data.
+The data comes from many sources, all listed under [Sources and credits](./sources.html). Data from another source remains subject to that source's own license or terms. If those conflict with these terms, the source's license or terms apply to that data. Data from the Redistricting Data Hub is subject to its [terms and conditions of use](https://redistrictingdatahub.org/terms/).
 
 Precinct boundaries come mostly from The New York Times, under the [NYT Computational Use of Data Agreement (Non-Commercial)](https://github.com/nytimes/presidential-precinct-map-2024/blob/main/LICENSE). By downloading or sharing that data, you agree to be bound by that agreement. You must give credit to The New York Times in any public display or use of the data, and require anyone you share it with to do the same.
 
@@ -36,11 +36,11 @@ Election results come from the Redistricting Data Hub, The New York Times, Call 
 
 ## Maps you draw
 
-You own the maps you draw. The data they contain remains subject to these terms and to the terms of its sources. Ask for our written consent before submitting or proposing them for adoption, as described under Permitted use. You are responsible for the maps you draw, publish or submit, and for complying with any applicable laws and rules.
+You own the maps you draw. The data they contain remains subject to these terms and to the terms of its sources. You are responsible for the maps you draw, publish or submit, and for complying with any applicable laws and rules.
 
 ## Information only
 
-Votes in many precincts are estimates, and some 2026 results are approximations. Nothing in the Service is an official election result, an official district boundary, or an official population count. You are responsible for checking any map or data against official sources before relying on it, including in any submission we have consented to.
+Votes in many precincts are estimates, and some 2026 results are approximations. Nothing in the Service is an official election result, an official district boundary, or an official population count. You are responsible for checking any map or data against official sources before relying on it.
 
 We are not a law firm and do not provide legal services or legal advice. Use of the Service does not create a lawyer-client or other relationship.
 

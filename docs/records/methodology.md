@@ -745,6 +745,8 @@ setting and compactness level.
 - 2026-12-30 (user), even population in the tie-breaker: 0.1 x (1 - average deviation / the chamber's limit), in every setting with a
   tie-breaker (not Most compact or Fewest county splits). Same term in the searches (Rust), the picks and polish (Python, C) and the site.
   Every map was re-polished with border moves (pipeline/optimize/repolish.py), no new searches.
+- 2026-12-30 (user), terms of use: only gerrymandering in an actual redistricting process is banned (the Hub's definition, limited to plans for
+  adoption), and maps may be submitted without asking, but not presented as official or endorsed (the Creative Commons clause).
 - 2026-12-27: `scheduler.py --bootstrap` left the gerrymander settings off for a new U.S. House set, so its rounds had nothing to
   search (found on Hawaii). It now turns them on after the base maps.
 - 2026-12-27 (user), findings, "How the Republican redraws did in 2026": NC, TX, FL, TN, LA, AL. 2026 House results by district from Call the

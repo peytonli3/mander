@@ -3944,7 +3944,7 @@ function showShare() {
   $("notice-body").innerHTML = `<div class="mymaps-tools"><button type="button" data-act="link">Copy link</button><button type="button" data-act="file">Download map file</button></div><input type="text" class="link-out" readonly aria-label="Link" hidden /><p class="mymaps-msg" role="status"></p>` +
     `<h3 class="mymaps-h">Export</h3><div class="export-menu">` +
     EXPORT_FORMATS.map(([v, l]) => `<button type="button" data-format="${v}">${esc(l)}</button>`).join("") + `</div>` +
-    `<p class="planline">By downloading, you agree to the <a href="./terms.html" target="_blank" rel="noopener">terms of use</a>: noncommercial, nonpartisan use only, and no gerrymandering. Ask for written permission before submitting or proposing a map for adoption. Credit Mandle and the <a href="./sources.html" target="_blank" rel="noopener">data sources</a>.</p>`;
+    `<p class="planline">By downloading, you agree to the <a href="./terms.html" target="_blank" rel="noopener">terms of use</a>: noncommercial use only, and no gerrymandering in an actual redistricting process. Do not present a map as official or as endorsed by Mandle. Credit Mandle and the <a href="./sources.html" target="_blank" rel="noopener">data sources</a>.</p>`;
   const body = $("notice-body"), say = (t: string) => { body.querySelector(".mymaps-msg")!.textContent = t; };
   body.querySelector('[data-act="link"]')!.addEventListener("click", () => {
     const now = shownMap(), out = body.querySelector<HTMLInputElement>(".link-out")!;
@@ -5847,7 +5847,7 @@ function buildFooter() {
     <p><a href="./">Home</a> · <a href="./findings.html" target="_blank" rel="noopener">Findings</a> ·
       <a href="./detecting.html" target="_blank" rel="noopener">Detecting gerrymanders</a> · <a href="./methodology.html" target="_blank" rel="noopener">Methodology</a> · <a href="./sources.html" target="_blank" rel="noopener">Sources</a> · <a href="./terms.html" target="_blank" rel="noopener">Terms of use</a></p>
     <p>Basemap: <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> © <a href="https://openmaptiles.org" target="_blank" rel="noopener">OpenMapTiles</a>, data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>.</p>
-    <p class="muted">Noncommercial, nonpartisan use only; not for gerrymandering (<a href="./terms.html" target="_blank" rel="noopener">terms of use</a>).</p>`;
+    <p class="muted">Noncommercial use only; not for gerrymandering in an actual redistricting process (<a href="./terms.html" target="_blank" rel="noopener">terms of use</a>).</p>`;
 }
 
 main().catch((err) => {
