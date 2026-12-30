@@ -5670,7 +5670,9 @@ function toggleOptimize(random = false) {
   const errors: string[] = [], done: boolean[] = [];
   let tryTimer = 0, shown: ArrayLike<number> | null = null; // (the best map so far, on screen between tries)
   let finished = 0, lastPreview = 0, stopped = false, stage = 0;
-  const meets = (asg: ArrayLike<number>, k: GerryKey) => k.ppMean + 1e-9 >= ppFloor && (!county || splitsOf(asg) <= splitCap);
+  /** Every district in one piece: checked here too, whatever the search says (2026-12-31). */
+  const whole = (asg: ArrayLike<number>) => usablePieces(asg, K, true).every((x, d) => d === 0 || x === 1);
+  const meets = (asg: ArrayLike<number>, k: GerryKey) => whole(asg) && k.ppMean + 1e-9 >= ppFloor && (!county || splitsOf(asg) <= splitCap);
   const started = performance.now();
   let endTimer = 0;
   const finalize = () => {
@@ -5698,10 +5700,11 @@ function toggleOptimize(random = false) {
       // the limits weren't all met: the best it got is kept, whatever it misses, never the drawing as it was (user, 2026-12-26)
       const got: { assign: ArrayLike<number>; past?: number }[] = results.length ? results : snapshots.filter((s) => s !== null);
       const top = got.map((r) => ({ r, k: keyOf(r.assign) }))
-        .sort((x, y) => (x.r.past ?? 0) - (y.r.past ?? 0) || Math.max(x.k.maxDev, tol + 1e-9) - Math.max(y.k.maxDev, tol + 1e-9) || (county ? Math.max(splitsOf(x.r.assign), splitCap) - Math.max(splitsOf(y.r.assign), splitCap) : 0) || Math.min(y.k.ppMean, ppFloor) - Math.min(x.k.ppMean, ppFloor) || better(x.k, y.k))[0]; // (then the closest to the compactness level)
+        .sort((x, y) => Number(whole(y.r.assign)) - Number(whole(x.r.assign)) || (x.r.past ?? 0) - (y.r.past ?? 0) || Math.max(x.k.maxDev, tol + 1e-9) - Math.max(y.k.maxDev, tol + 1e-9) || (county ? Math.max(splitsOf(x.r.assign), splitCap) - Math.max(splitsOf(y.r.assign), splitCap) : 0) || Math.min(y.k.ppMean, ppFloor) - Math.min(x.k.ppMean, ppFloor) || better(x.k, y.k))[0]; // (then the closest to the compactness level)
       finishOptimizing(top ? outward(top.r.assign) : null);
       if (!top) { $("opt-status").textContent = `Could not optimize: ${errors[0] ?? "no result"}.`; return; }
       const miss: string[] = [];
+      if (!whole(top.r.assign)) miss.push("Unable to keep every district in one piece");
       if (top.k.maxDev > tol + 1e-9) {
         const big = p.pop.reduce((t, x) => Math.max(t, x), 0);
         miss.push(`Unable to balance population within ${pctTol(tol)}: closest found is ${(top.k.maxDev * 100).toFixed(1)}% off` +
