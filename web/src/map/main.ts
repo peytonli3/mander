@@ -27,6 +27,7 @@ import { type CountyPart, DistrictFocus, type FocusSpec } from "./focus";
 import type { NatSetting, NatYear, SeatRow } from "./national";
 import { COUNTY_KINDS, OPT_KINDS, POWER_MARGIN, choiceLabel, findPlan, findPlans, floorLevels, forgetOptimized, gerryEntry, loadOptPlans, loadOptimized, optAssignment } from "./optimized";
 import type { OptChoice, OptEntry, Optimized } from "./optimized";
+import { powerScorer } from "../shared/power";
 import { dhondt, evenReps, membersOf, planReps } from "../shared/members";
 import { CUSHION, DEFAULT_TIDY, capped, compareKeys, evaluatePlan, evenness, isTied, gerryKey, withReps, makeContext, median, percentileOf, waterCrossings, winChance } from "../shared/metrics";
 import type { GerryKey, PlanContext, PlanResult, TidyWeights } from "../shared/metrics";
@@ -350,7 +351,7 @@ let pendingPlan: { state: string; chamber: string; code: string; old: boolean; s
 // optimizing a drawn plan (Web Worker)
 // target: whose seats to protect ("none" = Unbiased: population and compactness only); margin: which seats count, as the
 // site's settings (buttons removed 2026-12-09, back 2026-12-23: drawing a map for +5..+20 or In reach needs them)
-const optSettings = { target: "none" as "dem" | "rep" | "none", margin: 0, floor: 0, effort: "light" as Effort }; // floor: index into the site's levels
+const optSettings = { target: "none" as "dem" | "rep" | "none", margin: 0, floor: 0, county: false, effort: "light" as Effort }; // floor: index into the site's levels
 // (user, 2026-12-22) effort levels in place of run times: each stops when it stalls, at the latest at its ceiling
 type Effort = "balance" | "light" | "medium" | "heavy"; // (balance: population only, 2026-12-25)
 const EFFORT_CEILING: Record<Effort, number> = { balance: 60, light: 60, medium: 120, heavy: 600 };
@@ -5104,9 +5105,14 @@ function wireDraw() {
   pick("#opt-margin", "margin", (v) => { optSettings.margin = Number(v); });
   pick("#opt-floor", "floor", (v) => { optSettings.floor = Number(v); });
   pick("#opt-time", "effort", (v) => { optSettings.effort = v as Effort; });
+  $<HTMLInputElement>("opt-county").addEventListener("change", (e) => { optSettings.county = (e.target as HTMLInputElement).checked; renderOptControls(); });
   $("opt-run").addEventListener("click", () => toggleOptimize());
   renderOptControls();
 }
+
+/** Statehouses (user, 2026-12-30): the seats for a majority, a supermajority and blocking one, whose chances the polisher protects in
+ *  place of seats at a margin; undefined elsewhere. */
+const powerSeats = (): number[] | undefined => optimized?.meta.plans.find((e) => e.kind === "power")?.power_seats;
 
 function renderOptControls() {
   const on = (sel: string, attr: string, val: unknown) => {
@@ -5116,15 +5122,20 @@ function renderOptControls() {
   };
   on("#opt-target", "target", optSettings.target);
   on("#opt-margin", "margin", optSettings.margin);
-  $("opt-margin").hidden = optSettings.target === "none"; // (Unbiased counts no seats)
-  // compactness: the site's levels (ignoring counties); without optimized maps only "no limit"
-  const levels = optimized ? floorLevels(optimized, false) : [0];
+  const odds = powerSeats();
+  $("opt-margin").hidden = optSettings.target === "none" || Boolean(odds); // (Unbiased counts no seats)
+  for (const [t, x] of [["dem", "D"], ["rep", "R"]]) document.querySelector(`#opt-target [data-target="${t}"]`)!.textContent = `Protect ${x} ${odds ? "odds" : "seats"}`;
+  // compactness: the site's levels (keeping counties whole: the county ones, a share of the most compact county-following map;
+  // user, 2026-12-30); without optimized maps only "no limit", and no county limit
+  const levels = optimized ? floorLevels(optimized, optSettings.county) : [0];
+  $("opt-county-row").hidden = !optimized;
+  $<HTMLInputElement>("opt-county").checked = optSettings.county;
   if (optSettings.floor >= levels.length) optSettings.floor = 0;
   $("opt-floor").hidden = levels.length < 2;
   for (const b of document.querySelectorAll<HTMLButtonElement>("#opt-floor button[data-floor]")) {
     const i = Number(b.dataset.floor);
     b.hidden = i >= levels.length;
-    b.textContent = i === 0 ? "Any compactness" : `≥ ${floorPercent(levels[i])}%`;
+    b.textContent = i === 0 ? "Any compactness" : `≥ ${floorPercent(levels[i], optSettings.county)}%`;
   }
   on("#opt-floor", "floor", optSettings.floor);
   on("#opt-time", "effort", optSettings.effort);
@@ -5559,15 +5570,17 @@ function toggleOptimize(random = false) {
   const { elen, usable, land: landE } = graphArrays(data, ctx, adj);
   // the Random start: an empty drawing filled in and balanced, no polishing
   const effort: Effort = random ? "balance" : optSettings.effort, balanceOnly = effort === "balance";
-  const levels = optimized ? floorLevels(optimized, false) : [0];
+  const county = !random && optSettings.county && Boolean(optimized), splitCap = county ? optimized!.meta.county_split_cap : Infinity;
+  const levels = optimized ? floorLevels(optimized, county) : [0];
   const ppFloor = balanceOnly ? 0 : levels[Math.min(optSettings.floor, levels.length - 1)] ?? 0;
   const tw = tidyWeights();
   const tol = popTol();
   // whose seats to protect: Unbiased runs as "dem" internally but scores no seats (worker unbiased)
   const unbiased = random || optSettings.target === "none";
   const target: "dem" | "rep" = unbiased ? "dem" : (optSettings.target as "dem" | "rep");
-  const margin = unbiased ? 0 : optSettings.margin;
-  // county index per precinct (county splits: polish penalty, end-of-run cleanup -- 2026-12-09)
+  const power = unbiased || mem ? undefined : powerSeats(), odds = power ? powerScorer(K, power) : null;
+  const margin = unbiased || power ? 0 : optSettings.margin;
+  // county index per precinct (county splits)
   const ctyId = new Map<string, number>();
   const ctyIdx = Int32Array.from(p.county, (c) => { let j = ctyId.get(c); if (j === undefined) ctyId.set(c, j = ctyId.size); return j; });
   const splitsOf = (asg: ArrayLike<number>) => {
@@ -5580,7 +5593,7 @@ function toggleOptimize(random = false) {
     pop: Float64Array.from(p.pop), dem: Float64Array.from(p.dem), rep: Float64Array.from(p.rep),
     area: Float64Array.from(p.area), outer: Float64Array.from(p.outer_len),
     assign: random ? new Int32Array(n) : Int32Array.from(inward(dr.assign)), tol, target, margin, ppFloor,
-    tidy: { safety: unbiased ? 0 : tw.safety, pp_mean: tw.pp_mean, pp_cap: tw.pp_cap ?? 0, pp_zero: tw.pp_zero ?? 0 },
+    tidy: { safety: unbiased ? 0 : tw.safety, pp_mean: tw.pp_mean, pp_cap: tw.pp_cap ?? 0, pp_zero: tw.pp_zero ?? 0, pop: tw.pop ?? 0 },
     seconds: EFFORT_CEILING[effort], seed: 0, effort: effort === "balance" ? "light" : effort, balanceOnly,
     xy: xyCache.get(data.code) ?? undefined,
     usable, land: landE,
@@ -5588,17 +5601,26 @@ function toggleOptimize(random = false) {
     water: { search: 0.25, tidy: tw.water, cap: Math.max(1, Math.round(tw.water_cap * K), tw.water_cap_min) },
     keepSeats: !unbiased, // (protecting a party: never gives one of its seats away -- user, 2026-12-09)
     unbiased,
-    county: ctyIdx,
+    county: ctyIdx, splitCap: county ? splitCap : undefined, power,
   };
   optOriginal = Uint16Array.from(dr.assign);
   // parallel searches from different seeds; the best is kept, ranked like the site
   const nW = random ? 1 : Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
   const party = target === "dem" ? "D" : "R", by = byMargin(margin);
-  const better = (x: GerryKey, y: GerryKey) => (unbiased ? y.ppMean - x.ppMean : compareKeys(y, x));
+  const neat = (x: GerryKey) => tw.pp_mean * capped(x.ppMean, tw) + (tw.pop ?? 0) * x.even; // (Unbiased: compactness and even population)
+  /** A map's statehouse score for the party (out of 3). */
+  const oddsOf = (asg: ArrayLike<number>) => {
+    const D = new Float64Array(K + 1), V = new Float64Array(K + 1);
+    for (let i = 0; i < n; i++) { D[asg[i]] += (target === "dem" ? p.dem : p.rep)[i]; V[asg[i]] += p.dem[i] + p.rep[i]; }
+    return odds!.score((d) => (V[d + 1] > 0 ? D[d + 1] / V[d + 1] : 0.5));
+  };
+  /** The site's statehouse ranking: the score in seats, then every tie-breaker. */
+  const full = (x: GerryKey) => K * x.odds! + neat(x) + input.water.tidy * (1 - Math.min(x.crossings, input.water.cap) / input.water.cap);
+  const better = (x: GerryKey, y: GerryKey) => (odds ? full(y) - full(x) : unbiased ? neat(y) - neat(x) : compareKeys(y, x));
   // before -> after: population deviation, compactness, seats, residents moved (2026-12-09)
   const totalPop = p.pop.reduce((t, x) => t + x, 0);
-  const keyOf = (asg: ArrayLike<number>) => gerryKey(ctx, asg, K, target, margin, tw, mem);
-  const ppText = (pp: number) => (optimized ? `${floorPercent(pp)}%` : pp.toFixed(3));
+  const keyOf = (asg: ArrayLike<number>): GerryKey => ({ ...gerryKey(ctx, asg, K, target, margin, tw, mem), odds: odds ? oddsOf(asg) : undefined });
+  const ppText = (pp: number) => (optimized ? `${floorPercent(pp, county)}%` : pp.toFixed(3));
   const summary = (drawn: ArrayLike<number>, after: ArrayLike<number>) => {
     const before = inward(drawn);
     const k0 = gerryKey(ctx, before, K, "dem", 0, tw, mem), k1 = gerryKey(ctx, after, K, "dem", 0, tw, mem);
@@ -5611,6 +5633,7 @@ function toggleOptimize(random = false) {
     const was = (x: string | number) => (whole ? `${x} → ` : "");
     return `population off by ${was(`${(k0.maxDev * 100).toFixed(2)}%`)}${(k1.maxDev * 100).toFixed(2)}%; ` +
       `compactness ${was(ppText(k0.ppMean))}${ppText(k1.ppMean)}; seats ${was(seatsTxt(k0))}${seatsTxt(k1)}; ` +
+      (odds ? `${party} statehouse score ${was(oddsOf(before).toFixed(2))}${oddsOf(after).toFixed(2)} of 3; ` : "") +
       (margin !== 0 ? `${party} seats${by} ${was(atMargin(before))}${atMargin(after)}; ` : "") +
       `county splits ${was(splitsOf(before))}${splitsOf(after)}` +
       (have.size > 1 || !have.has(0) ? `; ${(100 * moved / totalPop).toFixed(1)}% of residents in a different district` : "");
@@ -5619,15 +5642,21 @@ function toggleOptimize(random = false) {
   const latest: { score: number; pp: number }[] = Array.from({ length: nW }, () => ({ score: -Infinity, pp: 0 }));
   const results: { assign: Int32Array; feasible: boolean; steps: number; note: string; past?: number }[] = [];
   const snapshots: ({ assign: Int32Array; feasible: boolean; steps: number } | null)[] = Array.from({ length: nW }, () => null);
-  const errors: string[] = [];
+  const errors: string[] = [], done: boolean[] = [];
+  let tryTimer = 0, shown: ArrayLike<number> | null = null; // (the best map so far, on screen between tries)
   let finished = 0, lastPreview = 0, stopped = false, stage = 0;
+  const meets = (asg: ArrayLike<number>, k: GerryKey) => k.ppMean + 1e-9 >= ppFloor && (!county || splitsOf(asg) <= splitCap);
+  const started = performance.now();
+  let endTimer = 0;
   const finalize = () => {
     stopOptimizing = null;
+    clearTimeout(endTimer);
+    clearTimeout(tryTimer);
     if (stopped) {
       // stopped: keep the map as it is now (best search so far), even if not yet balanced or compact enough; Undo
       // goes back to the drawing
       const ok = results.filter((r) => r.feasible).map((r) => ({ r, k: keyOf(r.assign) }))
-        .filter((x) => x.k.ppMean + 1e-9 >= ppFloor).sort((x, y) => better(x.k, y.k));
+        .filter((x) => meets(x.r.assign, x.k)).sort((x, y) => better(x.k, y.k));
       const top = latest.reduce((bi, x, j) => (snapshots[j] && x.score > latest[bi].score ? j : bi), 0);
       const pick = ok[0]?.r.assign ?? snapshots[top]?.assign;
       finishOptimizing(pick ? outward(pick) : null);
@@ -5635,16 +5664,16 @@ function toggleOptimize(random = false) {
       const k = keyOf(pick);
       $("opt-status").textContent = `Stopped: ${fmtW(k.expected)} ${party} seats${by}; compactness ${ppText(k.ppMean)}` +
         (ok.length ? "." : k.maxDev > tol + 1e-9 ? `; population up to ${(k.maxDev * 100).toFixed(1)}% off.`
-          : ppFloor && k.ppMean < ppFloor ? ` (below ${floorPercent(ppFloor)}%).` : ".");
+          : ppFloor && k.ppMean < ppFloor ? ` (below ${floorPercent(ppFloor, county)}%).` : county && splitsOf(pick) > splitCap ? `; ${splitsOf(pick)} county splits.` : ".");
       return;
     }
     const ranked = results.filter((r) => r.feasible).map((r) => ({ r, k: keyOf(r.assign) }))
-      .filter((x) => x.k.ppMean + 1e-9 >= ppFloor).sort((x, y) => better(x.k, y.k));
+      .filter((x) => meets(x.r.assign, x.k)).sort((x, y) => better(x.k, y.k));
     if (!ranked.length) {
       // the limits weren't all met: the best it got is kept, whatever it misses, never the drawing as it was (user, 2026-12-26)
       const got: { assign: ArrayLike<number>; past?: number }[] = results.length ? results : snapshots.filter((s) => s !== null);
       const top = got.map((r) => ({ r, k: keyOf(r.assign) }))
-        .sort((x, y) => (x.r.past ?? 0) - (y.r.past ?? 0) || Math.max(x.k.maxDev, tol + 1e-9) - Math.max(y.k.maxDev, tol + 1e-9) || Math.min(y.k.ppMean, ppFloor) - Math.min(x.k.ppMean, ppFloor) || better(x.k, y.k))[0]; // (then the closest to the compactness level)
+        .sort((x, y) => (x.r.past ?? 0) - (y.r.past ?? 0) || Math.max(x.k.maxDev, tol + 1e-9) - Math.max(y.k.maxDev, tol + 1e-9) || (county ? Math.max(splitsOf(x.r.assign), splitCap) - Math.max(splitsOf(y.r.assign), splitCap) : 0) || Math.min(y.k.ppMean, ppFloor) - Math.min(x.k.ppMean, ppFloor) || better(x.k, y.k))[0]; // (then the closest to the compactness level)
       finishOptimizing(top ? outward(top.r.assign) : null);
       if (!top) { $("opt-status").textContent = `Could not optimize: ${errors[0] ?? "no result"}.`; return; }
       const miss: string[] = [];
@@ -5653,9 +5682,10 @@ function toggleOptimize(random = false) {
         miss.push(`Unable to balance population within ${pctTol(tol)}: closest found is ${(top.k.maxDev * 100).toFixed(1)}% off` +
           (big > (totalPop / (reps || K)) * ((mem ? Math.max(...mem) : 1) + tol) ? `. One ${p.unit_label ?? "precinct"} has ${int(big)} people, more than a district may have` : ""));
       }
-      if (top.k.ppMean + 1e-9 < ppFloor) miss.push(`Unable to reach ${floorPercent(ppFloor)}% compactness: highest compactness found is ${floorPercent(top.k.ppMean)}%`);
+      if (top.k.ppMean + 1e-9 < ppFloor) miss.push(`Unable to reach ${floorPercent(ppFloor, county)}% compactness: highest compactness found is ${floorPercent(top.k.ppMean, county)}%`);
+      if (county && splitsOf(top.r.assign) > splitCap) miss.push(`Unable to keep to ${splitCap} county split${splitCap === 1 ? "" : "s"}: fewest found is ${splitsOf(top.r.assign)}`);
       if (results.some((r) => r.note.startsWith("keep:")) && !miss.length) miss.push("Unable to keep every protected seat");
-      $("opt-status").textContent = miss.length ? miss.join(". ") : "Unable to meet every limit";
+      $("opt-status").textContent = (miss.length ? miss.join(". ") : "Unable to meet every limit") + (effort === "medium" ? ". Try Heavy." : effort === "light" ? ". Try Medium or Heavy." : "");
       return;
     }
     const b = ranked[0];
@@ -5670,22 +5700,41 @@ function toggleOptimize(random = false) {
     w.onmessage = (e: MessageEvent<OptMessage>) => {
       const m = e.data;
       if (!optWorkers) return;
+      if (m.type === "try") {
+        // nothing better for a second: a map being tried shows for 0.4 s, then the best one again (user, 2026-12-30)
+        const now = performance.now();
+        if (now - lastPreview < 1000) return;
+        lastPreview = now;
+        previewPlan(outward(m.assign));
+        clearTimeout(tryTimer);
+        tryTimer = window.setTimeout(() => { if (optWorkers) previewPlan(shown ?? optOriginal!); }, 400);
+        return;
+      }
       if (m.type === "progress") {
         latest[wi] = { score: m.phase === "prepared" ? -Infinity : m.score, pp: m.pp ?? 0 };
         if (m.assign) snapshots[wi] = { assign: m.assign, feasible: m.feasible, steps: m.steps };
         const top = latest.reduce((bi, x, j) => (x.score > latest[bi].score ? j : bi), 0);
         const now = performance.now();
-        if (m.assign && top === wi && now - lastPreview > 400) { lastPreview = now; previewPlan(outward(m.assign)); }
+        if (m.assign && top === wi && now - lastPreview > 400) { lastPreview = now; clearTimeout(tryTimer); previewPlan((shown = outward(m.assign))); } else if (m.assign && top === wi) shown = outward(m.assign);
         // the stage of the search furthest along (they move on at different times)
         stage = Math.max(stage, { balance: 1, shape: 2, score: 3 }[m.phase] ?? 0);
-        const steps = unbiased ? 2 : 3, pp = latest[top].pp;
-        if (stage && !random) $("opt-status").textContent = `Step ${stage} of ${steps}: ` + (stage === 1 ? "balancing population…"
-          : `${stage === 2 ? "cleaning up shapes" : `improving the ${party} ${EVAL_MARGINS.find(([x]) => x === margin)?.[1] ?? ""} score`}…` +
+        const light = effort === "light", steps = unbiased || (light && !ppFloor) ? 2 : 3, pp = latest[top].pp;
+        if (stage && !random) $("opt-status").textContent = `Step ${Math.min(stage, steps)} of ${steps}: ` + (stage === 1 ? "balancing population…"
+          : `${stage === 2 ? "cleaning up shapes" : `improving the ${party} ${odds ? "statehouse" : EVAL_MARGINS.find(([x]) => x === margin)?.[1] ?? ""} score`}…` +
             (pp ? ` ${ppText(pp)}${optimized ? " compact" : " compactness"} so far.` : ""));
       } else {
         if (m.type === "done") results.push(m); else errors.push(m.message);
         w.terminate();
+        done[wi] = true;
         if (++finished === nW) finalize();
+        // one map has every requirement: the other searches get as long again, then the best map so far counts (user, 2026-12-30)
+        else if (m.type === "done" && m.feasible && !endTimer && meets(m.assign, keyOf(m.assign))) {
+          endTimer = window.setTimeout(() => {
+            if (!optWorkers || finished === nW) return;
+            optWorkers.forEach((x, j) => { if (!done[j]) { x.terminate(); const sn = snapshots[j]; if (sn) results.push({ ...sn, note: "" }); } });
+            finalize();
+          }, performance.now() - started);
+        }
       }
     };
     w.postMessage({ ...input, seed: Math.floor(Math.random() * 2 ** 31) ^ (wi * 7919) });

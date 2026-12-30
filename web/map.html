@@ -148,7 +148,7 @@
           </div>
           <div class="fold shut" data-fold="polish" id="polish-box">
           <h2 id="polish-head" class="fold-h"><button type="button" class="fold-b" aria-expanded="true">Balance &amp; polish</button> <span class="info" tabindex="0" role="button" aria-label="About optimizing"
-            data-tip="Balances population, cleans up district shapes, then improves the score for the chosen margin. Protect keeps a party's seats. Unbiased ignores votes.<br><br>Takes up to 1 minute on Light, 2 on Medium and 10 on Heavy."></span></h2>
+            data-tip="Balances population, cleans up district shapes, then improves the score for the chosen margin. Protect keeps a party's seats (statehouses: its odds of control). Unbiased ignores votes.<br><br>Light: smooths borders.<br>Medium: also fills in bays and trims arms.<br>Heavy: can redraw whole districts.<br><br>It stops after a number of changes. Run it again to go further."></span></h2>
           <div class="seg small" id="opt-target">
             <button type="button" role="radio" data-target="dem">Protect D seats</button>
             <button type="button" role="radio" data-target="rep">Protect R seats</button>
@@ -168,6 +168,7 @@
             <button type="button" role="radio" data-floor="2">Level 2</button>
             <button type="button" role="radio" data-floor="3">Level 3</button>
           </div>
+          <label class="nat-county" id="opt-county-row"><input type="checkbox" id="opt-county"> Keep counties mostly whole</label>
           <div class="seg small" id="opt-time">
             <button type="button" role="radio" data-effort="light">Light</button>
             <button type="button" role="radio" data-effort="medium">Medium</button>

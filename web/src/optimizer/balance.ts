@@ -155,7 +155,7 @@ export function fillEmpty(U: Units, a: Int32Array, seats: number, rand: () => nu
  *  With `keep`: strict refuses every step that goes below the seats to keep; otherwise it only picks precincts in their
  *  favor (winBack below makes up for what is lost). */
 export function evenOut(U: Units, from: Int32Array, seats: number, tol: number, rand: () => number, until: number,
-  keep: Keep | null = null, strict = true, stop: () => boolean = () => false, onStep: (a: Int32Array) => void = () => {}): { assign: Int32Array; dev: number; ok: boolean } {
+  keep: Keep | null = null, strict = true, stop: () => boolean = () => false, onStep: (a: Int32Array, now: Int32Array) => void = () => {}): { assign: Int32Array; dev: number; ok: boolean } {
   const { n, start, nbr, elen, usable, land, pop, county, xy } = U;
   const a = Int32Array.from(from);
   let tot = 0;
@@ -331,7 +331,7 @@ export function evenOut(U: Units, from: Int32Array, seats: number, tol: number, 
 
   const barred = new Map<number, number>(); // pairs that had nothing left to improve -> when to try again
   for (let step = 0, idle = 0; bestDev > 0 && !over(); step++) {
-    if (step % 20 === 0) onStep(best);
+    if (step % 20 === 0) onStep(best, a);
     const pairs = neighbors();
     // far from even: the flow; the pair with the most to pass on, from a district that has it
     let big: { i: number; j: number; f: number; land: boolean } | null = null, top = 0;
@@ -370,7 +370,7 @@ export function evenOut(U: Units, from: Int32Array, seats: number, tol: number, 
  *  settle: from a map that has both already, win back the safety the party's districts lost (`lost`), keeping both at every
  *  step; ends when nothing is left to win back, or after a third of the time without a better map. */
 export function winBack(U: Units, from: Int32Array, seats: number, tol: number, rand: () => number, until: number, keep: Keep,
-  stop: () => boolean = () => false, settle = false): Int32Array | null {
+  stop: () => boolean = () => false, settle = false, onTry: (a: Int32Array) => void = () => {}): Int32Array | null {
   const { n, start, nbr, elen, usable, land, pop } = U;
   const a = Int32Array.from(from), W = new Float64Array(seats + 1), L = new Float64Array(seats + 1);
   let tot = 0;
@@ -424,6 +424,7 @@ export function winBack(U: Units, from: Int32Array, seats: number, tol: number, 
         if (bestLost < 1e-3 || now - bestAt > (until - t0) / 3) return best;
       }
       if (now >= until || stop()) return best;
+      onTry(a);
       T = hot * (cold / hot) ** ((now - t0) / (until - t0));
       if (!settle && done()) return a;
       if (it % 8192 === 0) pick();

@@ -240,7 +240,9 @@ export function waterCrossings(ctx: PlanContext, assign: ArrayLike<number>): num
   return landPartsByDistrict(ctx, assign, seats).reduce((a, b) => a + b, 0);
 }
 
-export interface GerryKey { expected: number; wins: number; winsCount: number; winsAny: number; value: number; safety: number; between: number; cushion: number; ppMean: number; crossings: number; countySplits: number; maxDev: number; even: number }
+export interface GerryKey { expected: number; wins: number; winsCount: number; winsAny: number; value: number; safety: number; between: number; cushion: number; ppMean: number; crossings: number; countySplits: number; maxDev: number; even: number;
+  odds?: number; // (the page's polisher, statehouses: the statehouse score, shared/power.ts)
+}
 
 /** Compactness as the tie-breaker counts it: smoothly diminishing returns, m (1 - e^(-c/m)), m = the chamber's
  *  bar (w.pp_cap), as in the pipeline; a straight line below w.pp_zero (0% on the site's scale). */

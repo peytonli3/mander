@@ -725,6 +725,23 @@ setting and compactness level.
 - 2026-12-27 (user), terms of use: rewritten from lawyer-written texts (Creative Commons BY-NC 4.0, GitHub's CC0 site policies, the
   Redistricting Data Hub's terms). No map from Mandle may be submitted or proposed for adoption without written permission; Massachusetts
   law; indemnification.
+- 2026-12-30 (user), "Balance & polish" on the site:
+  - Medium keeps to the starting map: its bays and arms only, each precinct leaves its district at most once, no shake-ups, and never merges
+    and splits districts, for balance either. Heavy first merges two or three neighboring districts and splits them again (`web/src/optimizer/redraw.ts`: straight
+    or round cuts, or random spanning trees as in ReCom), each result repaired and smoothed, slightly worse maps accepted at times; then
+    the clean-up of bays, arms and corner counties, found again after every change. County splits no longer count at any effort (no cost for a new one, no clean-up of small county pieces, and evening out population may add one) unless "Keep counties mostly whole" is on. The peninsula swaps are gone (the arms cover them).
+  - A run ends, once population, seats, county limit and compactness level are met, after a set number of changes kept or tries in a row
+    without one: Heavy's redraws 15 and 100, the clean-up 10 and 25. Until then it goes on, up to 2 minutes (Medium) or 10 (Heavy). Once
+    one of the page's parallel searches has everything, the others get as long again.
+  - Keep counties mostly whole: at most the site's county split limit, ahead of the compactness level and the score, after population and
+    seats. Compactness is a share of the most compact county-following map's. Heavy also moves whole counties by annealing, with a few
+    border counties then opened precinct by precinct (`hullpolish.ts` countyMoves).
+  - Statehouses: Protect D / Protect R keep the party's statehouse score (power.py power_score, ported in `web/src/shared/power.ts`) at least at
+    the drawing's own, or the first balanced map's if the drawing broke a rule, in place of seats at a margin. Nothing else counts as odds.
+    The last step ranks maps by that score plus the tie-breakers, the site's statehouse ranking, also where shapes lose by it (user); the
+    hard limits (compactness level, county splits, population) hold.
+  - The last evening-out of population gives up at most 0.002 of the score (about 1% of compactness) in Medium and Heavy, and leaves the
+    even-population term out; with it, up to 10% of compactness went.
 - 2026-12-30 (user), even population in the tie-breaker: 0.1 x (1 - average deviation / the chamber's limit), in every setting with a
   tie-breaker (not Most compact or Fewest county splits). Same term in the searches (Rust), the picks and polish (Python, C) and the site.
   Every map was re-polished with border moves (pipeline/optimize/repolish.py), no new searches.

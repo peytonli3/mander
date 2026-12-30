@@ -166,6 +166,7 @@ The **optimized maps** come from computer searches that start from random maps, 
 **Balance & polish** evens out population first, then cleans up district shapes, then improves the map's score for the margin you pick. If the map can't reach the compactness level you pick, it skips the last step.
 
 - **Protect D or R seats** keeps every seat that party holds past the margin you pick. It gives one up only if population can't be balanced otherwise.
+- For statehouses, **Protect D or R odds** raises the party's score under Statehouse gerrymanders. The score never ends lower than it started, or lower than the first balanced map if the population was off.
 - **Unbiased** ignores votes and only improves shape.
-- It smooths borders, fills in bays and trims arms. **Light** stops once it runs out of improvements, while **Medium** and **Heavy** keep trying for longer.
+- **Light** only smooths borders. **Medium** also fills in bays and trims arms, but keeps districts recognizable. **Heavy** may redraw districts and keeps trying for longer.
 - Empty districts are filled in at random first.

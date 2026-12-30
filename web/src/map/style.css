@@ -297,6 +297,8 @@ footer a { color: inherit; }
 .nat-pick { display: flex; gap: 6px; width: 100%; }
 .nat-pick button { flex: none; padding: 0 12px; cursor: pointer; }
 .nat-pick button:hover { background: var(--surface-2); }
+#opt-county-row { margin: 6px 0; }
+#opt-county-row[hidden] { display: none; }
 .nat-county { flex-basis: 100%; font-size: 13px; display: flex; align-items: center; gap: 4px; }
 #county-label { margin-top: 8px; } /* (user, 2026-12-21: room above the state view's checkbox) */
 .nat-basis { flex-basis: 100%; font-size: 12px; }
