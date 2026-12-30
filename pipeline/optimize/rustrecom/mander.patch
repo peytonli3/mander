@@ -69,10 +69,10 @@ index a634c0f..a0ddacd 100644
  }
 diff --git a/src/objectives/mander.rs b/src/objectives/mander.rs
 new file mode 100644
-index 0000000..4644379
+index 0000000..a8019d5
 --- /dev/null
 +++ b/src/objectives/mander.rs
-@@ -0,0 +1,1474 @@
+@@ -0,0 +1,1484 @@
 +//! `mander` objective: goal-seeking redistricting scores for the `mander` simulator
 +//! (seats with a durability margin, competitiveness, proportionality, compactness),
 +//! with an optional Polsby-Popper floor and county-split penalty / cap.
@@ -112,6 +112,7 @@ index 0000000..4644379
 +//!                                       //   the higher one have beyond it, averaged over those seats; In reach's seat
 +//!                                       //   score is then 0.95 / 0.05 like the others'
 +//!   "safety_per_seat": 0,               // 1: safety is summed over won seats instead of averaged
++//!   "even_weight": 0.0,                 // adds even_weight * (1 - mean population deviation / even_tol)
 +//!   "water_weight": 0.0,                // adds water_weight * (1 - min(crossings, cap) / cap), where
 +//!   "water_cap": 1.0,                   //   cap = max(water_cap * k, water_cap_min) (k = districts), at least 1;
 +//!   "water_cap_min": 0.0,               //   a floor so maps with few districts still feel the term, and
@@ -209,6 +210,9 @@ index 0000000..4644379
 +    pub water_weight: f64,
 +    pub water_cap: f64,
 +    pub water_cap_min: f64,
++    /// even population (metrics.tidy_terms "pop"): even_weight * (1 - mean deviation / even_tol)
++    pub even_weight: f64,
++    pub even_tol: f64,
 +    pub county_col: Option<&'static str>,
 +    pub water_col: Option<&'static str>,
 +    pub landmass_col: Option<&'static str>,
@@ -346,6 +350,8 @@ index 0000000..4644379
 +        water_weight: f("water_weight", 0.0),
 +        water_cap: f("water_cap", 1.0),
 +        water_cap_min: f("water_cap_min", 0.0),
++        even_weight: f("even_weight", 0.0),
++        even_tol: f("even_tol", 0.01),
 +        county_col: data.get("county_col").and_then(|v| v.as_str()).map(leak),
 +        water_col: data.get("water_col").and_then(|v| v.as_str()).map(leak),
 +        landmass_col: data.get("landmass_col").and_then(|v| v.as_str()).map(leak),
@@ -861,7 +867,11 @@ index 0000000..4644379
 +fn score_with<F: Fn(usize) -> (f64, f64, f64, f64)>(p: &ManderParams, k: usize, get: F, adj: &dyn Fn(usize, usize) -> u32,
 +                                                    pop: &dyn Fn(usize) -> f64, ideal: f64, splits: i64,
 +                                                    crossings: i64) -> f64 {
-+    let base = score_inner(p, k, get, adj, splits, crossings);
++    let even = if p.even_weight != 0.0 {
++        let off = (0..k).map(|d| (pop(d) / ideal - 1.0).abs()).sum::<f64>() / k as f64 / p.even_tol;
++        p.even_weight * (1.0 - off).max(0.0)
++    } else { 0.0 };
++    let base = score_inner(p, k, get, adj, splits, crossings, even);
 +    if p.pop_target_tol > 0.0 {
 +        // staged population balance (searches run with a loose ReCom tolerance): deviation beyond the current
 +        // target comes first; the plan's own score is a small tie-breaker, so rebalancing keeps what it can
@@ -888,7 +898,7 @@ index 0000000..4644379
 +}
 +
 +fn score_inner<F: Fn(usize) -> (f64, f64, f64, f64)>(p: &ManderParams, k: usize, get: F, adj: &dyn Fn(usize, usize) -> u32,
-+                                                     splits: i64, crossings: i64) -> f64 {
++                                                     splits: i64, crossings: i64, even: f64) -> f64 {
 +    let vals: Vec<(f64, f64, f64, f64)> = (0..k).map(&get).collect();
 +    let pps: Vec<f64> = vals.iter().map(|v| pp(v.2, v.3)).collect();
 +    // compactness: harmonic mean of the districts' Polsby-Popper scores, 1 / mean(1 / PP) (the average inverse
@@ -1122,7 +1132,7 @@ index 0000000..4644379
 +        p.pp_cap * (1.0 - (-pp_mean.max(p.pp_zero) / p.pp_cap).exp())
 +            + (pp_mean - p.pp_zero).min(0.0) * (-p.pp_zero / p.pp_cap).exp()
 +    } else { pp_mean };
-+    let rest = primary + p.pp_weight * compact_term + water - p.split_penalty * splits as f64;
++    let rest = primary + p.pp_weight * compact_term + water + even - p.split_penalty * splits as f64;
 +    // below the seat levels, the tie-breakers are squeezed into (0, 1) so they never outweigh a seat (monotone, so
 +    // their ranking is unchanged)
 +    let tie = 0.5 + 0.5 * rest / (1.0 + rest.abs()); // in (0, 1) for any value, never saturates

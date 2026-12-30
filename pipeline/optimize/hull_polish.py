@@ -22,7 +22,7 @@ import time
 
 import numpy as np
 
-from metrics import compactness, gerry_key  # noqa: E402
+from metrics import compactness, gerry_key, pop_share  # noqa: E402
 
 _lib = None
 I32, F64, U8 = (np.ctypeslib.ndpointer(t, flags="C") for t in (np.int32, np.float64, np.uint8))
@@ -44,6 +44,7 @@ def lib():
         _lib.set_zero.argtypes = [d]
         _lib.set_line.argtypes = [d]
         _lib.set_cushion.argtypes = [d, d]
+        _lib.set_pop.argtypes = [d, d]
         _lib.anneal.argtypes = [i, i, I32, I32, F64, I32, I32, I32, I32, F64, F64, F64, F64, F64, I32, i, i, d, d, F64, F64, d, d, d, d,
                                 d, d, U8, I32, l, d, d, u, d, d]
     return _lib
@@ -58,7 +59,7 @@ class Polish:
     def __init__(self, a, seats, target, margin, floor, cap, tol, tidy, data, xy, rule_breaks, flagged=(), seed=0, score=None):
         """target "dem"/"rep": a gerrymander. score (a function of the districts' Dem shares and Polsby-Popper scores): a fair
         map, kept only while its own score plus tie-breakers rises. Neither: a most compact map."""
-        self.score = score
+        self.score, self.tol = score, tol
         nbrs, elen_of, area, outer, pop, dem, tp, county, n_counties, land = data
         self.k, self.n, self.target, self.margin, self.floor, self.cap = seats, len(a), target, margin, floor, cap
         self.tidy, self.xy, self.rules, self.seed = tidy, xy, rule_breaks, seed
@@ -106,10 +107,10 @@ class Polish:
                 return None
         share = np.bincount(a, self.dem, self.k) / np.bincount(a, self.tp, self.k)
         if self.score is not None:
-            return (self.score(share, pp),)
+            return (self.score(share, pp, pop_share(P, self.tol)),)
         if self.target is None:
             return (compactness(pp),)
-        return tuple(gerry_key(share, self.target, self.margin, pp, self.tidy)[:3])
+        return tuple(gerry_key(share, self.target, self.margin, pp, self.tidy, off=pop_share(P, self.tol))[:3])
 
     def pieces(self, a, d):
         return (lib().pieces(self.n, self.lx, self.ladj, a, int(d)), lib().pieces(self.n, self.jx, self.jadj, a, int(d)))
@@ -182,6 +183,8 @@ class Polish:
     def anneal(self, a, active, steps, T0, T1, pen=1.0):
         self.seed += 1
         lib().set_zero(self.tidy.get("pp_zero", 0.0))
+        # even population (user, 2026-12-30), as in tidy_terms; the most compact maps and seats given up: shape alone
+        lib().set_pop(0.0 if self.free or (not self.target and self.score is None) else self.tidy.get("pop", 0.0) / self.k, self.tol)
         lib().set_line(0.5 + min(self.margin, 0.0) if self.target else 0.5)  # (In reach: safety from its own line)
         if self.target and self.margin != 0:  # metrics.line_safety, written per district (the cushion is averaged over its seats)
             from metrics import CUSHION, seat_safety

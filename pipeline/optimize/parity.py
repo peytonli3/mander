@@ -19,7 +19,7 @@ import tempfile
 import numpy as np
 
 from ensemble import rustrecom_binary  # noqa: E402
-from metrics import PlanContext, gerry_key, search_score, polsby_popper, tidy_from_meta, water_crossings  # noqa: E402
+from metrics import PlanContext, gerry_key, pop_off, search_score, polsby_popper, tidy_from_meta, water_crossings  # noqa: E402
 from optimize import graph_dict, has_water, run_chunk  # noqa: E402
 from states import STATES  # noqa: E402
 
@@ -57,7 +57,7 @@ def main(code, chamber, n_maps=8):
         a = plans[i].astype(np.int64)
         share = np.bincount(a, ctx.dem, seats + 1)[1:] / np.bincount(a, ctx.tp, seats + 1)[1:]
         w = {**tw, "water": tw["water"] if water_on else 0.0}
-        key = gerry_key(share, e["target"], e["margin"], polsby_popper(a, seats, ctx), w, water_crossings(a, seats, ctx))
+        key = gerry_key(share, e["target"], e["margin"], polsby_popper(a, seats, ctx), w, water_crossings(a, seats, ctx), off=pop_off(a, ctx.pop, seats, tol))
         picked = squeeze(key[:2], key[2], e["margin"], seats)
         # (+5..+20: the Rust search climbs the smooth sum, not the order maps are picked in)
         py[i] = (key[0], key[1], key[2], picked, search_score(share, e["target"], e["margin"], key[2]) if e["margin"] > 0 else picked)
@@ -79,7 +79,8 @@ def main(code, chamber, n_maps=8):
                    "pp_weight": tw["pp_mean"], "pp_cap": tw.get("pp_cap", 0.0), "pp_zero": tw.get("pp_zero", 0.0),
                    "water_weight": tw["water"] if water_on else 0.0,
                    "water_cap": tw.get("water_cap", 1.0), "water_cap_min": tw.get("water_cap_min", 0.0),
-                   "water_col": "water", "landmass_col": "landmass"}
+                   "water_col": "water", "landmass_col": "landmass",
+                   "even_weight": tw.get("pop", 0.0), "even_tol": tol}
             job = {"tmp": str(tmp), "id": f"p{i}", "binary": rustrecom_binary(), "tol": tol, "burst_length": 10,
                    "region_weight": 0}
             _, first, _ = run_chunk(job, gpath, plans[i], obj, 1, 1, "x")
@@ -111,7 +112,7 @@ for (const j of jobs) {{
 console.log(JSON.stringify(out));
 """)
         jobs = [{"i": i, "assign": plans[i].astype(int).tolist(), "seats": seats, "target": meta["plans"][i]["target"],
-                 "margin": meta["plans"][i]["margin"], "w": {**tw, "water": tw["water"] if water_on else 0.0}} for i in picks]
+                 "margin": meta["plans"][i]["margin"], "w": {**tw, "water": tw["water"] if water_on else 0.0, "pop_tol": tol}} for i in picks]
         (tmp2 / "jobs.json").write_text(json.dumps(jobs))
         subprocess.run(["npx", "esbuild", str(entry), "--bundle", "--platform=node", "--format=esm",
                         f"--outfile={tmp2 / 'run.mjs'}", "--log-level=error",

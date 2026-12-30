@@ -58,10 +58,11 @@ Gerrymander grades start at these points: A+ 0, A 4, A− 7, B+ 10, B 13, B− 1
 
 ## Tie-breaker
 
-Every setting except for Most compact and Fewest county splits adds a small tie-breaker for neat maps to its score, which mostly decides between maps that are otherwise about equal. It has two parts:
+Every setting except for Most compact and Fewest county splits adds a small tie-breaker for neat maps to its score, which mostly decides between maps that are otherwise about equal. It has three parts:
 
 - **Compactness**, up to 0.2 seats: `0.2 × (1 − e^(−2c)) ÷ (1 − e^(−2))`, where c is the compactness percentage. A map at 50% gets 0.15 and a map at 100% gets 0.2, so improving an ugly map is worth more than improving a neat one.
 - **Few detached pieces**, up to 0.2 seats: `0.2 × (1 − pieces ÷ cap)`. A detached piece is a part of a district joined to the rest only across water. The cap is 30, or twice the number of districts if that is larger.
+- **Even population**, up to 0.1 seats: `0.1 × (1 − average deviation ÷ limit)`. The deviation is how far a district is from equal population, and the limit is 1% for the U.S. House and 5% for statehouses.
 
 ## U.S. House gerrymanders
 

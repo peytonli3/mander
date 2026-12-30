@@ -37,7 +37,7 @@ import limits  # noqa: E402
 import optimize as opt  # noqa: E402
 import power  # noqa: E402
 import refine  # noqa: E402
-from metrics import (PlanContext, compactness, gerry_key, hard_wins, tidy_from_meta, tidy_terms)  # noqa: E402
+from metrics import (PlanContext, compactness, gerry_key, pop_share, hard_wins, tidy_from_meta, tidy_terms)  # noqa: E402
 from paths import WEB_ROOT  # noqa: E402
 from states import STATES  # noqa: E402
 
@@ -107,20 +107,20 @@ def value_fn(e):
     """The setting's ranking as one number: f(shares, Polsby-Popper per district, county splits)."""
     k, kind, tidy, pc = W["seats"], e["kind"], W["tidy"], W["cfg"]["proportional"]
     if kind == "compact":
-        return lambda s, pp, sp: compactness(pp)
+        return lambda s, pp, sp, off: compactness(pp)
     if kind == "compact_county":
-        return lambda s, pp, sp: compactness(pp) - sp
+        return lambda s, pp, sp, off: compactness(pp) - sp
     if kind == "power":
         sup = W["ch"]["supermajority"]
-        return lambda s, pp, sp: power.seat_units(s, e["target"], sup, pc["swing_range"]) + tidy_terms(pp, tidy, 0, k)
+        return lambda s, pp, sp, off: power.seat_units(s, e["target"], sup, pc["swing_range"]) + tidy_terms(pp, tidy, 0, k, off)
     if kind == "gerrymander":
-        def f(s, pp, sp):
-            key = gerry_key(s, e["target"], e["margin"], pp, tidy)
+        def f(s, pp, sp, off):
+            key = gerry_key(s, e["target"], e["margin"], pp, tidy, off=off)
             tie = 0.5 + 0.5 * key[2] / (1 + abs(key[2]))
             return key[0] if e["margin"] < 0 else key[0] + tie if e["margin"] == 0 else key[0] + (key[1] + tie) / (k + 2)
         return f
     tgt = opt.fair_target(kind, W["profs"])
-    return lambda s, pp, sp: opt.fair_value(kind, s, W["statewide"], pc, tgt) + tidy_terms(pp, tidy, 0, k)
+    return lambda s, pp, sp, off: opt.fair_value(kind, s, W["statewide"], pc, tgt) + tidy_terms(pp, tidy, 0, k, off)
 
 
 def goal_seats(e, s):
@@ -267,7 +267,7 @@ def search(orig, start, e, seconds, seed):
     pop, tol, k, land, nbrs = W["pop"], W["tol"], W["seats"], W["land"], W["nbrs"]
     ideal = pop.sum() / k
     t0 = Tally(orig.copy())
-    aim = f(t0.shares(), t0.pp(), t0.splits)
+    aim = f(t0.shares(), t0.pp(), t0.splits, pop_share(t0.P[1:], tol))
     T = Tally(start.copy())
     a = T.a
     rb = [refine.rule_breaks(a)]
@@ -276,7 +276,7 @@ def search(orig, start, e, seconds, seed):
         pp = T.pp()
         bad = (np.maximum(np.abs(T.P[1:] / ideal - 1) - tol, 0).sum() + max(0.0, floor - compactness(pp))
                + (0.01 * max(0, T.splits - cap) if cap >= 0 else 0.0))
-        return bad, f(T.shares(), pp, T.splits)
+        return bad, f(T.shares(), pp, T.splits, pop_share(T.P[1:], tol))
 
     def energy(bad, v, moved):  # the rules, then the lost score, then (a hair) the people moved
         return 1000 * bad + max(0.0, aim - v) + 1e-3 * moved / ideal
@@ -410,7 +410,8 @@ def harder(src, out_dir):
         else:
             o.update(opt.fair_goal(e["kind"], cfg["proportional"], opt.fair_target(e["kind"], W["profs"])), pp_floor=floor, soft_floor=True,
                      pp_weight=tidy["pp_mean"], pp_cap=tidy["pp_cap"], pp_zero=tidy.get("pp_zero", 0.0), water_weight=tidy.get("water", 0.0),
-                     water_cap=tidy.get("water_cap", 1.0), water_cap_min=tidy.get("water_cap_min", 0))
+                     water_cap=tidy.get("water_cap", 1.0), water_cap_min=tidy.get("water_cap_min", 0),
+                     even_weight=tidy.get("pop", 0.0), even_tol=W["tol"])
             if not e["kind"].startswith("symmetric"):
                 o["target_first"] = e["kind"].split("_")[0]
             j.update(min_improvement=1e-3, min_improvement_rel=1e-3, hard_finish=True)

@@ -51,6 +51,7 @@ class PlanContext:
         self.dem = np.asarray(p["dem"], float)
         self.rep = np.asarray(p["rep"], float)
         self.tp = self.dem + self.rep
+        self.pop = np.asarray(p["pop"], float)
         self.area = np.asarray(p["area"], float)
         self.outer = np.asarray(p["outer_len"], float)
         e = np.asarray(edges, float)
@@ -344,15 +345,27 @@ def tidy_from_meta(cfg, meta, plans, ctx):
     return absolute_tidy(cfg["tidy_weights"], max_pp, meta.get("random_pp"))
 
 
-def tidy_terms(pp, tidy, crossings, k):
+def pop_off(plan, pop, seats, tol):
+    """The districts' average distance from equal population, as a share of the chamber's limit (0: all equal; 1: all at the limit).
+    plan: labels 1..seats."""
+    return pop_share(np.bincount(np.asarray(plan, dtype=np.int64), pop, seats + 1)[1:], tol)
+
+
+def pop_share(P, tol):
+    """pop_off from the district populations."""
+    return float(np.abs(P * (len(P) / P.sum()) - 1).mean() / tol)
+
+
+def tidy_terms(pp, tidy, crossings, k, off):
     """The tie-breaker terms every setting shares: compactness with smoothly diminishing returns, m (1 - e^(-c/m)) with
-    m = the bar "pp_cap" (as in Rust), and detached pieces ("water", capped). pp: Polsby-Popper per district."""
+    m = the bar "pp_cap" (as in Rust), detached pieces ("water", capped), and even population ("pop", user, 2026-12-30): pop x (1 - off), off = pop_off.
+    pp: Polsby-Popper per district."""
     c = compactness(pp)
     cap = tidy.get("pp_cap", 0.0)
     z = tidy.get("pp_zero", 0.0)  # (below 0% on the site's scale: a straight line, so the score can't run away)
     value = tidy["pp_mean"] * (cap * (1 - math.exp(-max(c, z) / cap)) + min(c - z, 0.0) * math.exp(-z / cap) if cap > 0 else c)
     wcap = max(1, round(tidy.get("water_cap", 1.0) * k), tidy.get("water_cap_min", 0))  # as in the Rust objective
-    return value + tidy.get("water", 0.0) * (1 - min(crossings, wcap) / wcap)
+    return value + tidy.get("water", 0.0) * (1 - min(crossings, wcap) / wcap) + tidy.get("pop", 0.0) * max(0.0, 1 - off)
 
 
 SAFETY_HALF = 0.05  # share over 50% (a 10-point win) at which a won seat has half the credit
@@ -393,14 +406,14 @@ def search_score(share, target, margin, value):
     return round(reach_count(share if target == "dem" else 1 - share, margin) + value, 9)
 
 
-def gerry_key(share, target, margin, pp, tidy, crossings=0):
+def gerry_key(share, target, margin, pp, tidy, crossings=0, *, off):
     """Ranking key for a gerrymander: (seats won by more than `margin`, total seats won, tidy value, safety), compared in
     that order; In reach has one level, the seat score plus the tidy value. (user, 2026-12-28: +5..+20 were one sum too, and an
     extra seat past the line or won at all could lose to compactness. The searches still climb that sum, search_score,
     whose soft line tells them when a seat is close.)
 
     share: Dem two-party share per district; pp: Polsby-Popper per district; tidy: absolute weights
-    {"safety", "pp_mean" (compactness), "water"}. Safety: "Any", the mean of seat_safety over won seats; the others,
+    {"safety", "pp_mean" (compactness), "water", "pop"}; off: pop_off. Safety: "Any", the mean of seat_safety over won seats; the others,
     line_safety (as in the Rust `mander` objective).
     """
     t = share if target == "dem" else 1 - share
@@ -412,7 +425,7 @@ def gerry_key(share, target, margin, pp, tidy, crossings=0):
     # tie-breaker: safety averaged over won seats (user, 2026-12-21; was summed, so in big states it outweighed
     # compactness, which counts once per map); every other setting: line_safety
     value = tidy["safety"] * safety
-    value += tidy_terms(pp, tidy, crossings, len(share))
+    value += tidy_terms(pp, tidy, crossings, len(share), off)
     if margin < 0:  # In reach, a straight sum: seat score plus the tie-breakers (one exchange rate, no levels)
         return round(reach_count(t, margin) + value, 9), 0, value, safety
     # (seats won, total seats won, tie-breaker value, safety): compared in that order

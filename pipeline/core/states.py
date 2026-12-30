@@ -79,7 +79,8 @@ STATES = {
             # safety is 1.6 and pieces 0.2; every other setting keeps 0.2 and 0.2, in seats
             # (pp_min, pp_all, pp_cap_slope, reach and "relative" were deleted 2026-12-22: all 0 or unused)
             "tidy_weights": {"safety": 1.6, "pp_mean": 3.0, "pp_cap_fraction": 0.5,
-                             "water": 0.2, "water_cap": 2.0, "water_cap_min": 30},
+                             "water": 0.2, "water_cap": 2.0, "water_cap_min": 30,
+                             "pop": 0.1},  # (even population: metrics.pop_off; user, 2026-12-30)
             # near-optimal alternatives kept per gerrymander setting (the viewer's "1 of N" arrows): same seats,
             # tidy value within value_slack of the best (0.25 for the fixed weights above), and at least min_difference
             # of residents in a different district from every map already kept; at most `max` maps including the best

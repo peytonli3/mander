@@ -30,7 +30,7 @@ import time
 
 import numpy as np
 
-from metrics import PlanContext, first_level, gerry_key, compactness, line_safety, reach_count, search_score, seat_safety, second_level, tidy_from_meta  # noqa: E402
+from metrics import PlanContext, first_level, gerry_key, compactness, line_safety, pop_off, pop_share, reach_count, search_score, seat_safety, second_level, tidy_from_meta  # noqa: E402
 from water_cross import crossing_pairs, violations  # noqa: E402
 
 data_crosses = []  # [(crossing pairs, edge ends a/b and land mask in graph.json order, piece land edges)], set in main
@@ -100,14 +100,14 @@ def peninsulas(a, seats, target, margin, floor, cap, tol, tidy, data, seconds, r
             from optimize import competitive_value, proportional_value
             from metrics import tidy_terms
             if target[0] == "competitive":
-                return (competitive_value(share, target[1] if len(target) > 1 else None) + tidy_terms(pp, tidy, 0, seats),)
+                return (competitive_value(share, target[1] if len(target) > 1 else None) + tidy_terms(pp, tidy, 0, seats, pop_off(b, pop, seats, tol)),)
             if target[0] == "typical":  # ("typical", target shares, weight[, the meta entry with a seat term])
                 from optimize import typical_value
                 typ = target[3] if len(target) > 3 else {"target": target[1], "weight": target[2]}
-                return (typical_value(share, typ) + tidy_terms(pp, tidy, 0, seats),)
+                return (typical_value(share, typ) + tidy_terms(pp, tidy, 0, seats, pop_off(b, pop, seats, tol)),)
             _, statewide, swing_range, swing_step, _pp_w = target
-            return (proportional_value(share, statewide, swing_range, swing_step) + tidy_terms(pp, tidy, 0, seats),)
-        return gerry_key(share, target, margin, pp, tidy)[:3]
+            return (proportional_value(share, statewide, swing_range, swing_step) + tidy_terms(pp, tidy, 0, seats, pop_off(b, pop, seats, tol)),)
+        return gerry_key(share, target, margin, pp, tidy, off=pop_off(b, pop, seats, tol))[:3]
 
     def land_pieces(b, d):
         """District d's pieces over land in plan b (0 if empty). A move may not raise it: a district with an island is in
@@ -525,7 +525,7 @@ def equalize(a, seats, target, margin, floor, cap, tol, tidy, data, eps=0.002, m
         if target is None:
             return (0, 0, compactness(pp))
         share = np.bincount(b, dem, seats + 1)[1:] / np.bincount(b, tp, seats + 1)[1:]
-        return gerry_key(share, target, margin, pp, tidy)[:3]
+        return gerry_key(share, target, margin, pp, tidy, off=pop_off(b, pop, seats, tol))[:3]
 
     def joined_ok(b, d, u, adj):  # d's neighbors of u over these links still meet without u
         rest = [v for v in adj[u] if b[v] == d]
@@ -631,14 +631,14 @@ def refine_one(job):
     thr = 0.5 + margin
     edges = [(u, v) for u in range(n) for v in nbrs[u] if u < v]
 
-    def score(Dv, Vv, Av, Pv, w):
+    def score(Dv, Vv, Av, Pv, w, Q):  # (Q: district populations)
         # levels: (seats won by the margin, total seats won); the score orders them above the tie-breaker
         def total(levels, frac):  # tie-breakers squeezed into (0, 1) below the seat levels (as in the Rust objective)
             wins, any_ = levels
             tie = 0.5 + 0.5 * frac / (1.0 + abs(frac))  # in (0, 1), never saturates (as in the Rust objective)
             return wins + tie
         if w is None:  # tidy: seats, then safety traded against compactness
-            wins, any_, value, safety = gerry_key(Dv[1:] / Vv[1:], target, margin, 4 * math.pi * Av[1:] / Pv[1:] ** 2, tidy)
+            wins, any_, value, safety = gerry_key(Dv[1:] / Vv[1:], target, margin, 4 * math.pi * Av[1:] / Pv[1:] ** 2, tidy, off=pop_share(Q[1:], tol))
             one = total((wins, any_), value) if margin == 0 else search_score(Dv[1:] / Vv[1:], target, margin, value)
             return one, (wins, any_), value
         s = Dv[1:] / Vv[1:]
@@ -718,7 +718,7 @@ def refine_one(job):
         np.add.at(ccb, (b, county), 1)
         pres = (ccb[1:] > 0).sum(axis=0)
         spl = int(np.maximum(pres - 1, 0).sum())
-        cur = score(Db, Vb, Ab, pb, tidy_w)[0]
+        cur = score(Db, Vb, Ab, pb, tidy_w, Pb)[0]
         ver = np.zeros(k, dtype=np.int64)
         t_end = time.time() + budget
 
@@ -742,7 +742,9 @@ def refine_one(job):
             Db[src] -= dem[u]; Db[dst] += dem[u]; Vb[src] -= tp[u]; Vb[dst] += tp[u]
             Ab[src] -= area[u]; Ab[dst] += area[u]; pb[src] += ds; pb[dst] += dd
             ok = floor <= 0 or pp_mean(Ab, pb) >= floor
-            new = score(Db, Vb, Ab, pb, tidy_w)[0] if ok else None
+            Pb[src] -= pop[u]; Pb[dst] += pop[u]
+            new = score(Db, Vb, Ab, pb, tidy_w, Pb)[0] if ok else None
+            Pb[src] += pop[u]; Pb[dst] -= pop[u]
             Db[src] += dem[u]; Db[dst] -= dem[u]; Vb[src] += tp[u]; Vb[dst] -= tp[u]
             Ab[src] += area[u]; Ab[dst] -= area[u]
             pb[src] -= ds; pb[dst] -= dd
@@ -804,7 +806,7 @@ def refine_one(job):
             ccb[src, c] -= 1; ccb[dst, c] += 1
             pres[c] = (ccb[1:, c] > 0).sum()
             spl = int(np.maximum(pres - 1, 0).sum())
-            cur = score(Db, Vb, Ab, pb, tidy_w)[0]
+            cur = score(Db, Vb, Ab, pb, tidy_w, Pb)[0]
             ver[src] += 1; ver[dst] += 1
             if wc:
                 wc_now[0] = wc_count(b)
@@ -817,10 +819,10 @@ def refine_one(job):
     if tidy_only:  # deterministic, gain-driven border moves with the tidy key (see gain_search)
         a = gain_search(a, seconds)
         final, _, _ = equalize(a, seats, target, margin, floor, cap, tol, tidy, data)  # last step
-        _, wins, safety = score(*tallies(final), tidy_w)
+        _, wins, safety = score(*tallies(final), tidy_w, np.bincount(final, weights=pop, minlength=k))
         return idx, final.astype(np.uint8), [(seconds, wins[0], round(safety, 4))], 0, 0
-    cur = score(D, V, A, per, full_w)[0]
-    _, wins, safety = score(D, V, A, per, tidy_w)
+    cur = score(D, V, A, per, full_w, P)[0]
+    _, wins, safety = score(D, V, A, per, tidy_w, P)
     best = (wins, safety, a.copy())
     history, tried, accepted = [(0, wins[0], round(safety, 4))], 0, 0
     t0 = time.time()
@@ -829,7 +831,7 @@ def refine_one(job):
     phase_switch = 0.7 * seconds
     w = tidy_w if tidy_only else full_w  # tidy_only: the tidy key the whole time (seats never drop)
     if tidy_only:
-        cur = score(D, V, A, per, w)[0]
+        cur = score(D, V, A, per, w, P)[0]
     while True:
         el = time.time() - t0
         if el >= seconds:
@@ -838,7 +840,7 @@ def refine_one(job):
             history.append((cp.pop(0), best[0][0], round(best[1], 4)))
         if w is full_w and el >= phase_switch:
             w = tidy_w
-            cur = score(D, V, A, per, w)[0]
+            cur = score(D, V, A, per, w, P)[0]
         T = T0 * (T1 / T0) ** (el / seconds)
         for _ in range(200):
             u, v = edges[rng.randrange(len(edges))]
@@ -874,7 +876,9 @@ def refine_one(job):
                 new_present = present[c] - (cc[src, c] == 1) + (cc[dst, c] == 0)
                 new_splits = splits + max(0, new_present - 1) - max(0, present[c] - 1)
                 ok = new_splits <= cap
-            new = score(D, V, A, per, w)[0] if ok else None
+            P[src] -= pop[u]; P[dst] += pop[u]
+            new = score(D, V, A, per, w, P)[0] if ok else None
+            P[src] += pop[u]; P[dst] -= pop[u]
             # never add a water crossing: u must touch dst over land, and src's land pieces must not split
             if ok and (new >= cur or rng.random() < math.exp((new - cur) / T)) and connected_without(src, u) \
                     and any(a[x] == dst for x in land[u]) and land_connected_without(src, u):
@@ -886,7 +890,7 @@ def refine_one(job):
                 splits = int(np.maximum(present - 1, 0).sum())
                 cur = new
                 accepted += 1
-                _, wins, safety = score(D, V, A, per, tidy_w)
+                _, wins, safety = score(D, V, A, per, tidy_w, P)
                 if (wins, safety) > best[:2]:
                     best = (wins, safety, a.copy())
             else:

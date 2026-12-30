@@ -76,7 +76,7 @@ def fair_score(e):
         core = lambda s: power.seat_units(s, e["target"], G["ch"]["supermajority"], pc["swing_range"])  # noqa: E731
     else:
         return None
-    return lambda s, pp: core(s) + tidy_terms(pp, tidy, 0, k)
+    return lambda s, pp, off: core(s) + tidy_terms(pp, tidy, 0, k, off)
 
 
 def one(job):

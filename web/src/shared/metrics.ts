@@ -213,7 +213,9 @@ export function lowQuarterMean(pp: ArrayLike<number>, seats: number): number {
   return seats / inv;
 }
 
-export interface TidyWeights { safety: number; pp_mean: number; water: number; water_cap: number; water_cap_min: number; pp_cap?: number; pp_zero?: number; pp_cap_fraction?: number }
+export interface TidyWeights { safety: number; pp_mean: number; water: number; water_cap: number; water_cap_min: number; pp_cap?: number; pp_zero?: number; pp_cap_fraction?: number;
+  /** even population (user, 2026-12-30): weight, and the chamber's limit (pop_tol, set by the page) */
+  pop?: number; pop_tol?: number }
 export const DEFAULT_TIDY: TidyWeights = { safety: 0.4, pp_mean: 0.25, water: 0.25, water_cap: 2, water_cap_min: 30 };
 
 /** Detached pieces per district (index = district): land pieces beyond the first, whatever the landmass -- two parts
@@ -238,7 +240,7 @@ export function waterCrossings(ctx: PlanContext, assign: ArrayLike<number>): num
   return landPartsByDistrict(ctx, assign, seats).reduce((a, b) => a + b, 0);
 }
 
-export interface GerryKey { expected: number; wins: number; winsCount: number; winsAny: number; value: number; safety: number; between: number; cushion: number; ppMean: number; crossings: number; countySplits: number; maxDev: number }
+export interface GerryKey { expected: number; wins: number; winsCount: number; winsAny: number; value: number; safety: number; between: number; cushion: number; ppMean: number; crossings: number; countySplits: number; maxDev: number; even: number }
 
 /** Compactness as the tie-breaker counts it: smoothly diminishing returns, m (1 - e^(-c/m)), m = the chamber's
  *  bar (w.pp_cap), as in the pipeline; a straight line below w.pp_zero (0% on the site's scale). */
@@ -306,6 +308,14 @@ export function safetyParts(t: number[], margin: number): [number, number] {
   return [between / t.length, past ? beyond / past : 0];
 }
 
+/** Even population, 1 (all districts equal) to 0 (all at the limit): 1 - average deviation / limit (metrics.py pop_off).
+ *  pop: per district (index 1..seats); ideal: one rep's; mem: reps per district (none: one each). */
+export function evenness(pop: ArrayLike<number>, ideal: number, tol: number, seats: number, mem?: ArrayLike<number>): number {
+  let off = 0;
+  for (let d = 1; d <= seats; d++) off += Math.abs(pop[d] / ideal - (mem ? mem[d] : 1));
+  return Math.max(0, 1 - off / seats / tol);
+}
+
 /** Ranking key of a gerrymander, as in pipeline/core/metrics.py gerry_key: seats won by more than `margin`, then all
  *  seats won (user, 2026-12-28; In reach: one sum instead), then the tie-breaker value (safety of won seats, least-compact and mean Polsby-Popper, water crossings). 2024 result. */
 export function gerryKey(ctx: PlanContext, assign: ArrayLike<number>, seats: number, target: "dem" | "rep",
@@ -338,11 +348,13 @@ export function gerryKey(ctx: PlanContext, assign: ArrayLike<number>, seats: num
   // safety averaged over won seats (user, 2026-12-21)
   let value = w.safety * safety + w.pp_mean * capped(ppMean, w) +
     w.water * (1 - Math.min(crossings, cap) / cap);
+  const one = mem ? (r.ideal * seats) / Array.from(mem).reduce((a, b) => a + b, 0) : r.ideal;
+  const even = evenness(r.pop, one, w.pop_tol ?? 0.01, seats, mem);
+  value += (w.pop ?? 0) * even;
   if (margin < 0) wins += value; // In reach, a straight sum: seat score plus the tie-breakers (no levels)
   let maxDev = 0;
-  const one = mem ? (r.ideal * seats) / Array.from(mem).reduce((a, b) => a + b, 0) : r.ideal;
   for (let d = 1; d <= seats; d++) maxDev = Math.max(maxDev, Math.abs(r.pop[d] / one - (mem ? mem[d] : 1)));
-  return { expected: margin !== 0 ? expected : wins, wins, winsCount, winsAny, value, safety, between, cushion, ppMean, crossings, countySplits: r.countySplits, maxDev };
+  return { expected: margin !== 0 ? expected : wins, wins, winsCount, winsAny, value, safety, between, cushion, ppMean, crossings, countySplits: r.countySplits, maxDev, even };
 }
 
 let shares0Cache: { ctx: PlanContext; shares: Float64Array } | null = null;

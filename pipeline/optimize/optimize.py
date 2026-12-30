@@ -32,7 +32,7 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
 from ensemble import rustrecom_binary  # noqa: E402
-from metrics import (EXPECTED_SPREAD, PlanContext, absolute_tidy, gerry_key, tidy_terms, seat_bound, reach_bound, expected_count, hard_wins, shown_wins, metrics_json, plan_difference, plan_metrics,  # noqa: E402
+from metrics import (EXPECTED_SPREAD, PlanContext, absolute_tidy, gerry_key, pop_off, tidy_terms, seat_bound, reach_bound, expected_count, hard_wins, shown_wins, metrics_json, plan_difference, plan_metrics,  # noqa: E402
                      compactness, polsby_popper, relabel_like, tidy_from_meta, water_crossings, water_edge_mask)
 from states import STATES  # noqa: E402
 
@@ -1153,7 +1153,7 @@ def assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov=None
     # (shares and the shared tie-breakers once per map, reused by every fair kind)
     sh_every = [shares(pl) for pl in every_u]
     tie_every = [tidy_terms(polsby_popper(np.asarray(pl, dtype=np.int64), seats, ctx), tw_abs,
-                            water_crossings(pl, seats, ctx), seats) for pl in every_u]
+                            water_crossings(pl, seats, ctx), seats, pop_off(pl, ctx.pop, seats, tol)) for pl in every_u]
     for kind in FAIR_KINDS:
         pool_k = every_u
         tgt_k = fair_target(kind, profs)
@@ -1186,6 +1186,7 @@ def assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov=None
                  np.bincount(pl, weights=ctx.tp, minlength=seats + 1)[1:] for pl in pool]
     pp_all = [polsby_popper(np.asarray(pl, dtype=np.int64), seats, ctx) for pl in pool]
     cross_all = [water_crossings(pl, seats, ctx) for pl in pool]
+    off_all = [pop_off(pl, ctx.pop, seats, tol) for pl in pool]
     seen, uniq = set(), []  # identical candidates (common across pooled runs) count once
     for k, pl in enumerate(pool):
         h = np.asarray(pl, dtype=np.uint16).tobytes()
@@ -1223,7 +1224,7 @@ def assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov=None
                             continue
                         # most seats; then the tidy value (safety of won seats traded against mean and
                         # least-district compactness, as in the final tidy-up); then safety alone
-                        keys[k] = gerry_key(share_all[k], target, margin, pp_all[k], tw_abs, cross_all[k])
+                        keys[k] = gerry_key(share_all[k], target, margin, pp_all[k], tw_abs, cross_all[k], off=off_all[k])
                     best_k = max(keys, key=keys.get)
                     best_key = keys[best_k]
                     # near-optimal alternatives: at least as many districts past the setting's line ("Any": seats won) and a
@@ -1286,7 +1287,7 @@ def assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov=None
     sup = ch.get("supermajority") if gerry_on else None
     if sup:
         import power
-        tie_all = {k: tidy_terms(pp_all[k], tw_abs, cross_all[k], seats) for k in uniq}
+        tie_all = {k: tidy_terms(pp_all[k], tw_abs, cross_all[k], seats, off_all[k]) for k in uniq}
         for target in ("rep", "dem"):
             score = {k: round(power.seat_units(share_all[k], target, sup, pc["swing_range"]) + tie_all[k], 9) for k in uniq}
             for county in (False, True):
@@ -1534,7 +1535,7 @@ def closest_settings(code, chamber, plan, target, cfg, ctx, seats, web):
     meta = json.loads((web / f"optimized_{chamber}.json").read_text())
     with gzip.open(web / f"optimized_{chamber}.bin.gz") as fh:
         served = np.frombuffer(fh.read(), dtype=np.uint8).reshape(len(meta["plans"]), -1)
-    tw = tidy_from_meta(cfg, meta, served, ctx)
+    tw, tol_ = tidy_from_meta(cfg, meta, served, ctx), STATES[code]["chambers"][chamber]["pop_tolerance"]
     a = np.asarray(plan, dtype=np.int64)
     share = np.bincount(a, ctx.dem, seats + 1)[1:] / np.bincount(a, ctx.tp, seats + 1)[1:]
     pp = polsby_popper(a, seats, ctx)
@@ -1546,8 +1547,8 @@ def closest_settings(code, chamber, plan, target, cfg, ctx, seats, web):
             continue
         b = np.asarray(pl, dtype=np.int64)
         bs = np.bincount(b, ctx.dem, seats + 1)[1:] / np.bincount(b, ctx.tp, seats + 1)[1:]
-        best = gerry_key(bs, target, e["margin"], polsby_popper(b, seats, ctx), tw, water_crossings(b, seats, ctx))
-        mine = gerry_key(share, target, e["margin"], pp, tw, cross)
+        best = gerry_key(bs, target, e["margin"], polsby_popper(b, seats, ctx), tw, water_crossings(b, seats, ctx), off=pop_off(b, ctx.pop, seats, tol_))
+        mine = gerry_key(share, target, e["margin"], pp, tw, cross, off=pop_off(a, ctx.pop, seats, tol_))
         if mine[:3] >= best[:3]:
             # it holds (or ties) this setting: search from it too, a quick run can often still improve a winner
             level = levels.index(e["pp_floor"]) if e["pp_floor"] in levels else 0
@@ -1641,7 +1642,8 @@ def tidy_up(code, chamber, folder, out_dir, steps, tmp=None, margins=None, compa
                    "pp_floor": e["pp_floor"], "pp_weight": tw["pp_mean"], "pp_cap": tw.get("pp_cap", 0.0),
                    "pp_zero": tw.get("pp_zero", 0.0),
                    "water_weight": tw.get("water", 0.0) if has_water(cfg, p, edges) else 0.0,
-                   "water_cap": tw.get("water_cap", 1.0), "water_cap_min": tw.get("water_cap_min", 0.0)}
+                   "water_cap": tw.get("water_cap", 1.0), "water_cap_min": tw.get("water_cap_min", 0.0),
+                   "even_weight": tw.get("pop", 0.0), "even_tol": tol}
             if e["county"]:
                 obj.update({"county_col": "county"}, max_splits=meta["county_split_cap"])
             jid = f"final|power|{e['target']}|{int(e['county'])}|{e['pp_floor']}|{e.get('rank', 0)}"
@@ -1657,7 +1659,8 @@ def tidy_up(code, chamber, folder, out_dir, steps, tmp=None, margins=None, compa
                "safety_weight": tw["safety"], "line_safety": 1, "safety_per_seat": 0,
                "pp_weight": tw["pp_mean"], "pp_cap": tw.get("pp_cap", 0.0), "pp_zero": tw.get("pp_zero", 0.0),
                "water_weight": tw.get("water", 0.0) if has_water(cfg, p, edges) else 0.0,
-               "water_cap": tw.get("water_cap", 1.0), "water_cap_min": tw.get("water_cap_min", 0.0)}
+               "water_cap": tw.get("water_cap", 1.0), "water_cap_min": tw.get("water_cap_min", 0.0),
+                   "even_weight": tw.get("pop", 0.0), "even_tol": tol}
         if seconds:
             if e.get("rank") or (only and (e["pp_floor"] or f"{e['target']}|{e['margin']}|{int(e['county'])}" not in only)):
                 continue
@@ -2065,7 +2068,8 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
     tw_fair = absolute_tidy(cfg["tidy_weights"], max_pp, base_pp)
     shared = {"pp_weight": tw_fair["pp_mean"], "pp_cap": tw_fair["pp_cap"], "pp_zero": tw_fair.get("pp_zero", 0.0),
               "water_weight": tw_fair.get("water", 0.0),
-              "water_cap": tw_fair.get("water_cap", 1.0), "water_cap_min": tw_fair.get("water_cap_min", 0)}
+              "water_cap": tw_fair.get("water_cap", 1.0), "water_cap_min": tw_fair.get("water_cap_min", 0),
+              "even_weight": tw_fair.get("pop", 0.0), "even_tol": tol}
     prop_floor = round(base_pp + pc["pp_fraction"] * (max_pp - base_pp), 4)
     profs_run = profile_targets(code, chamber, seats, ctx)
     _on_file = {}
@@ -2254,7 +2258,7 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
                 "feasible": bool(mm["pp_mean"][0] + 1e-9 >= fl and (not county or mm["county_splits"][0] <= split_cap)),
                 "value": float(fair_value(kind, s_, dem_share, pc, fair_target(kind, profs_run), plan=plan)),
                 "key": float(fair_value(kind, s_, dem_share, pc, fair_target(kind, profs_run), plan=plan)
-                             + tidy_terms(polsby_popper(plan, seats, ctx), tw_fair, water_crossings(plan, seats, ctx), seats))})
+                             + tidy_terms(polsby_popper(plan, seats, ctx), tw_fair, water_crossings(plan, seats, ctx), seats, pop_off(plan, ctx.pop, seats, tol)))})
         Path(os.environ["MANDER_BASE_TEST"]).write_text(json.dumps(summary, indent=1))
         if os.environ.get("MANDER_BASE_TEST_SAVE"):
             # (tests) the fair maps found, as an optimized-format folder that optimize.py --merge can pool

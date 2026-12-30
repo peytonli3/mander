@@ -30,7 +30,9 @@ static double WP=20,WP2=2000,WV=20,WV2=2000;
 // splits over the cap (user, 2026-12-18: may be crossed along the way; finished maps must meet it): each costs what a
 // district 1% of the ideal population out of range costs
 static inline double f_spl(i32 s,i32 cap){return cap>=0&&s>cap?(s-cap)*(WP*0.01+WP2*0.0001):0;}
-static inline double f_pop(double P,double lo,double hi,double id){double e=P>hi?(P-hi)/id:P<lo?(lo-P)/id:0;return WP*e+WP2*e*e;}
+// even population (metrics.tidy_terms "pop"): W per district at the limit (TOL), in proportion below it
+static double WE=0,TOL=1; void set_pop(double w,double tol){WE=w;TOL=tol;}
+static inline double f_pop(double P,double lo,double hi,double id){double b=WE>0?WE*fmin(fabs(P/id-1)/TOL,1):0,e=P>hi?(P-hi)/id:P<lo?(lo-P)/id:0;return b+WP*e+WP2*e*e;}
 static inline double f_vote(double D,double V,double thr,double top){double t=D/V,e=t>top?t-top:thr-t;return e>0?WV*e+WV2*e*e:0;}
 // the ranking's seat term (2026-12-19, user: the repair rewards safer seats as the site's ranking does): span 0 ("Any", and
 // +5..+20's small safety part): a won seat's margin / (margin + 10 points) (metrics.seat_safety); span < 0: win chance on the normal curve of width -span centered on c

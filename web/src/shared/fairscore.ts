@@ -107,8 +107,8 @@ export function minorityValue(vap: number[], g: number[][], targets: number[]): 
   return [-credit.reduce((t, n, j) => t + (n - targets[j]) ** 2, 0), credit];
 }
 
-/** The tie-breaker's two parts: [compactness, detached pieces]. */
-export function tidyParts(ppMean: number, w: TidyWeights, crossings: number, k: number): [number, number] {
+/** The tie-breaker's parts: [compactness, detached pieces, even population (metrics.ts evenness)]. */
+export function tidyParts(ppMean: number, w: TidyWeights, crossings: number, k: number, even: number): [number, number, number] {
   const cap = Math.max(1, Math.round(w.water_cap * k), w.water_cap_min);
-  return [w.pp_mean * capped(ppMean, w), w.water * (1 - Math.min(crossings, cap) / cap)];
+  return [w.pp_mean * capped(ppMean, w), w.water * (1 - Math.min(crossings, cap) / cap), (w.pop ?? 0) * even];
 }

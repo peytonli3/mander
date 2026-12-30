@@ -28,7 +28,7 @@ import type { NatSetting, NatYear, SeatRow } from "./national";
 import { COUNTY_KINDS, OPT_KINDS, POWER_MARGIN, choiceLabel, findPlan, findPlans, floorLevels, forgetOptimized, gerryEntry, loadOptPlans, loadOptimized, optAssignment } from "./optimized";
 import type { OptChoice, OptEntry, Optimized } from "./optimized";
 import { dhondt, evenReps, membersOf, planReps } from "../shared/members";
-import { CUSHION, DEFAULT_TIDY, capped, compareKeys, evaluatePlan, isTied, gerryKey, withReps, makeContext, median, percentileOf, waterCrossings, winChance } from "../shared/metrics";
+import { CUSHION, DEFAULT_TIDY, capped, compareKeys, evaluatePlan, evenness, isTied, gerryKey, withReps, makeContext, median, percentileOf, waterCrossings, winChance } from "../shared/metrics";
 import type { GerryKey, PlanContext, PlanResult, TidyWeights } from "../shared/metrics";
 import { COMPETITIVE_NEAR, COMPETITIVE_SEAT_WEIGHT, GROUP_COLS, type SymTarget, competitiveRaw, competitiveValue, minorityValue, proportionalValue, tidyParts, typicalRaw, typicalValue } from "../shared/fairscore";
 import { DISTRICT_PALETTE, Drawing, UNASSIGNED_COLOR, adjacency, b64url, colorDistricts, decodePlan, encodePlan, unb64url } from "./draw";
@@ -5157,8 +5157,8 @@ function finishOptimizing(final: ArrayLike<number> | null) {
 /** The served tie-breaker weights (the pipeline's tidy_weights). */
 function tidyWeights(): TidyWeights {
   // (custom maps have no weights of their own: typical ones for a U.S. House map)
-  if (view === CUSTOM && !optimized) return { safety: 1.6, pp_mean: 2.7, pp_cap: 0.18, pp_zero: 0.13, water: 0.2, water_cap: 2, water_cap_min: 30 };
-  return { ...DEFAULT_TIDY, ...((optimized?.meta as unknown as { tidy_weights?: Partial<TidyWeights> })?.tidy_weights ?? {}) };
+  if (view === CUSTOM && !optimized) return { safety: 1.6, pp_mean: 2.7, pp_cap: 0.18, pp_zero: 0.13, water: 0.2, water_cap: 2, water_cap_min: 30, pop: 0.1, pop_tol: popTol() };
+  return { ...DEFAULT_TIDY, pop_tol: popTol(), ...((optimized?.meta as unknown as { tidy_weights?: Partial<TidyWeights> })?.tidy_weights ?? {}) };
 }
 
 /** A compactness score on the site's scale: 0% = the mean of the chamber's random maps, 100% = the most compact map
@@ -5291,10 +5291,10 @@ function generalRows(cols: EvalCol[], county: boolean, compact: boolean): EvalRo
 
 /** The tie-breaker (points) and its parts at level lv + 1: safety (gerrymanders; outside "Any" in two parts, metrics.ts safetyParts),
  *  compactness (points counted from 0%, so a map at 0% gets none), detached pieces. */
-function tieRows(lv: number, seats: number, county: boolean, k: { pp: number; crossings: number; safety?: number; between?: number; cushion?: number }[], withSafety: boolean, margin = 0): [EvalRow[], number[]] {
+function tieRows(lv: number, seats: number, county: boolean, k: { pp: number; crossings: number; even: number; safety?: number; between?: number; cushion?: number }[], withSafety: boolean, margin = 0): [EvalRow[], number[]] {
   const w = tidyWeights(), z = w.pp_zero ?? 0, cap = Math.max(1, Math.round(w.water_cap * seats), w.water_cap_min);
-  const t = k.map((x) => tidyParts(x.pp, w, x.crossings, seats)), t0 = tidyParts(z, w, 0, seats)[0];
-  const pts = k.map((x, j) => (withSafety ? w.safety * (x.safety ?? 0) : 0) + t[j][0] - t0 + t[j][1]);
+  const t = k.map((x) => tidyParts(x.pp, w, x.crossings, seats, x.even)), t0 = tidyParts(z, w, 0, seats, 0)[0];
+  const pts = k.map((x, j) => (withSafety ? w.safety * (x.safety ?? 0) : 0) + t[j][0] - t0 + t[j][1] + t[j][2]);
   const rows: EvalRow[] = [{ label: "Tie-breaker", level: lv, weight: "sum below", cells: pts.map((x) => num(x, 3)), nums: pts, better: 1 }];
   if (withSafety && margin === 0) rows.push({ label: "Safety of seats won (avg)", level: lv + 1, weight: wt(w.safety), cells: k.map((x) => (x.safety ?? 0).toFixed(2)),
     nums: k.map((x) => x.safety ?? 0), better: 1, hint: "Margin ÷ (margin + 10 points), averaged over seats won" });
@@ -5311,6 +5311,8 @@ function tieRows(lv: number, seats: number, county: boolean, k: { pp: number; cr
     hint: "0%: least compact random maps. 100%: most compact map found" },
   { label: "Detached pieces", level: lv + 1, weight: `${w.water} at none → 0 at ${cap}`, cells: k.map((x) => String(x.crossings)),
     nums: k.map((x) => x.crossings), better: -1, hint: "District parts joined only across water" });
+  if (w.pop) rows.push({ label: "Population deviation (avg)", level: lv + 1, weight: `${w.pop} at 0% → 0 at ${pctTol(w.pop_tol!).replace("±", "")}`,
+    cells: k.map((x) => `${((1 - x.even) * w.pop_tol! * 100).toFixed(2)}%`), nums: k.map((x) => x.even), better: 1, hint: "How far districts are from equal population" });
   return [rows, pts];
 }
 
@@ -5337,7 +5339,7 @@ function evalGerry(target: "dem" | "rep", margin: number, mine: ArrayLike<number
     return Array.from({ length: seats }, (_, d) => (target === "dem" ? r.share[d + 1] : 1 - r.share[d + 1])); });
   const sum = (f: (t: number) => number) => sh.map((v) => v.reduce((a, t) => a + f(t), 0));
   const won = sum((t) => (t > 0.5 ? 1 : 0));
-  const [tie, tiePts] = tieRows(margin >= 0 ? 0 : 1, seats, useCounty, keys.map((k) => ({ pp: k.ppMean, crossings: k.crossings, safety: k.safety, between: k.between, cushion: k.cushion })), true, margin);
+  const [tie, tiePts] = tieRows(margin >= 0 ? 0 : 1, seats, useCounty, keys.map((k) => ({ pp: k.ppMean, crossings: k.crossings, even: k.even, safety: k.safety, between: k.between, cushion: k.cushion })), true, margin);
   const n2 = (v: number[]) => v.map((x) => x.toFixed(2));
   let rows: EvalRow[];
   if (margin === 0) {
@@ -5374,12 +5376,12 @@ function minorityLoss(assign: ArrayLike<number>, seats: number): { loss: number;
 }
 
 /** A fair option's score inputs for a map. */
-interface FairKey { core: number; pp: number; crossings: number; split: number; gap?: number;
+interface FairKey { core: number; pp: number; crossings: number; even: number; split: number; gap?: number;
   comp?: { band: number; out: number; seatOff: number }; sym?: { shape: number; seatOff: number; nowOff: number }; credit?: number[]; targets?: number[] }
 function fairKey(kind: string, assign: ArrayLike<number>, seats: number): FairKey {
   const r = evaluatePlan(ctx, assign, seats, shares0);
   const s = Array.from({ length: seats }, (_, d) => r.share[d + 1]);
-  const T = { pp: r.ppMean, crossings: waterCrossings(ctx, assign), split: r.countySplits };
+  const T = { pp: r.ppMean, crossings: waterCrossings(ctx, assign), even: evenness(r.pop, r.ideal, popTol(), seats), split: r.countySplits };
   const meta = optimized!.meta as unknown as { symmetric?: SymTarget };
   const b = kind.replace(/_county$/, "");
   let tp = 0, dm = 0;

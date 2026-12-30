@@ -20,7 +20,7 @@ from collections import deque
 
 import numpy as np
 
-from metrics import compactness, gerry_key
+from metrics import compactness, gerry_key, pop_share
 
 NEAR = 0.05  # districts within 5 share points of the line (user, 2026-12-04)
 MAX_STRANDED = 2  # stranded precincts carried along per added precinct (user, 2026-12-04)
@@ -123,7 +123,7 @@ def refine(plan, D_, seats, target, margin, floor, cap, tol, tidy):
             if int(np.maximum(cc[1:].sum(axis=0) - 1, 0).sum()) > cap:
                 return None
         share = np.bincount(b, dem, k1)[1:] / np.maximum(np.bincount(b, tp, k1)[1:], 1e-9)
-        return (-D_["breaks"](b),) + tuple(gerry_key(share, target, margin, pp, tidy)[:3])
+        return (-D_["breaks"](b),) + tuple(gerry_key(share, target, margin, pp, tidy, off=pop_share(P, tol))[:3])
 
     def tshare(b):
         return np.bincount(b, good, k1) / np.maximum(np.bincount(b, tp, k1), 1e-9)

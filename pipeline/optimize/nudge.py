@@ -32,7 +32,7 @@ def base_key(self, a):
     return (optimize.minority_value(a + 1, G["minority"], self.k), self.compact(a))
 
 
-def minority_score(share, pp):
+def minority_score(share, pp, off):
     return 0.0
 
 
