@@ -350,7 +350,7 @@ let pendingPlan: { state: string; chamber: string; code: string; old: boolean; s
 // optimizing a drawn plan (Web Worker)
 // target: whose seats to protect ("none" = Unbiased: population and compactness only); margin: which seats count, as the
 // site's settings (buttons removed 2026-12-09, back 2026-12-23: drawing a map for +5..+20 or In reach needs them)
-const optSettings = { target: "dem" as "dem" | "rep" | "none", margin: 0, floor: 0, effort: "light" as Effort }; // floor: index into the site's levels
+const optSettings = { target: "none" as "dem" | "rep" | "none", margin: 0, floor: 0, effort: "light" as Effort }; // floor: index into the site's levels
 // (user, 2026-12-22) effort levels in place of run times: each stops when it stalls, at the latest at its ceiling
 type Effort = "balance" | "light" | "medium" | "heavy"; // (balance: population only, 2026-12-25)
 const EFFORT_CEILING: Record<Effort, number> = { balance: 60, light: 60, medium: 120, heavy: 600 };
@@ -5252,7 +5252,7 @@ function standings(assign: ArrayLike<number>, seats: number): Standing[] {
 // enacted map. Gerrymanders: the highest compactness level the map meets, counties kept when it is within the split
 // limit; fair maps: their own level (the score ported in fairscore.ts, the same tie-breaker added).
 const EVAL_MARGINS: [number, string][] = [[-0.05, "In reach"], [0, "Any margin"], [0.025, "+5"], [0.05, "+10"], [0.075, "+15"], [0.1, "+20"]];
-const evalSel = { option: "", margin: 0 };
+const evalSel = { option: "compact", margin: 0 }; // (nothing partisan until chosen; user, 2026-12-30)
 
 /** The options the chamber has maps for: [id, label]; gerrymanders "gerry_dem" / "gerry_rep", fair maps by kind. */
 function evalOptions(): [string, string][] {
@@ -5506,7 +5506,6 @@ function renderEval() {
 }
 
 function openEval() {
-  if (!evalSel.option && optSettings.target !== "none") { evalSel.option = `gerry_${optSettings.target}`; evalSel.margin = 0; }
   $("eval-dialog").hidden = false;
   $("eval-body").textContent = "Evaluating…";
   setTimeout(renderEval, 0); // (let the popup appear first: big states take a moment)
