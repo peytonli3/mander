@@ -23,7 +23,7 @@ export interface TourPage {
 const SEEN = "mander:tour-seen";
 const PHONE = "(max-width: 760px)", TOUCH = `${PHONE}, (pointer: coarse)`;
 const STEPS: { at: string[]; text: string; touch?: string }[] = [
-  { at: ["#map"], text: "Click a state to see its maps." },
+  { at: ["#map"], text: "Click a state to see its maps.", touch: "Tap a state to see its votes. Tap Open, or hold the state, to see its maps." },
   { at: ["#map"], text: "The map shows the current districts. Click one to see how its counties voted.",
     touch: "The map shows the current districts. Tap one to see its votes. Hold it to see how its counties voted." },
   { at: ["#float-box"], text: "Pick another election, or move the slider to see how a swing would change the results." },

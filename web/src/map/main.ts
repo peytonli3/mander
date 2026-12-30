@@ -839,7 +839,7 @@ function addUsLayers() {
     if (mode === "state" && focus.district && !map.queryRenderedFeatures(e.point, { layers: ["precinct-fill"] }).length) focus.hide();
   });
   map.on("click", (e) => {  // a built state's precincts in the national view: open it
-    if (mode !== "us") return;
+    if (mode !== "us" || byTouch()) return; // (touch: the popup's button or a hold opens it)
     const hit = map.queryRenderedFeatures(e.point, { layers: nat.fillLayers() })[0];
     if (hit) enterState(hit.layer.id.match(/^natc?-([A-Z]{2})-/)![1]);
   });
@@ -865,11 +865,11 @@ function addUsLayers() {
       const s0 = sp ? swungShare(sp.dem, sp.rep) : NaN;
       showTooltip(`<div class="tt-title">${esc(sp?.name ?? abbr)}</div>` + (sp ? voteRows(s0 * (sp.dem + sp.rep), (1 - s0) * (sp.dem + sp.rep), sp.total, swing !== 0) : "") +
         (usSwing && sp ? `<div class="tt-grid">${presSwingRows(sp.dem20, sp.rep20, (sp.y24 ?? sp).dem, (sp.y24 ?? sp).rep)}</div>` : "") +
-        stateDemoRows(sp) + `<div class="muted tt-note">Zoom in for ${usView}</div>`, e.originalEvent.clientX, e.originalEvent.clientY);
+        stateDemoRows(sp) + `<div class="muted tt-note">Zoom in for ${usView}</div>` + openButton(abbr), e.originalEvent.clientX, e.originalEvent.clientY);
       return;
     }
     const r = nat.info(abbr, pid, swing);
-    if (!r || !st) { showTooltip(`<div class="tt-title">${esc(st?.name ?? abbr)}</div><div class="muted tt-note">${natSetting.plan === "mine" ? "Not drawn yet. Click to draw" : "Click to open"}</div>`, e.originalEvent.clientX, e.originalEvent.clientY); return; }
+    if (!r || !st) { showTooltip(`<div class="tt-title">${esc(st?.name ?? abbr)}</div>${natSetting.plan === "mine" ? `<div class="muted tt-note">Not drawn yet${byTouch() ? "" : ". Click to draw"}</div>` : byTouch() ? "" : `<div class="muted tt-note">Click to open</div>`}` + openButton(abbr, natSetting.plan === "mine" ? "Draw" : "Open"), e.originalEvent.clientX, e.originalEvent.clientY); return; }
     const sh = r.share;
     nat.highlightState(null);
     nat.highlight(abbr, pid);
@@ -881,12 +881,32 @@ function addUsLayers() {
       (r.reps ? `<div class="tt-grid"><span>Reps</span><span>${repsText(dhondt(sh, r.reps))}</span></div>` : "") +
       ((yv) => yv ? `<div class="tt-grid">${presSwingRows(yv.d20, yv.r20, yv.d24, yv.r24)}</div>` : "")(usSwing ? nat.yearVotes(abbr, pid) : null) +
       ((rows) => rows ? `<div class="tt-grid">${rows}</div>` : "")(nat.demoRows(abbr, pid)) +
-      (natSetting.plan === "mine" && usView === "house" ? `<div class="muted tt-note">Click to edit</div>` : ""), e.originalEvent.clientX, e.originalEvent.clientY);
+      (natSetting.plan === "mine" && usView === "house" ? (byTouch() ? openButton(abbr, "Edit") : `<div class="muted tt-note">Click to edit</div>`) : openButton(abbr)), e.originalEvent.clientX, e.originalEvent.clientY);
   });
   map.on("mouseout", () => { if (mode === "us") { hideTooltip(); nat.highlight(null); nat.highlightState(null); } });
   map.on("mousemove", "us-fill", onUsHover);
   map.on("mouseleave", "us-fill", clearUsHover);
-  const open = (abbr: unknown) => { if (typeof abbr === "string") enterState(abbr); };
+  const open = (abbr: unknown) => { if (typeof abbr === "string" && !(mode === "us" && byTouch())) enterState(abbr); };
+  // touch, national view: a tap shows the popup; its button, or holding the state, opens it (user, 2026-12-30)
+  wireHold((point) => {
+    if (mode !== "us") return false;
+    const at = map.queryRenderedFeatures([point.x, point.y], { layers: [...nat.fillLayers(), "us-fill", "us-empty"].filter((l) => map.getLayer(l)) })[0];
+    const abbr = at?.properties?.abbr ?? at?.layer.id.match(/^natc?-([A-Z]{2})-/)?.[1];
+    if (typeof abbr !== "string") return false;
+    void enterState(abbr);
+    return true;
+  });
+  const closeTip = () => { if (mode === "us" && byTouch()) { natTip = false; clearUsHover(); nat.highlight(null); nat.highlightState(null); } };
+  map.on("movestart", closeTip);
+  document.addEventListener("scroll", () => { if (mode === "us" && $("tooltip").querySelector("[data-open]")) hideTooltip(); }, true);
+  const press = (e: Event, to: Element | null) => {
+    const b = to?.closest<HTMLElement>("#tooltip [data-open]");
+    if (!b) return;
+    e.preventDefault(); // (no mouse events after it: they would close the popup or reach the map)
+    void enterState(b.dataset.open!);
+  };
+  $("tooltip").addEventListener("touchend", (e) => { const t = e.changedTouches[0]; press(e, document.elementFromPoint(t.clientX, t.clientY)); });
+  $("tooltip").addEventListener("click", (e) => press(e, e.target as Element));
   map.on("click", "us-fill", (e) => open(e.features?.[0]?.properties?.abbr));
   map.on("mousemove", "us-empty", (e) => {
     const f = e.features?.[0], abbr = String(f?.properties.abbr), nm = natMap(natSetting.mine);
@@ -894,7 +914,7 @@ function addUsLayers() {
     map.getCanvas().style.cursor = "pointer";
     setUsLit(f.id);
     showTooltip(`<div class="tt-title">${esc(stateByAbbr(abbr)?.name ?? abbr)}</div><div class="muted tt-note">${nm && !natSeats(nm)[abbr] ? "No seats on this map"
-      : "Not drawn yet. Click to draw"}</div>`, e.originalEvent.clientX, e.originalEvent.clientY);
+      : `Not drawn yet${byTouch() ? "" : ". Click to draw"}`}</div>` + openButton(abbr, nm && !natSeats(nm)[abbr] ? "Open" : "Draw"), e.originalEvent.clientX, e.originalEvent.clientY);
   });
   map.on("mouseleave", "us-empty", clearUsHover);
   map.on("click", "us-empty", (e) => open(e.features?.[0]?.properties?.abbr));
@@ -951,9 +971,14 @@ function onUsHover(e: MapLayerMouseEvent) {
     ((sp) => usSwing && sp
       ? `<div class="tt-grid">${presSwingRows(sp.dem20, sp.rep20, (sp.y24 ?? sp).dem, (sp.y24 ?? sp).rep)}</div>` : "")(
       stateByAbbr(String(p.abbr))) +
-    stateDemoRows(stateByAbbr(String(p.abbr)));
+    stateDemoRows(stateByAbbr(String(p.abbr))) + (mode === "us" && p.abbr ? openButton(String(p.abbr), natSetting.plan === "mine" && usView === "house" ? "Edit" : "Open") : "");
   const box = $("map").getBoundingClientRect();
   showTooltip(html, box.left + e.point.x, box.top + e.point.y);
+}
+
+/** Touch, national view: the popup's button into the state (on a computer a click on the map does it). */
+function openButton(abbr: string, verb = "Open"): string {
+  return byTouch() ? `<div class="tt-open"><button type="button" data-open="${esc(abbr)}">${verb} ${esc(stateByAbbr(abbr)?.name ?? abbr)}</button></div>` : "";
 }
 
 function clearUsHover() {
