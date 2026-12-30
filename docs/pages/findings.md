@@ -32,7 +32,7 @@ Narrow wins can easily be lost in a bad year. If the mapmaker wants every seat c
 
 [[chart: margin]]
 
-There is a tradeoff here between more seats and safer seats: if a mapmaker would like to maximize the number of seats that their party holds with a 20-point cushion, Republicans can lock up 244, slightly more than they win on random maps by any margin, and Democrats 235.
+There is a tradeoff here between more seats and safer seats: if a mapmaker would like to maximize the number of seats that their party holds with a 20-point cushion, Republicans can lock up 244, slightly more than they win on random maps by any margin, and Democrats 236.
 
 ## Far more districts could be competitive
 
