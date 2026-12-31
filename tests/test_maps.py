@@ -12,8 +12,10 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
 from pipeline.optimize import climb, refine
+from pipeline.core.maps import load_optimized
 from pipeline.core.metrics import plan_metrics
 from pipeline.core.paths import ROOT, WEB_ROOT
+from pipeline.build.coarse_shapes import plan_hash
 from pipeline.build.water_cross import piece_land_edges
 
 MAPS = ROOT / os.environ["MAPS"] if os.environ.get("MAPS") else WEB_ROOT
@@ -71,3 +73,15 @@ def test_optimized_maps(state, chamber):
         if abs(best[kind] - meta[mark]) > 1e-4:
             problems.append(f"{mark} {meta[mark]:.4f}, but the {kind} map has {best[kind]:.4f}")
     assert not problems, "\n".join(problems[:20])
+
+
+@pytest.mark.skipif(MAPS != WEB_ROOT, reason="only the served maps have zoomed-out shapes")
+@pytest.mark.parametrize("state", sorted(s for s, c in SETS if c == "congress"))
+def test_zoomed_out_shapes_match_the_maps(state):
+    folder = MAPS / state
+    index = json.loads((folder / "coarse/index.json").read_text())
+    meta, plans = load_optimized(folder, "congress")
+    for i, e in enumerate(meta["plans"]):
+        if not e.get("rank"):
+            assert index.get(str(i)) == plan_hash(plans[i]), f"map {i}: run pipeline/build/coarse_shapes.py {folder}"
+    assert all((folder / f"coarse/{h}.json").exists() for h in index.values())
