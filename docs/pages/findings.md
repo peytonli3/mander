@@ -20,7 +20,7 @@ Here, a map's compactness is scored from 0%, about what the messiest random maps
 
 ## Keeping counties whole removes some of the advantage
 
-The other common rule is to avoid splitting counties. With no compactness rule at all, it removes about a third of the Republican advantage and 40% of the Democratic one. Adding the strictest compactness rule on top brings both parties to their lowest totals. Even then, Republicans can still win 69 seats more than random maps give them, and Democrats 71.
+The other common rule is to avoid splitting counties. With no compactness rule at all, it removes about a third of the Republican advantage and 40% of the Democratic one. Adding the strictest compactness rule on top brings both parties to their lowest totals. Even then, Republicans can still win 68 seats more than random maps give them, and Democrats 71.
 
 ## Gerrymanders rely on narrow wins
 
