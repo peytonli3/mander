@@ -12,7 +12,6 @@ the zoomed-out shapes. A copy of the old files goes to <state>/_before_drop_unit
 """
 import sys
 from pathlib import Path
-sys.path[:0] = [str(p) for p in Path(__file__).resolve().parents[1].glob("[!_.]*/")]  # (every pipeline folder)
 import json
 import os
 import shutil
@@ -23,8 +22,8 @@ import networkx as nx
 import numpy as np
 import shapely
 
-from build_state import ROOT  # noqa: E402
-from states import STATES  # noqa: E402
+from pipeline.build.build_state import ROOT
+from pipeline.core.states import STATES
 
 FILES = ["precincts.json", "graph.json", "enacted.json", "links.json", "water_edges.json", "piece_land_edges.json",
          "piece_links.json", "crossings.json", "lake_borders.json", "centroids.json", "tiles_precincts.geojsonl",
@@ -163,7 +162,7 @@ def main(code, drop, dry=False):
                                         for a in ("-L", f"{name}:{out / f'tiles_{name}.geojsonl'}")], check=True)
     # centroids and zoomed-out shapes, remade
     env = {**os.environ, "COARSE_FORCE": "1"}
-    subprocess.run([sys.executable, "-W", "ignore", str(Path(__file__).parent / "centroids.py"), str(out)], check=True, env=env)
+    subprocess.run([sys.executable, "-W", "ignore", str(Path(__file__).parent / "unit_files.py"), "centroids", str(out)], check=True, env=env)
     (out / "coarse" / "units.wkb").unlink(missing_ok=True)
     subprocess.run([sys.executable, "-W", "ignore", str(Path(__file__).parent / "coarse_shapes.py"), str(out)],
                    check=True, env=env)

@@ -3,6 +3,7 @@
 
     .venv/bin/python pipeline/sources/rdh.py list TX congress          # states, keywords (title match)
     .venv/bin/python pipeline/sources/rdh.py get <url from list> <dest>
+    .venv/bin/python pipeline/sources/rdh.py results 2020|2024 [ST ...]   # block results, every state on the site or these
 """
 import csv
 import io
@@ -46,6 +47,34 @@ def get(url, dest):
     print(f"wrote {dest} ({len(data):,} bytes)")
 
 
+def get_results(year, codes=()):
+    """Each state's "<State> <year> General Election Results Disaggregated to the 2020 Block" into data/raw/<ST>/rdh/ (a CSV when RDH has
+    one: no shapes, smaller). A state with no such dataset, or a refused file, is skipped and reported."""
+    title = f"{year} General Election Results Disaggregated"
+    for code in codes or sorted(p.name for p in (ROOT / "web/public/data").iterdir() if (p / "precincts.json").exists()):
+        try:
+            rows, _ = list_(code, title)
+        except (SystemExit, OSError) as e:  # (OSError: network down -- reported, rerun later)
+            print(f"{code} LIST FAILED {e}", flush=True)
+            continue
+        hits = [r for r in rows if f"{title} to the 2020 Block" in r.get("Title", "") and f"_{year}_gen_2020_blocks" in r.get("URL", "")]
+        hits.sort(key=lambda r: r.get("Format") != "CSV")
+        if not hits:
+            print(f"{code} NONE: {[r.get('Title') for r in rows][:5]}", flush=True)
+            continue
+        url = hits[0]["URL"]
+        fname = url.split("?")[0].split("%2F")[-1]
+        dest = ROOT / "data/raw" / code / "rdh" / fname
+        if dest.exists() and dest.stat().st_size > 0:
+            print(f"{code} have {fname}", flush=True)
+            continue
+        try:
+            get(url, dest)
+            print(f"{code} ok {hits[0]['Title']} -> {fname}", flush=True)
+        except (SystemExit, OSError) as e:
+            print(f"{code} GET FAILED {e}", flush=True)
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "list":
         rows, body = list_(sys.argv[2], " ".join(sys.argv[3:]))
@@ -54,5 +83,7 @@ if __name__ == "__main__":
         for r in rows:
             print(f"{r.get('Format', '')}\t{r.get('Title', '')}\t{r.get('URL', '').split('?')[0]}"
                   f"{'?datasetid=' + r['URL'].split('datasetid=')[1] if 'datasetid=' in r.get('URL', '') else ''}")
+    elif sys.argv[1] == "results":
+        get_results(sys.argv[2], sys.argv[3:])
     else:
         get(sys.argv[2], sys.argv[3])

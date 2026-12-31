@@ -106,7 +106,7 @@ const earlierMaps = (v: View): EarlierMap[] => {
 };
 const earlierShown = (v: View): EarlierMap | null =>
   (earlierPick[v] && planMode[v] === "enacted" && earlierMaps(v).find((x) => x.id === earlierPick[v])) || null;
-/** Who won each current U.S. House district in November 2026 (user, 2026-12-29; pipeline/site/house_winners.py), by state. */
+/** Who won each current U.S. House district in November 2026 (user, 2026-12-29; pipeline/site/results_2026.py), by state. */
 let houseWinners: Record<string, [string, string][]> = {};
 void import("./house2026.json").then((m) => { houseWinners = m.default as unknown as typeof houseWinners; });
 const winnerRow = (state: string, d: number) => {
@@ -2815,7 +2815,7 @@ function renderGerryScore(plans: PlanRow[]) {
 }
 
 /** Racial representation (user, 2026-12-22): the minority setting's squared loss for each map, with its percentile
- *  among the random plans and their median (pipeline/ensembles/minority_gap_stats.py) when the stats have it. */
+ *  among the random plans and their median (pipeline/ensembles/ensemble.py --minority-gaps) when the stats have it. */
 function representationRow(plans: PlanRow[], randomCol: boolean): string {
   if (!demo || repsTotal()) return ""; // (one winner per district)
   const v = plans.map(([, r, a]) => (a ? minorityLoss(a, r.share.length - 1)?.loss ?? null : null));

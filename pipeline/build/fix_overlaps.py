@@ -10,11 +10,10 @@ overlap (CA: 344 such precincts). Here, for every pair of units overlapping by m
  3. only the links touching changed units are measured again (build_state's rule: 10 m of shared border): lengths are
     updated, links now shorter join piece_land_edges.json (links no district may rely on), so no index changes;
  4. the changed units' area, outer border, centroid, tile shape and border lines are rewritten, the tiles rebuilt
-    (display_borders.py) and shapes.topo.json.gz / blocks.csv.gz again (export_files.py).
+    (borders.py) and shapes.topo.json.gz / blocks.csv.gz again (export_files.py).
 """
 import sys
 from pathlib import Path
-sys.path[:0] = [str(p) for p in Path(__file__).resolve().parents[1].glob("[!_.]*/")]  # (every pipeline folder)
 import argparse
 import json
 import subprocess
@@ -25,10 +24,10 @@ import numpy as np
 import shapely
 from shapely.geometry import mapping, shape
 
-from build_state import MIN_SHARED  # noqa: E402
-from finish_state import border_len, border_line  # noqa: E402
-from paths import WEB_ROOT  # noqa: E402
-from states import STATES  # noqa: E402
+from pipeline.build.build_state import MIN_SHARED
+from pipeline.build.finish_state import border_len, border_line
+from pipeline.core.paths import WEB_ROOT
+from pipeline.core.states import STATES
 
 OVERLAP_M2 = 1.0  # (numeric noise below this: shapes that merely touch)
 
@@ -188,7 +187,7 @@ def main():
             fo.write(ln)
     tmp.replace(tp)
     here = Path(__file__).parent
-    subprocess.run([sys.executable, "-W", "ignore", str(here / "display_borders.py"), str(d)], check=True)
+    subprocess.run([sys.executable, "-W", "ignore", str(here / "borders.py"), "display", str(d)], check=True)
     subprocess.run([sys.executable, "-W", "ignore", str(here / "export_files.py"), a.state], check=True)
     print(f"[{a.state}] done", flush=True)
 

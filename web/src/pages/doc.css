@@ -133,7 +133,7 @@ body.doc-page { margin: 0; background: #fff; }
 /* phones: links in black (user, 2026-12-27) */
 @media (max-width: 760px) { #site a { color: var(--ink); } }
 
-/* navy banners with line drawings of real maps, on cool gray paper (user, 2026-12-29): public/art, pipeline/site/site_art.py */
+/* navy banners with line drawings of real maps, on cool gray paper (user, 2026-12-29): public/art, pipeline/site/pages.py art */
 :root { --night: #14233f; --paper: #e4eaf0; --line: #d5dde5; --tint: #edf1f5; --tint-line: #cfd8e1; }
 body.doc-page { background: var(--paper); }
 #doc h1, #doc h2, #doc h3, #doc h4, #band h1, #hero h1, .button, .pick button, .won b, #site .name, #site-foot .name, .card strong { font-family: var(--head) !important; }

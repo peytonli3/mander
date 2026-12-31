@@ -11,22 +11,22 @@ Counted (exit code 2 if a random or optimized map is among them): saved maps wit
 """
 import sys
 from pathlib import Path
-sys.path[:0] = [str(p) for p in Path(__file__).resolve().parents[1].glob("[!_.]*/")]  # (every pipeline folder)
 import argparse
 import gzip
 import json
 
-from states import earlier_maps  # noqa: E402  (first: the memory cap)
+from pipeline.core.maps import read_plans
+from pipeline.core.states import earlier_maps  # (first: the memory cap)
 
-import networkx as nx  # noqa: E402
-import numpy as np  # noqa: E402
-import shapely  # noqa: E402
-from scipy.sparse import coo_matrix  # noqa: E402
-from scipy.sparse.csgraph import connected_components  # noqa: E402
-from shapely.geometry import shape  # noqa: E402
+import networkx as nx
+import numpy as np
+import shapely
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
+from shapely.geometry import shape
 
-import finish_state as fs  # noqa: E402
-from build_state import MIN_SHARED, SNAP_TOL, read_baf  # noqa: E402
+from pipeline.build import finish_state as fs
+from pipeline.build.build_state import MIN_SHARED, SNAP_TOL, read_baf
 
 
 def maps_of(d, n):
@@ -37,7 +37,7 @@ def maps_of(d, n):
                 out[nm] = np.array([e["district"]])
     for f in sorted([*d.glob("ensemble_*.bin.gz"), *d.glob("optimized_*.bin.gz")]):
         out[f.name[:-7].replace("ensemble_", "random ").replace("optimized_", "optimized ")] = \
-            np.frombuffer(gzip.open(f).read(), np.uint8).reshape(-1, n)
+            read_plans(f, n)
     return out
 
 

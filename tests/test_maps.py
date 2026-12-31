@@ -5,18 +5,16 @@ By default the maps the site serves; MAPS=data/staging/... checks another set of
 import gzip
 import json
 import os
-from pathlib import Path
 
 import numpy as np
 import pytest
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
-import climb
-import refine
-from metrics import plan_metrics
-from paths import ROOT, WEB_ROOT
-from water_cross import piece_land_edges
+from pipeline.optimize import climb, refine
+from pipeline.core.metrics import plan_metrics
+from pipeline.core.paths import ROOT, WEB_ROOT
+from pipeline.build.water_cross import piece_land_edges
 
 MAPS = ROOT / os.environ["MAPS"] if os.environ.get("MAPS") else WEB_ROOT
 SETS = sorted((p.parent.name, p.stem.removeprefix("optimized_")) for p in MAPS.glob("??/optimized_*.json"))

@@ -20,7 +20,7 @@ from collections import deque
 
 import numpy as np
 
-from metrics import compactness, gerry_key, pop_share
+from pipeline.core.metrics import compactness, gerry_key, pop_share
 
 NEAR = 0.05  # districts within 5 share points of the line (user, 2026-12-04)
 MAX_STRANDED = 2  # stranded precincts carried along per added precinct (user, 2026-12-04)
@@ -33,9 +33,9 @@ def setup(code, p, edges):
     """Per-state arrays (cached per process)."""
     if code in _cache:
         return _cache[code]
-    from metrics import PlanContext
-    from precinct_pieces import piece_land_violations
-    from water_cross import crossing_pairs, piece_land_edges, violations
+    from pipeline.core.metrics import PlanContext
+    from pipeline.build.precinct_pieces import piece_land_violations
+    from pipeline.build.water_cross import crossing_pairs, piece_land_edges, violations
     ctx = PlanContext(p, edges)
     n = p["n"]
     land = [[] for _ in range(n)]

@@ -17,9 +17,6 @@ precincts of its county that no other result covers, up to their 2024 votes, and
 
 usage: python pipeline/sources/elections2026.py AL sen2026 [--check]   (--check: report only, write nothing)
 """
-import sys
-from pathlib import Path
-sys.path[:0] = [str(p) for p in Path(__file__).resolve().parents[1].glob("[!_.]*/")]
 import argparse
 import csv
 import json
@@ -31,9 +28,9 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 
-from elections import ROOT, allocate, block_units, write
-from paths import WEB_ROOT
-from states import STATES
+from pipeline.sources.elections import ROOT, allocate, block_units, write
+from pipeline.core.paths import WEB_ROOT
+from pipeline.core.states import STATES
 
 RAW = ROOT / "data/raw"
 CTM = RAW / "US/callthemap2026"

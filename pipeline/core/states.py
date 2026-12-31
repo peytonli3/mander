@@ -1,5 +1,5 @@
 """Per-state configuration. Add a state by adding an entry here."""
-import limits  # noqa: F401  (memory cap: first, before anything heavy loads)
+from pipeline.core import limits  # noqa: F401  (memory cap: first, before anything heavy loads)
 
 STATES = {
     "NC": {
@@ -33,7 +33,7 @@ STATES = {
         # (measured values are in each ensemble's stats JSON under "diagnostics"). Burn-in is
         # several times the point where drift from the seed plan levels off.
         # The rust and gerrychain engines were checked against each other on 2026-11-27
-        # (pipeline/archive/compare_ensembles.py): seats, efficiency gap and mean-median agree (|z| < 2).
+        # (compared 2026-12): seats, efficiency gap and mean-median agree (|z| < 2).
         "ensemble": {
             "n_plans": 1000,
             "engine": "rust",  # "rust" (RustReCom, ~30-60x faster) or "gerrychain"; --engine overrides
@@ -599,7 +599,7 @@ for _i, (_ab, _nm, _fp, _crs, _pop, _seats, _plan, _water, _extra) in enumerate(
 # Texas: the 2025 congressional plan (PLANC2333) is a manual download from data.capitol.texas.gov; until it's in
 # data/raw/TX, Texas builds with its legislative chambers only (the user's decision, 2026-12-01)
 # U.S. House plans from the Redistricting Data Hub (used with permission, 2026-12-03): standard block files made by
-# pipeline/sources/make_baf.py from RDH's downloads (the plan's own block file, or its district shapes by block interior point)
+# pipeline/sources/block_files.py rdh from RDH's downloads (the plan's own block file, or its district shapes by block interior point)
 _RDH = "Redistricting Data Hub, "
 _RDH_PLANS = {
     "TX": ("2025 congressional plan (PLANC2333)", "2025", _RDH + "2025 Texas Congressional Districts Approved Plan"),

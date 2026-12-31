@@ -21,26 +21,24 @@ Then the graph, from the final shapes: untouched pairs keep their measured borde
 first (all drawn), then links over water. Last, bridges, ferries and water links are looked for on the final shapes with the
 build's own rules (missing_links.py; user, 2026-12-15), and a unit left without any connection gets a link to the nearest unit.
 """
-import sys
 from pathlib import Path
-sys.path[:0] = [str(p) for p in Path(__file__).resolve().parents[1].glob("[!_.]*/")]  # (every pipeline folder)
 import argparse
 import gzip
 import json
 import re
 from collections import defaultdict
 
-from states import BEFORE_REDRAW, OTHER_MAPS, STATES, earlier_maps  # noqa: E402  (first: the memory cap)
+from pipeline.core.states import BEFORE_REDRAW, OTHER_MAPS, STATES, earlier_maps  # (first: the memory cap)
 
-import geopandas as gpd  # noqa: E402
-import networkx as nx  # noqa: E402
-import numpy as np  # noqa: E402
-import shapely  # noqa: E402
-from shapely.geometry import mapping, shape  # noqa: E402
+import geopandas as gpd
+import networkx as nx
+import numpy as np
+import shapely
+from shapely.geometry import mapping, shape
 
-from add_plan import _areal, _overlap, _tippecanoe, map_hashes, piece_names, plan_blocks, plan_cuts  # noqa: E402
-from missing_links import find as find_links  # noqa: E402
-from build_state import MIN_SHARED, OPEN_AREA, OPEN_WIDTH, SNAP_TOL, _polygonal, _wider_than  # noqa: E402
+from pipeline.build.add_plan import _areal, _overlap, _tippecanoe, map_hashes, piece_names, plan_blocks, plan_cuts
+from pipeline.build.missing_links import find as find_links
+from pipeline.build.build_state import MIN_SHARED, OPEN_AREA, OPEN_WIDTH, SNAP_TOL, _polygonal, _wider_than
 
 ROOT = Path(__file__).resolve().parents[2]
 KEEP_LINKS = False  # --keep-links: old links between units a little apart stay (saved maps rely on them)
@@ -113,7 +111,7 @@ class Water:
 
     def features(self, box):
         import zipfile
-        from build_state import NHD_WATER_FTYPES, fetch
+        from pipeline.build.build_state import NHD_WATER_FTYPES, fetch
         nm = STATES[self.code]["name"].replace(" ", "_")
         z = fetch(f"https://prd-tnm.s3.amazonaws.com/StagedProducts/Hydrography/NHD/State/Shape/NHD_H_{nm}_State_Shape.zip",
                   ROOT / "data/raw" / self.code / "nhd" / f"NHD_H_{nm}_State_Shape.zip")
@@ -131,7 +129,7 @@ class Water:
     def open_body(self, hole):
         """Is this hole part of a body of water over OPEN_AREA and wider than OPEN_WIDTH? A lake: the one feature it
         lies in. Sea, bay and estuary features: all that touch one another (the sea has no edge between them)."""
-        from build_state import NHD_SEA_FTYPES
+        from pipeline.build.build_state import NHD_SEA_FTYPES
         key = tuple(round(v, -2) for v in hole.bounds)
         if key not in self.known:
             geo, typ = self.features(hole)
@@ -164,7 +162,7 @@ def holes(closed, water):
 
 def fill_gaps(geom, water, rounds=3):
     """Splits every gap among the units around it; geom is changed in place. Returns (gaps, area, open holes, closed shape)."""
-    from water_display import voronoi_pieces
+    from pipeline.build.water_display import voronoi_pieces
     n = area = 0
     closed = closed_shape(geom)
     hs, open_ = holes(closed, water)
@@ -904,7 +902,7 @@ def main(code, d, arch=None, subs=None, before=None, plan=None, other=None):
     (d / "tiles_outline.geojsonl").write_text(json.dumps({"type": "Feature", "properties": {"part": 0}, "geometry": mapping(
         gpd.GeoSeries([outline_of(closed_shape(S.geom))], crs=S.crs).to_crs(4326).values[0])}) + "\n")
     _tippecanoe(d)
-    from centroids import make
+    from pipeline.build.unit_files import make_centroids as make
     make(d)
     say(f"written: {n0} -> {n} units")
 

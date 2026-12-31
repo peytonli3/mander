@@ -34,7 +34,7 @@ COMPETITIVE_LO, COMPETITIVE_HI = 0.45, 0.55
 def water_edge_mask(precincts, n_edges):
     """Boolean mask of graph edges whose boundary runs through water (web/public/data/<STATE>/water_edges.json,
     written by build_state.py); all False if the state has none."""
-    from paths import WEB_ROOT  # (live or trial)
+    from pipeline.core.paths import WEB_ROOT  # (live or trial)
     path = WEB_ROOT / precincts.get("state", "") / "water_edges.json"
     mask = np.zeros(n_edges, dtype=bool)
     if precincts.get("state") and path.exists():

@@ -9,9 +9,7 @@ Each unit goes to the district holding most of its 2020 residents. A unit the pl
 more than one side, is split along the lines: each other side with residents becomes a unit of its own (its shape:
 the unit's blocks in that district; votes shared by population, marked estimated), as a build's enacted-line splits do.
 """
-import sys
 from pathlib import Path
-sys.path[:0] = [str(p) for p in Path(__file__).resolve().parents[1].glob("[!_.]*/")]  # (every pipeline folder)
 import shutil
 import subprocess
 
@@ -19,8 +17,8 @@ import numpy as np
 import pandas as pd
 import shapely
 
-import limits  # noqa: E402,F401  (memory cap)
-from build_state import read_baf  # noqa: E402
+from pipeline.core import limits  # noqa: F401  (memory cap)
+from pipeline.build.build_state import read_baf
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -35,7 +33,7 @@ def map_hashes(plan):
     """Every hash a map is stored under: optimize.py (archive, served-since dates: sha1 of the relabeled uint16 plan),
     refine.py / scheduler.py (sha1 of the uint8 plan), coarse_shapes.py (first 16 hex of sha1 of the uint16 plan)."""
     import hashlib
-    from optimize import _canonical
+    from pipeline.optimize.optimize import _canonical
     a = np.asarray(plan)
     return (hashlib.sha1(_canonical(a)).hexdigest(), hashlib.sha1(a.astype(np.uint8).tobytes()).hexdigest(),
             hashlib.sha1(a.astype(np.uint16).tobytes()).hexdigest()[:16])
@@ -74,7 +72,7 @@ def piece_names(names, parents):
 def edge_line(a, b):
     """A shared border as a line, as the build draws it (A's boundary within SNAP_TOL of B, merged): an exact
     boundary-boundary intersection leaves dashes and points where the two shapes' vertices differ slightly."""
-    from build_state import SNAP_TOL
+    from pipeline.build.build_state import SNAP_TOL
     if a is None or b is None or a.is_empty or b.is_empty:
         return shapely.LineString()
     seg = shapely.intersection(shapely.boundary(a), shapely.buffer(b, SNAP_TOL))
@@ -105,7 +103,7 @@ def _overlap(a, b):
 
 
 def settle_parts(geom, parent_of, new_units, n, district, bl, pts):
-    from build_state import SNAP_TOL
+    from pipeline.build.build_state import SNAP_TOL
     """Every leftover part of a cut unit goes to the district it lies in (user, 2026-12-14: cutting pieces out of a
     unit left slivers where block and unit shapes don't quite meet, and empty areas across a line, scattered through
     the other district). Each connected part of a cut unit or its pieces holding residents' block points stays with

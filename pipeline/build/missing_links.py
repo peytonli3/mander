@@ -11,9 +11,7 @@ last, before the checks): water links (up to water_contiguity_m between landmass
 island keeps one connection. Run by itself, this only reports: each finding says whether the two units were connected
 before the pass.
 """
-import sys
 from pathlib import Path
-sys.path[:0] = [str(p) for p in Path(__file__).resolve().parents[1].glob("[!_.]*/")]  # (every pipeline folder)
 
 import argparse
 import json
@@ -23,10 +21,10 @@ import geopandas as gpd
 import numpy as np
 import shapely
 
-import limits  # noqa: E402,F401
-from build_state import ROOT, add_ferries, add_water_edges, drop_over_links, water_crossings  # noqa: E402
-from paths import WEB_ROOT  # noqa: E402
-from states import STATES  # noqa: E402
+from pipeline.core import limits  # noqa: F401
+from pipeline.build.build_state import ROOT, add_ferries, add_water_edges, drop_over_links, water_crossings
+from pipeline.core.paths import WEB_ROOT
+from pipeline.core.states import STATES
 
 root = lambda g: re.sub(r"(~[es]\d+)+$", "", g)  # noqa: E731  (the unit a finishing-pass piece came from)
 
@@ -121,7 +119,7 @@ def main():
     ap.add_argument("state"); ap.add_argument("--before", type=Path, required=True); ap.add_argument("--json", type=Path)
     x = ap.parse_args()
     code, st, d = x.state, STATES[x.state], WEB_ROOT / x.state
-    import finish_state as fs
+    from pipeline.build import finish_state as fs
     S = fs.State(code, d)
     P, geoms = S.P, S.geom
     P0, g0 = units(x.before, st["crs"])

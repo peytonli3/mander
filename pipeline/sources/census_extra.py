@@ -20,15 +20,14 @@ matched by tract + block group number (unique statewide except empty water tract
 """
 import sys
 from pathlib import Path
-sys.path[:0] = [str(p) for p in Path(__file__).resolve().parents[1].glob("[!_.]*/")]  # (every pipeline folder)
 import json
 
 import numpy as np
 import pandas as pd
 
-from elections import block_units  # noqa: E402
-from paths import WEB_ROOT  # noqa: E402
-from states import STATES  # noqa: E402
+from pipeline.sources.elections import block_units
+from pipeline.core.paths import WEB_ROOT
+from pipeline.core.states import STATES
 
 ROOT = Path(__file__).resolve().parents[2]
 ACS = ROOT / "data/raw/_acs2023"

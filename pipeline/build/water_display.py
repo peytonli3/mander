@@ -17,7 +17,6 @@ usage: python pipeline/build/water_display.py STATE
 """
 import sys
 from pathlib import Path
-sys.path[:0] = [str(p) for p in Path(__file__).resolve().parents[1].glob("[!_.]*/")]  # (every pipeline folder)
 import json
 import shutil
 import subprocess
@@ -26,8 +25,8 @@ import geopandas as gpd
 import numpy as np
 import shapely
 
-from build_state import _polygonal, _write_geojsonl, stage  # noqa: E402
-from states import STATES  # noqa: E402
+from pipeline.build.build_state import _polygonal, _write_geojsonl, stage
+from pipeline.core.states import STATES
 
 ROOT = Path(__file__).resolve().parents[2]
 MAX_POINTS = 6000  # shore points per water body above which the shore-point split works in tiles (TILE_M)

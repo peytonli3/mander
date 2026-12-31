@@ -18,9 +18,8 @@ Outputs (web/public/data/US/):
 """
 import sys
 from pathlib import Path
-sys.path[:0] = [str(p) for p in Path(__file__).resolve().parents[1].glob("[!_.]*/")]  # (every pipeline folder)
 
-import limits  # noqa: F401  (memory cap: first, before anything heavy loads)
+from pipeline.core import limits  # noqa: F401  (memory cap: first, before anything heavy loads)
 import json
 import os
 import urllib.request

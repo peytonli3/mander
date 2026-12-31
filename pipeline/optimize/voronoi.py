@@ -15,7 +15,6 @@ usage: python pipeline/optimize/voronoi.py STATE CHAMBER N_MAPS OUT_DIR [POLISH_
 """
 import sys
 from pathlib import Path
-sys.path[:0] = [str(p) for p in Path(__file__).resolve().parents[1].glob("[!_.]*/")]  # (every pipeline folder)
 import json
 import multiprocessing as mp
 import os
@@ -26,13 +25,13 @@ import geopandas as gpd
 import networkx as nx
 import numpy as np
 
-from metrics import PlanContext, compactness, polsby_popper  # noqa: E402
-from optimize import repair_plan  # noqa: E402
-from refine import peninsulas  # noqa: E402
-from states import STATES  # noqa: E402
+from pipeline.core.metrics import PlanContext, compactness, polsby_popper
+from pipeline.optimize.optimize import repair_plan
+from pipeline.optimize.refine import peninsulas
+from pipeline.core.states import STATES
 
 ROOT = Path(__file__).resolve().parents[2]
-from paths import ARCHIVE_ROOT, BUILD_ROOT, SUBMISSIONS_ROOT, WEB_ROOT  # noqa: E402,F401  (live or trial)
+from pipeline.core.paths import ARCHIVE_ROOT, BUILD_ROOT, SUBMISSIONS_ROOT, WEB_ROOT  # noqa: F401  (live or trial)
 
 
 def power_diagram(xy, pop, k, rng, rounds=15):

@@ -12,9 +12,7 @@ The hull is only used to choose what to try; it isn't part of the ranking. Over 
  4. Kept only if the finished map meets every rule, has no fewer seats, ranks higher (metrics.gerry_key) and is more compact:
     a polish never trades compactness for safer seats.
 """
-import sys
 from pathlib import Path
-sys.path[:0] = [str(p) for p in Path(__file__).resolve().parents[1].glob("[!_.]*/")]  # (every pipeline folder)
 import ctypes
 import math
 import subprocess
@@ -22,7 +20,7 @@ import time
 
 import numpy as np
 
-from metrics import compactness, gerry_key, pop_share  # noqa: E402
+from pipeline.core.metrics import compactness, gerry_key, pop_share
 
 _lib = None
 I32, F64, U8 = (np.ctypeslib.ndpointer(t, flags="C") for t in (np.int32, np.float64, np.uint8))
@@ -187,7 +185,7 @@ class Polish:
         lib().set_pop(0.0 if self.free or (not self.target and self.score is None) else self.tidy.get("pop", 0.0) / self.k, self.tol)
         lib().set_line(0.5 + min(self.margin, 0.0) if self.target else 0.5)  # (In reach: safety from its own line)
         if self.target and self.margin != 0:  # metrics.line_safety, written per district (the cushion is averaged over its seats)
-            from metrics import CUSHION, seat_safety
+            from pipeline.core.metrics import CUSHION, seat_safety
             lib().set_cushion(float(seat_safety(0.5 + abs(self.margin))), CUSHION * self.k / max(self.past(), 1))
         else:
             lib().set_cushion(1.0, 1.0)
@@ -210,7 +208,7 @@ class Polish:
         if self.margin == 0:
             # (the C code sums over won seats: the weight is divided by their number, so it is the ranking's average)
             return self.tidy["safety"] / max(self.won(), 1), 0.0, 0.0
-        from metrics import EXPECTED_SPREAD, REACH_SPREAD
+        from pipeline.core.metrics import EXPECTED_SPREAD, REACH_SPREAD
         return 0.95, 0.5 + self.margin, -REACH_SPREAD if self.margin < 0 else -EXPECTED_SPREAD
 
     def past(self):  # seats past the higher of a tie and the setting's line
@@ -222,7 +220,7 @@ class Polish:
 
     def safety(self, a):  # summed over won seats, as the C code does (seat_term divides by their number)
         t = np.bincount(a, self.own, self.k) / np.bincount(a, self.tp, self.k)
-        from metrics import seat_safety
+        from pipeline.core.metrics import seat_safety
         return float(seat_safety(t[t > 0.5]).sum())
 
     def compact(self, a):

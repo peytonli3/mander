@@ -3,6 +3,8 @@
     .venv/bin/python pipeline/ensembles/ensemble.py NC congress                  # or senate / house / all
     .venv/bin/python pipeline/ensembles/ensemble.py NC all --engine rust         # ~30-60x faster
     .venv/bin/python pipeline/ensembles/ensemble.py NC house --chains 16
+    .venv/bin/python pipeline/ensembles/ensemble.py WY senate --top-up      # only the maps still missing
+    .venv/bin/python pipeline/ensembles/ensemble.py --list-short            # chambers short of maps
 
 Reads the served files from build_state.py (precincts.json, graph.json) and writes
     web/public/data/<STATE>/ensemble_<chamber>.bin.gz        plans x precincts, uint8, plan-major
@@ -19,9 +21,7 @@ Engines:
               single-threaded process per chain. Binary: $RUSTRECOM, `rustrecom` on PATH,
               or ~/.local/bin/rustrecom.
 """
-import sys
 from pathlib import Path
-sys.path[:0] = [str(p) for p in Path(__file__).resolve().parents[1].glob("[!_.]*/")]  # (every pipeline folder)
 
 import argparse
 import gzip
@@ -40,12 +40,13 @@ import networkx as nx
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
-from metrics import PlanContext, metrics_json, plan_metrics, relabel_like  # noqa: E402
-from states import STATES  # noqa: E402
+from pipeline.core.metrics import PlanContext, metrics_json, plan_metrics, relabel_like
+from pipeline.core.maps import load_random
+from pipeline.core.states import STATES
 
 ROOT = Path(__file__).resolve().parents[2]
-import limits  # noqa: E402
-from paths import ARCHIVE_ROOT, BUILD_ROOT, SUBMISSIONS_ROOT, WEB_ROOT  # noqa: E402,F401  (live or trial)
+from pipeline.core import limits
+from pipeline.core.paths import ARCHIVE_ROOT, BUILD_ROOT, SUBMISSIONS_ROOT, WEB_ROOT  # noqa: F401  (live or trial)
 
 
 # ---------------------------------------------------------------- metrics
@@ -92,7 +93,7 @@ START = {}  # {"plan": districts of every unit}: --start-enacted, the map every 
 def enacted_start(p, g, district, seats, tol, seed=0):
     """The enacted map as a starting map (user, 2026-12-16: chambers whose units are too coarse for random seed plans), with
     cut-off parts rejoined and every district brought inside the population limit (optimize.repair_plan)."""
-    from optimize import repair_plan
+    from pipeline.optimize.optimize import repair_plan
     pop, a = np.array(p["pop"], float), np.array(district, dtype=np.int64)
     if len(np.unique(a)) != seats:
         raise SystemExit(f"the enacted map has {len(np.unique(a))} of {seats} districts in these units")
@@ -291,7 +292,7 @@ def run(code, chamber, engine, chains, out_dir, n_plans=None, start_enacted=Fals
         f.write(plans.tobytes())
     (out_dir / f"ensemble_{chamber}_stats.json").write_text(json.dumps(stats, separators=(",", ":")))
     if chamber == "congress":
-        import representative  # (the national view's random map)
+        from pipeline.ensembles import representative  # (the national view's random map)
         representative.write(out_dir)
     hist = np.bincount(m["dem_seats"].astype(int), minlength=seats + 1)
     print(f"[{label}] done in {minutes:.1f} min. diagnostics: {stats['diagnostics']}")
@@ -303,30 +304,146 @@ def restats(code, chamber, out_dir, relabel=False):
     web = WEB_ROOT / code
     p, edges = load_graph(web, with_edges=True)
     path = out_dir / f"ensemble_{chamber}_stats.json"
-    stats = json.loads(path.read_text())
-    dtype = np.uint8 if stats["dtype"] == "uint8" else np.uint16
-    with gzip.open(out_dir / f"ensemble_{chamber}.bin.gz", "rb") as f:
-        plans = np.frombuffer(f.read(), dtype=dtype).reshape(stats["n_plans"], stats["n_precincts"])
+    stats, plans = load_random(out_dir, chamber)
     m = plan_metrics(plans, stats["seats"], PlanContext(p, edges))
     if relabel:
         enacted = json.loads((web / "enacted.json").read_text()).get(chamber, {}).get("district")
         if enacted is not None:
-            plans = relabel_like(plans, enacted, p["pop"], stats["seats"]).astype(dtype)
+            plans = relabel_like(plans, enacted, p["pop"], stats["seats"]).astype(stats["dtype"])
         with gzip.open(out_dir / f"ensemble_{chamber}.bin.gz", "wb", compresslevel=9) as f:
             f.write(plans.tobytes())
     stats.pop("pp_min", None)  # retired metric
     stats.update(metrics_json(m))
     path.write_text(json.dumps(stats, separators=(",", ":")))
     if chamber == "congress":
-        import representative  # (the national view's random map)
+        from pipeline.ensembles import representative  # (the national view's random map)
         representative.write(out_dir)
     print(f"[{chamber}] recomputed metrics for {len(plans)} saved plans: {', '.join(m)}")
 
 
+def top_up(code, chamber):
+    """Fill up a chamber's random maps after some runs found no starting map (2026-12-15). Replacement runs with new random
+    seeds and the chamber's own settings (same burn-in, spacing and maps per run; 10 tries each for a starting map), four at a time
+    and at most 16 in all, are added to the maps on file in seed order until the count in states.py is reached. Metrics and diagnostics are recomputed for the whole set."""
+    st = STATES[code]
+    web, want = WEB_ROOT / code, st["ensemble"]["n_plans"]
+    seats, tol = st["chambers"][chamber]["seats"], st["chambers"][chamber]["pop_tolerance"]
+    sp, bp = web / f"ensemble_{chamber}_stats.json", web / f"ensemble_{chamber}.bin.gz"
+    s, plans = load_random(web, chamber)
+    chain = list(s["chain"])
+    missing = want - len(plans)
+    if missing <= 0:
+        return print(f"[{code} {chamber}] already has {len(plans)} maps")
+    asked = s["chains"] + s.get("chains_dropped", 0)
+    per = -(-want // asked)  # maps per run, as in the first draw
+    need = -(-missing // per)
+    p, g = load_graph(web)
+    assert p["n"] == s["n_precincts"], "precincts changed since the maps were drawn"
+    new, tried = [], 0
+    with tempfile.TemporaryDirectory() as tmp:
+        while len(new) < need and tried - len(new) < 16:  # (at most 16 runs without a starting map; 2026-12-20: CA needed 18 runs)
+            # (seeds after the first draw's: seed x 1000 + 0..15)
+            jobs = [(g, s["seed"] * 1000 + asked + tried + q, tried + q, per, s["burn_in"], s["thin"], seats, tol, np.dtype(s["dtype"]).type,
+                     f"{chamber}/rust", rustrecom_binary(), tmp) for q in range(4)]
+            with mp.get_context("fork").Pool(min(4, limits.workers())) as pool:
+                new += [pl for _, pl in pool.map(chain_rust, jobs, chunksize=1) if pl is not None]
+            tried += 4
+    if len(new) < need:
+        raise SystemExit(f"[{code} {chamber}] only {len(new)} of {need} replacement runs found a starting map in {tried} tries; nothing changed")
+    k0, left = max(chain) + 1, missing
+    add = []
+    for k, pl in enumerate(new[:need]):
+        take = min(per, left)
+        add.append(pl[:take]); chain += [k0 + k] * take; left -= take
+    add = np.concatenate(add)
+    enacted = json.loads((web / "enacted.json").read_text()).get(chamber, {}).get("district")
+    if enacted is not None:
+        add = relabel_like(add, enacted, p["pop"], seats)
+    plans = np.concatenate([plans, add.astype(s["dtype"])])
+    assert len(plans) == want == len(chain)
+    pop = np.asarray(p["pop"], float)
+    dev = max(float(np.abs(np.bincount(a, pop, seats + 1)[1:] / (pop.sum() / seats) - 1).max()) for a in plans)
+    m = plan_metrics(plans, seats, PlanContext(p, json.loads((web / "graph.json").read_text())))
+    cid, dem = np.asarray(chain), np.asarray(m["dem_seats"], float)
+    means = [round(float(dem[cid == k].mean()), 3) for k in sorted(set(cid.tolist()))]  # (runs whose maps were all dropped: none)
+    sd = float(dem.std())
+    d = {**s["diagnostics"], "chain_mean_dem_seats": means, "max_pop_deviation": round(dev, 4),
+         "chain_mean_spread_in_sd": round((max(means) - min(means)) / sd, 3) if sd else 0}
+    con = [matched_diff(plans[i], plans[i + 1], pop, seats) for i in range(want - 1) if cid[i] == cid[i + 1]]
+    far = [matched_diff(plans[i], plans[j], pop, seats) for i, j in np.random.default_rng(0).choice(want, size=(200, 2)) if i != j]
+    d.update(consecutive_matched_diff_mean=round(float(np.mean(con)), 4), consecutive_matched_diff_min=round(float(np.min(con)), 4),
+             random_pair_matched_diff_mean=round(float(np.mean(far)), 4))
+    s.pop("chains_dropped", None)
+    s.update(n_plans=want, chains=len(means), chain=chain, diagnostics=d, replacement_chains=need)
+    tmp_b, tmp_s = bp.with_name("." + bp.name + ".tmp"), sp.with_name("." + sp.name + ".tmp")
+    with gzip.open(tmp_b, "wb", compresslevel=9) as f:
+        f.write(plans.tobytes())
+    tmp_s.write_text(json.dumps(s, separators=(",", ":")))
+    os.replace(tmp_b, bp); os.replace(tmp_s, sp)
+    restats(code, chamber, web)
+    print(f"[{code} {chamber}] {len(plans)} maps: {need} replacement runs added ({tried} started); Dem seats per run {means}", flush=True)
+
+
+def short_chambers():
+    """Chambers with fewer random maps than states.py asks for, fewest districts first."""
+    out = []
+    for f in WEB_ROOT.glob("[A-Z][A-Z]/ensemble_*_stats.json"):
+        st, c = f.parent.name, f.name[9:-11]
+        s = json.loads(f.read_text())
+        if c in STATES[st]["chambers"] and s["n_plans"] < STATES[st]["ensemble"]["n_plans"]:
+            out.append((s["seats"], st, c, s["n_plans"]))
+    return sorted(out)
+
+
+def minority_gaps(P, seats, vap, g):
+    """Loss per plan (rows of P: district per precinct, 1..seats)."""
+    from pipeline.optimize.optimize import GROUP_POWER, GROUP_SQUARED  # (it imports this file)
+    share = g.sum(axis=1) / vap.sum() * seats
+    out = np.empty(len(P))
+    for i, pl in enumerate(P):
+        pl = pl.astype(np.int64)
+        v = np.bincount(pl, weights=vap, minlength=seats + 1)[1:]
+        sh = np.asarray([np.bincount(pl, weights=x, minlength=seats + 1)[1:] for x in g]) / np.maximum(v, 1e-9)
+        w = np.maximum(sh, 0) ** GROUP_POWER
+        w = w / np.maximum(w.sum(axis=0), 1e-300)
+        credit = w[:, v > 0].sum(axis=1)
+        d = credit - share
+        out[i] = float((d ** 2).sum() if GROUP_SQUARED else np.abs(d).sum())
+    return out
+
+
+def minority_stats(code):
+    """Racial representation gap of every random plan (user, 2026-12-22): the minority setting's squared loss (per group, seats
+    credited - fair share, squared, summed), added to ensemble_<chamber>_stats.json as "minority_gap" for the metrics table."""
+    from pipeline.optimize.optimize import GROUP_COLS
+    web = WEB_ROOT / code
+    df = web / "demographics.json"
+    if not df.exists():
+        return
+    d = json.loads(df.read_text())
+    vap = np.asarray(d["vap"], dtype=float)
+    g = np.asarray([d[c] for c in GROUP_COLS], dtype=float)
+    for sf in sorted(web.glob("ensemble_*_stats.json")):
+        s = json.loads(sf.read_text())
+        bf = web / f"ensemble_{s['chamber']}.bin.gz"
+        if not bf.exists():
+            continue
+        if s["n_precincts"] != len(vap):
+            print(f"{code} {s['chamber']}: skipped (demographics has {len(vap)} precincts, random plans {s['n_precincts']})")
+            continue
+        P = load_random(web, s["chamber"])[1]
+        x = minority_gaps(P, s["seats"], vap, g)
+        s["minority_gap"] = [round(float(v), 4) for v in x]
+        tmp = sf.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(s, separators=(",", ":")))
+        os.replace(tmp, sf)  # (atomic: a search starting now never reads half a file)
+        print(f"{code} {s['chamber']}: {len(x)} random plans, gap median {np.median(x):.2f} ({x.min():.2f}-{x.max():.2f})", flush=True)
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("state", choices=list(STATES))
-    ap.add_argument("chamber", help="chamber key or 'all'")
+    ap.add_argument("state", nargs="?", choices=list(STATES))
+    ap.add_argument("chamber", nargs="?", help="chamber key or 'all'")
     ap.add_argument("--engine", choices=["gerrychain", "rust"], default=None,
                     help="default: states.py ensemble.engine")
     ap.add_argument("--chains", type=int, default=None, help="default: states.py ensemble.chains")
@@ -338,10 +455,26 @@ if __name__ == "__main__":
     ap.add_argument("--start-enacted", action="store_true",
                     help="every chain starts from the enacted map (units too coarse for random seed plans)")
     ap.add_argument("--out", type=Path, default=None, help="output dir (default web/public/data/<STATE>)")
+    ap.add_argument("--top-up", action="store_true", help="draw only the maps a chamber is short of")
+    ap.add_argument("--list-short", action="store_true", help="list the chambers short of random maps")
+    ap.add_argument("--minority-gaps", action="store_true", help="add each random map's minority gap to the stats (one state, or all)")
     a = ap.parse_args()
+    if a.list_short:
+        for _, st, c, n in short_chambers():
+            print(st, c, n)
+        raise SystemExit
+    if a.minority_gaps:
+        for c in [a.state] if a.state else sorted(p.parent.name for p in WEB_ROOT.glob("*/demographics.json")):
+            minority_stats(c)
+        raise SystemExit
+    if not (a.state and a.chamber):
+        ap.error("a state and a chamber are needed")
     ens = STATES[a.state]["ensemble"]
     chambers = list(STATES[a.state]["chambers"]) if a.chamber == "all" else [a.chamber]
     for c in chambers:
+        if a.top_up:
+            top_up(a.state, c)
+            continue
         if a.restats:
             restats(a.state, c, a.out or WEB_ROOT / a.state, a.relabel)
             continue

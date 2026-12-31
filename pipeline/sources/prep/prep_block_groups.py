@@ -13,7 +13,6 @@ The file used before is kept: Connecticut precincts_town.geojson.gz, Hawaii prec
 """
 import sys
 from pathlib import Path
-sys.path[:0] = [str(p) for p in Path(__file__).resolve().parents[2].glob("[!_.]*/")]  # (every pipeline folder)
 import gzip
 import shutil
 import urllib.request
@@ -22,7 +21,7 @@ import zipfile
 import geopandas as gpd
 import pandas as pd
 
-from states import STATES  # noqa: E402
+from pipeline.core.states import STATES
 
 ROOT = Path(__file__).resolve().parents[3]
 KEEP = {"CT": "precincts_town.geojson.gz", "HI": "precincts_nyt.geojson.gz"}

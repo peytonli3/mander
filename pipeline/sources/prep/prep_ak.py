@@ -21,7 +21,6 @@ usage: python pipeline/sources/prep/prep_ak.py
 """
 import sys
 from pathlib import Path
-sys.path[:0] = [str(p) for p in Path(__file__).resolve().parents[2].glob("[!_.]*/")]  # (every pipeline folder)
 import gzip
 import urllib.parse
 import urllib.request
@@ -30,7 +29,7 @@ import geopandas as gpd
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[3]
-from elections import allocate  # noqa: E402
+from pipeline.sources.elections import allocate
 
 RAW = ROOT / "data/raw/AK"
 LAYER = ("https://maps.commerce.alaska.gov/server/rest/services/Govt_Related/Govt_House_and_Senate_Districts/"

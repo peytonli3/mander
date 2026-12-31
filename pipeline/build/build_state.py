@@ -8,7 +8,6 @@ files to web/public/data/<STATE>/.
 """
 import sys
 from pathlib import Path
-sys.path[:0] = [str(p) for p in Path(__file__).resolve().parents[1].glob("[!_.]*/")]  # (every pipeline folder)
 
 import json
 import os
@@ -27,7 +26,7 @@ import numpy as np
 import pandas as pd
 import shapely
 
-from states import STATES  # noqa: E402
+from pipeline.core.states import STATES
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -194,7 +193,7 @@ def download_all(st, raw):
 
 def official_totals_fec(path, code):
     """FEC "Official 2024 Presidential General Election Results" workbook (one row per state)."""
-    from build_us import fec_results  # noqa: PLC0415 (reads the .xlsx as XML; no extra deps)
+    from pipeline.build.build_us import fec_results  # noqa: PLC0415 (reads the .xlsx as XML; no extra deps)
     r = fec_results(path)[code]
     return r["dem"], r["rep"]
 
@@ -348,7 +347,7 @@ def load_blocks(path, crs, log, state_name=None):
         if len(aw):
             # big features (the Gulf of Mexico, a sound) cut into 5 km tiles once, so each block's cut works on the few
             # tiles it touches, not on the whole sea (the same water, computed locally)
-            from water_display import TILE_M, _tiles
+            from pipeline.build.water_display import TILE_M, _tiles
             nv = shapely.get_num_coordinates(aw)
             big = nv > 10_000
             if big.any():
@@ -546,7 +545,7 @@ def split_by_type(part, mainland, near, tree, spacing):
     for open sea, bays and estuaries (USGS NHD sea/ocean, bay/inlet, estuary) and for any single USGS feature bigger than OPEN_AREA and
     wider than OPEN_WIDTH (Long Island Sound, not the Hudson joined to it), where nothing is across and the exact
     middle doesn't matter (and the exact split is slowest)."""
-    from water_display import voronoi_pieces
+    from pipeline.build.water_display import voronoi_pieces
     rough = _polygonal(shapely.Polygon())
     if SEA_WATER:
         if getattr(split_by_type, "n", -1) != len(SEA_WATER):  # (index the sea polygons once per state)
@@ -586,7 +585,7 @@ def _exact_simplified(reg, mainland, nr, spacing):
     move by at most about that much; a shoreline of 400,000 points took over half an hour), then cut back to the
     piece itself: each precinct gets its cell inside the real piece, and the slivers between the simplified and the
     real outline go to the cell they share the most boundary with."""
-    from water_display import voronoi_pieces
+    from pipeline.build.water_display import voronoi_pieces
     simple = _polygonal(shapely.make_valid(shapely.simplify(reg, EXACT_SIMPLIFY_M, preserve_topology=True)))
     if simple.is_empty:
         return voronoi_pieces(reg, mainland, nr, spacing)
@@ -1074,7 +1073,7 @@ def fill_enclosed_gaps(geoms):
     around it by equal distance to their shores (water_display.voronoi_pieces). Exempt, as everywhere: a lake bigger
     than OPEN_AREA and wider than OPEN_WIDTH stays open. (A salt pond inside one town is joined to the sea through
     its unowned inlet, so it isn't enclosed and stays open.) Modifies geoms in place; returns (pieces, area)."""
-    from water_display import voronoi_pieces
+    from pipeline.build.water_display import voronoi_pieces
     fill_enclosed_gaps.pieces = []
     u = shapely.union_all(geoms)
     tree = shapely.STRtree(geoms)
@@ -1339,7 +1338,7 @@ def water_crossings(over, geoms, tree, connected):
     a crossing is the shortest path through it from a road end within 5 m of one unit to a road end at another unit
     that isn't `connected(p, q)` yet, at least 30 m long and fairly direct (at most 1.6 x the straight distance + 50 m,
     so a road wandering along a shore doesn't count). Returns [(p, q, line)], the shortest per pair and network piece.
-    (Shared by the build and pipeline/archive/add_bridges.py, 2026-12-10.)"""
+    (2026-12-10)"""
     import networkx as nx
     chains = shapely.get_parts(shapely.line_merge(shapely.union_all(over))) if len(over) else []
     G = nx.Graph()
@@ -2175,7 +2174,7 @@ def main(code, enacted_splits=None):
         piece_parent = []  # parent unit of each split-off piece (units n_before.. in order)
         n_before = n
         if st.get("split_pieces", True):
-            from precinct_pieces import split_populated_pieces
+            from pipeline.build.precinct_pieces import split_populated_pieces
             if block_pts is None:
                 block_pts = shapely.point_on_surface(blocks.geometry.values)
                 block_pop = bl.POP20.values.astype(float)
@@ -2332,7 +2331,7 @@ def main(code, enacted_splits=None):
             # empty piece left with its precinct, not split off: an island, or a piece beyond another precinct's land)
             # is no connection at all: dropped. (Kept and only flagged, such a border can be a unit's only connection
             # -- then no map at all could satisfy "districts may not rely on it".)
-            from precinct_pieces import classify_pieces, edge_flags
+            from pipeline.build.precinct_pieces import classify_pieces, edge_flags
             classes = classify_pieces(land_geoms, block_pts, block_pop, bl.pid.values.astype(np.int64))
             via = set(edge_flags(edges, prec.geometry.values, classes))
             if via:
@@ -2478,7 +2477,7 @@ def main(code, enacted_splits=None):
         **({"estimate_note": st["estimate_note"]} if st.get("estimate_note") else {}),
         "area": r1(prec.area),
         # units n_before.. are populated pieces split off a precinct (parent = its unit number): plans made before
-        # the split are carried over by giving each piece its parent's district (pipeline/archive/split_translate.py)
+        # the split are carried over by giving each piece its parent's district
         "split_pieces": {"n_before": n_before, "parent": piece_parent},
         "n_tile_edges": len(edge_geoms),  # graph.json's first edges are the drawn ones; links follow (no line)
     }
@@ -2494,7 +2493,7 @@ def main(code, enacted_splits=None):
     if block_pts is not None:  # (every state with Census blocks: block-built shapes, or split pieces)
         # connections through a precinct's extra piece: across water -> a water connection (gap = its segment for
         # the crossing rule); through other precincts' land -> a district may not rely on it (listed for monitoring)
-        from precinct_pieces import classify_pieces, edge_flags
+        from pipeline.build.precinct_pieces import classify_pieces, edge_flags
         classes = classify_pieces(land_geoms if land_geoms is not None else prec.geometry.values, block_pts, block_pop,
                                   bl.pid.values.astype(np.int64))
         flags = edge_flags(edges, prec.geometry.values, classes)
@@ -2518,7 +2517,7 @@ def main(code, enacted_splits=None):
     if land_geoms is not None:
         # water links that cross each other (water_cross.crossing_pairs_from: topology over the open water, with a
         # bounded detour), for the site's draw mode; the pipeline recomputes the same at selection
-        from water_cross import crossing_pairs_from
+        from pipeline.build.water_cross import crossing_pairs_from
         geoms_ = prec.geometry.values
         lines = {}
         for k, (a_, b_, ln) in enumerate(edges):
@@ -2555,6 +2554,21 @@ def main(code, enacted_splits=None):
         log(f"wrote {os.path.relpath(f, ROOT)} ({f.stat().st_size / 1e3:,.0f} kB)")
 
 
+def add_planless(code, out, planless=None):
+    """List chambers with no enacted plan in enacted.json ("district": null), so the site offers their random and optimized maps."""
+    planless = planless if planless is not None else \
+        {k: v for k, v in STATES[code]["chambers"].items() if v.get("baf") is None}
+    f = Path(out) / "enacted.json"
+    if not planless or not f.exists():
+        return
+    en = json.loads(f.read_text())
+    for ch, c in planless.items():
+        en.setdefault(ch, {"label": c["label"], "seats": c["seats"], "plan": None, "enacted": None, "source": None,
+                           "district": None})
+    f.write_text(json.dumps(en))
+    print(f"[{code}] chambers with no enacted plan listed: {', '.join(planless)}", flush=True)
+
+
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[2] == "--names-only" and sys.argv[1] in STATES:
         add_names_only(sys.argv[1])
@@ -2584,13 +2598,12 @@ if __name__ == "__main__":
                 _ck.unlink(missing_ok=True)
             for _z in (ROOT / "data/raw" / sys.argv[1] / "nhd").glob("*.zip"):
                 _z.unlink()
-            from add_planless import add_planless
             add_planless(sys.argv[1], Path(os.environ.get("MANDER_BUILD_OUT", ROOT / "web/public/data")).resolve()
                          / sys.argv[1], getattr(main, "planless", {}))
             if os.environ.get("MANDER_BUILD_OUT"):  # display-only lines for borders that aren't graph edges
-                from display_borders import patch
+                from pipeline.build.borders import patch
                 patch(Path(os.environ["MANDER_BUILD_OUT"]).resolve() / sys.argv[1], sys.argv[1])
-                from restore_borders import restore  # (and those borders as real edges, where no crossing can follow)
+                from pipeline.build.borders import restore  # (and those borders as real edges, where no crossing can follow)
                 restore(Path(os.environ["MANDER_BUILD_OUT"]).resolve() / sys.argv[1], sys.argv[1])
-                from centroids import make as make_centroids  # (a point per unit: the district circle display)
+                from pipeline.build.unit_files import make_centroids  # (a point per unit: the district circle display)
                 make_centroids(Path(os.environ["MANDER_BUILD_OUT"]).resolve() / sys.argv[1])

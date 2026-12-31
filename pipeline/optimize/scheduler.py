@@ -32,7 +32,6 @@ Tries are deliberately short (a quarter of a full search's budget): many varied 
 """
 import sys
 from pathlib import Path
-sys.path[:0] = [str(p) for p in Path(__file__).resolve().parents[1].glob("[!_.]*/")]  # (every pipeline folder)
 import argparse
 import gzip
 import hashlib
@@ -49,13 +48,13 @@ import numpy as np
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import breadth_first_order, minimum_spanning_tree
 
-import limits  # noqa: E402
-from metrics import PlanContext, plan_difference  # noqa: E402
-from optimize import add_existing, assemble, plan_key, run_job, rustrecom_binary  # noqa: E402
-from states import STATES  # noqa: E402
+from pipeline.core import limits
+from pipeline.core.metrics import PlanContext, plan_difference
+from pipeline.optimize.optimize import add_existing, assemble, plan_key, run_job, rustrecom_binary
+from pipeline.core.states import STATES
 
 ROOT = Path(__file__).resolve().parents[2]
-from paths import ARCHIVE_ROOT, BUILD_ROOT, SUBMISSIONS_ROOT, WEB_ROOT  # noqa: E402,F401  (live or trial)
+from pipeline.core.paths import ARCHIVE_ROOT, BUILD_ROOT, SUBMISSIONS_ROOT, WEB_ROOT  # noqa: F401  (live or trial)
 PY = [str(ROOT / ".venv/bin/python"), "-W", "ignore"]
 POOL_MAX, POOL_SEATS, POOL_DIFF = 16, 2, 0.25
 START_MIX = (("warm", 0.45), ("neighbor", 0.2), ("variety", 0.2), ("cold", 0.15))
@@ -563,7 +562,7 @@ def extend_start(R, nb, plan, seats, tol, margin, rng, seed):
     Returns the new plan or None."""
     import heapq
     import networkx as nx
-    from optimize import repair_plan
+    from pipeline.optimize.optimize import repair_plan
     a = np.asarray(plan, dtype=np.int64).copy()
     n = len(a)
     k1 = seats + 1
@@ -882,7 +881,7 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
     if len(fixed) != len(pool_plans):
         log(f"[{code} {chamber}] variety pool: dropped {len(pool_plans) - len(fixed)} maps from older data")
     pool_plans, pool_tags = [x for x, _ in fixed], [t for _, t in fixed]
-    from metrics import plan_metrics as _pm
+    from pipeline.core.metrics import plan_metrics as _pm
     pool_pp = list(_pm(np.asarray(pool_plans), seats, ctx)["pp_mean"]) if pool_plans else []
     est = json.loads((web / f"ensemble_{chamber}_stats.json").read_text())
     with gzip.open(web / f"ensemble_{chamber}.bin.gz") as f:
@@ -914,7 +913,7 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
                     # held by different parties whose combined votes clear the line (one of the 3 farthest, at random)
                     "target_first": "seats"}
     tmp = tempfile.mkdtemp(prefix="mander-sched-")
-    from metrics import tidy_from_meta
+    from pipeline.core.metrics import tidy_from_meta
     border = {"code": code, "tidy": tidy_from_meta(cfg, meta, served, ctx)}  # border refinement on stalled chunks
     base = dict(p=p, edges=edges, tol=tol, seats=seats, coarse=None, burst_length=cfg["burst_length"], border=border,
                 binary=rustrecom_binary(), tmp=tmp, water_weight=sw.get("water", 0.0), water_cap=sw.get("water_cap", 1.0),
@@ -949,15 +948,15 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
         if take:
             log(f"[{code} {chamber}] climbing {len(take)} maps that fell below their level ({len(rest)} left)")
     # (b) archived maps just below a level with more seats than the level's map
-    from optimize import load_archive
-    from metrics import first_level, expected_count
+    from pipeline.optimize.optimize import load_archive
+    from pipeline.core.metrics import first_level, expected_count
     near_fail = S.setdefault("near_fail", {})  # "setting|map hash" -> rescue tries that ended below the level
     arch = load_archive(code, chamber, n) if len(jobs) < n_tries // 2 and start_plan is None else []
     if arch:
         A = np.asarray(arch, dtype=np.int64)
         D = np.stack([np.bincount(a, ctx.dem, seats + 1)[1:] for a in A])
         T = np.stack([np.bincount(a, ctx.tp, seats + 1)[1:] for a in A])
-        from metrics import plan_metrics
+        from pipeline.core.metrics import plan_metrics
         am = plan_metrics(A, seats, ctx)
         rescue = []
         for k in keys:
@@ -1179,7 +1178,7 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
                         out.append((jid, plan))
     # archived near-misses: a rescue that ended below the level counts as a failure for that map at that setting
     if near_of:
-        from metrics import plan_metrics as _pm2
+        from pipeline.core.metrics import plan_metrics as _pm2
         for jid, plan in out:
             if jid in near_of:
                 key_, fl_ = near_of[jid]
@@ -1194,7 +1193,7 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
         f"{f'{failed} FAILED, ' if failed else ''}{(time.time() - t0) / 60:.1f} min")
 
     # select: the tries' maps compete with the served maps and the archive
-    from optimize import FAIR_KINDS
+    from pipeline.optimize.optimize import FAIR_KINDS
     cands = {"compact": [], "compact_county": [], "gerry": [], **{k: [] for k in FAIR_KINDS}}
     prov = {}
     meta0 = add_existing(cands, web, chamber, n, prov)
@@ -1231,7 +1230,7 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
 
     # variety pool: near-miss maps very different from every pool map and every best map
     pop = np.asarray(p["pop"], float)
-    from metrics import plan_metrics
+    from pipeline.core.metrics import plan_metrics
     for county in (False, True):
         for target in ("dem", "rep"):
             tag = f"{target}|{int(county)}"
@@ -1378,8 +1377,8 @@ def followup(code, chamber, path, tries, rng, log):
     """Quick scheduler round from a submitted map, only in the settings it holds or is close to (optimize.closest_
     settings); maps found from it credit its author. Prints SUBMISSION_FOLLOWUP {"ran", "credited"} for the dev
     server (a submission that leads to no served map is dropped)."""
-    from metrics import plan_metrics
-    from optimize import closest_settings, repair_plan
+    from pipeline.core.metrics import plan_metrics
+    from pipeline.optimize.optimize import closest_settings, repair_plan
     import networkx as nx
     st = STATES[code]
     ch = st["chambers"][chamber]

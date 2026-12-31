@@ -14,7 +14,7 @@ from pathlib import Path
 
 import numpy as np
 
-from hull_polish import F64, I32, Polish
+from pipeline.optimize.hull_polish import F64, I32, Polish
 
 _rc = None
 

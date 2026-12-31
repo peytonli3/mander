@@ -13,9 +13,7 @@ web/public/data/<STATE>/elections.json, the list the viewer offers.
 
 usage: python pipeline/sources/elections.py NC sen2026
 """
-import sys
 from pathlib import Path
-sys.path[:0] = [str(p) for p in Path(__file__).resolve().parents[1].glob("[!_.]*/")]  # (every pipeline folder)
 import argparse
 import json
 
@@ -24,8 +22,7 @@ import numpy as np
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[2]
-import sys  # noqa: E402
-from paths import BUILD_ROOT, WEB_ROOT  # noqa: E402  (live, or trial with MANDER_TRIAL=1)
+from pipeline.core.paths import BUILD_ROOT, WEB_ROOT  # (live, or trial with MANDER_TRIAL=1)
 
 
 def largest_remainder(x, total):
@@ -256,7 +253,7 @@ def pres2020(code):
     https://github.com/TheUpshot/presidential-precinct-map-2020), national file saved as
     data/raw/US/nyt_precincts_2020.geojson.gz. Their precinct shapes are mostly generated from voter-file points, so
     votes go through Census blocks like every other race. Maine and Connecticut are by town."""
-    from states import STATES
+    from pipeline.core.states import STATES
     fips = STATES[code]["fips"]
     src = f"/vsigzip/{ROOT / 'data/raw/US/nyt_precincts_2020.geojson.gz'}"
     prec = gpd.read_file(src, where=f"GEOID LIKE '{fips}%'", engine="pyogrio")
@@ -305,7 +302,7 @@ def rdh_pres2020(code):
     """2020 presidential results from the Redistricting Data Hub (used with permission; RDH for every state's 2020
     results, user 2026-12-10): "<State> 2020 General Election Results Disaggregated to the 2020 Block" -- VEST's
     certified-total precinct results, split by RDH over each precinct's 2020 blocks by voting-age population minus
-    prison population (their README). Saved by pipeline/sources/rdh_pres2020_get.py as
+    prison population (their README). Saved by pipeline/sources/rdh.py results 2020 as
     data/raw/<STATE>/rdh/<st>_2020_gen_2020_blocks.zip. Blocks join the map's precincts by GEOID20 (each block's
     precinct: elections.block_units), so no shapes are matched here. Returns per-unit votes (results already on the
     map's precincts)."""

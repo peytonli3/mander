@@ -1,7 +1,7 @@
 // Import a plan from a CSV (user, 2026-12-26): a block assignment file (Dave's Redistricting, Districtr, the Census Bureau's) or the
 // precinct CSV this page exports. Blocks are 2020 Census blocks; a precinct takes the district most of its people are in.
 // Files behind it: blocks.csv.gz (block -> precinct) and blockpop.bin.gz (each block's population, in the same order;
-// pipeline/build/block_pops.py).
+// pipeline/build/unit_files.py blockpops).
 import { dataUrl, getBytes, type Precincts } from "../shared/data";
 
 export interface DistrictCsv { kind: "blocks" | "precincts"; fips: string; of: Map<string, string> } // (block or precinct -> district label)

@@ -16,7 +16,7 @@ export interface EnsembleStats {
   dem_seats: number[];
   mm_single?: number[]; // majority-minority districts per plan (racial data, display only; pipeline/sources/demographics.py)
   mm_coalition?: number[];
-  minority_gap?: number[]; // racial representation gap per plan (pipeline/ensembles/minority_gap_stats.py)
+  minority_gap?: number[]; // racial representation gap per plan (pipeline/ensembles/ensemble.py --minority-gaps)
   eg: number[];
   mean_median: number[];
   bias: number[];

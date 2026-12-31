@@ -10,14 +10,14 @@ districts) on the site's own data.
 
 **Pages:** the home page (`web/index.html`), the maps (`web/map.html`), findings, detecting gerrymanders, methodology, and sources.
 The text is in [docs/pages/](docs/pages/), one file per page. A line `[[chart: name]]` places a chart from `web/src/pages/charts.ts`, whose numbers
-come from `pipeline/site/site_findings.py`. [docs/records/methodology.md](docs/records/methodology.md) is the full record with history.
+come from `pipeline/site/pages.py findings`. [docs/records/methodology.md](docs/records/methodology.md) is the full record with history.
 
 ## Layout
 
 | folder | holds |
 |---|---|
 | [docs/](docs/README.md) | all text: `pages/` (what visitors read) and `records/` (full history, data sources) |
-| [pipeline/](pipeline/README.md) | everything that runs offline: sources, state builds, random maps, optimizer; old one-time scripts in `archive/` |
+| [pipeline/](pipeline/README.md) | everything that runs offline: sources, state builds, random maps, optimizer |
 | `web/src/` | the site's code: `map/` (the map page), `pages/` (text pages), `optimizer/` (the in-browser one), `shared/` |
 | `web/scripts/` | build helpers |
 | `data/` | not in git: `raw/` downloads, `build/` working files, `archive/` every map found, `submissions/`, `backup/` |
@@ -80,7 +80,7 @@ cd web && npm test                                     # the page's optimizer on
 
 ```sh
 uv venv -p 3.12 .venv
-uv pip install -p .venv -r pipeline/requirements.txt
+uv pip install -p .venv -e ".[test]"             # the pipeline as a package, with everything it needs
 .venv/bin/python pipeline/build/build_state.py NC     # one state (downloads sources into data/raw/NC)
 .venv/bin/python pipeline/build/build_us.py           # national layer (state outlines, results, U.S. House)
 ```

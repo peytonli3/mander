@@ -14,20 +14,19 @@ the number of districts minus the number of groups, so the most groups give the 
 """
 import sys
 from pathlib import Path
-sys.path[:0] = [str(p) for p in Path(__file__).resolve().parents[1].glob("[!_.]*/")]  # (every pipeline folder)
 import argparse
 import ctypes
-import gzip
 import json
 import subprocess
 import time
 
 import numpy as np
 
-import climb  # noqa: E402  (first: the memory cap)
-import refine  # noqa: E402
-from burst_polish import Burst  # noqa: E402
-from hull_polish import F64, I32  # noqa: E402
+from pipeline.optimize import climb  # (first: the memory cap)
+from pipeline.optimize import refine
+from pipeline.optimize.burst_polish import Burst
+from pipeline.core.maps import save_optimized
+from pipeline.optimize.hull_polish import F64, I32
 
 
 def groups(pop, adj, seats, tol, size, say, start=None, max_sets=400_000):
@@ -226,11 +225,7 @@ def main():
         plans.append((P.a + 1).astype(np.uint8))
     if not plans:
         sys.exit("no map")
-    a.out.mkdir(parents=True, exist_ok=True)
-    meta = {**{k: v for k, v in G["meta"].items() if k != "plans"}, "plans": [{"kind": "compact_county"} for _ in plans]}
-    (a.out / f"optimized_{a.chamber}.json").write_text(json.dumps(meta))
-    with gzip.open(a.out / f"optimized_{a.chamber}.bin.gz", "wb") as f:
-        f.write(np.stack(plans).tobytes())
+    save_optimized(a.out, a.chamber, G["meta"], [{"kind": "compact_county"} for _ in plans], plans)
 
 
 if __name__ == "__main__":

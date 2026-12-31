@@ -3,7 +3,7 @@
 
     .venv/bin/python pipeline/sources/rdh_votes2024.py NC [--apply]          (MANDER_TRIAL=1: the trial folders)
 
-Source: "<State> 2024 General Election Results Disaggregated to the 2020 Block" (pipeline/sources/rdh_pres2024_get.py ->
+Source: "<State> 2024 General Election Results Disaggregated to the 2020 Block" (pipeline/sources/rdh.py results 2024 ->
 data/raw/<ST>/rdh/<st>_2024_gen_2020_blocks_csv.zip): precinct results split by RDH over each precinct's 2020 blocks
 by voting-age population minus prison population, whole votes (their README). Each block's votes go to the map unit
 holding the block (elections.block_units: the block's interior point, as for the 2020 votes), so no shape changes.
@@ -13,8 +13,6 @@ votes are shared out by population any more). Without --apply: the check only. T
 <build>/<ST>/before_rdh2024/precincts.json. Statewide totals are compared with the official count (FEC,
 data/US/states.geojson)."""
 import sys
-from pathlib import Path
-sys.path[:0] = [str(p) for p in Path(__file__).resolve().parents[1].glob("[!_.]*/")]  # (every pipeline folder)
 import json
 import shutil
 import zipfile
@@ -22,9 +20,9 @@ import zipfile
 import numpy as np
 import pandas as pd
 
-from elections import block_units  # noqa: E402
-from paths import BUILD_ROOT, ROOT, WEB_ROOT  # noqa: E402
-from states import STATES  # noqa: E402
+from pipeline.sources.elections import block_units
+from pipeline.core.paths import BUILD_ROOT, ROOT, WEB_ROOT
+from pipeline.core.states import STATES
 
 
 def load(code):

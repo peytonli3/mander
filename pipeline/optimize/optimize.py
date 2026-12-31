@@ -11,9 +11,7 @@ These are the best plans the search found, not proven optima.
 Writes web/public/data/<STATE>/optimized_<chamber>.bin.gz (plans x precincts, uint8, labels
 1..seats) and optimized_<chamber>.json (one entry per plan: kind, parameters, metrics).
 """
-import sys
 from pathlib import Path
-sys.path[:0] = [str(p) for p in Path(__file__).resolve().parents[1].glob("[!_.]*/")]  # (every pipeline folder)
 
 import argparse
 import gzip
@@ -31,15 +29,14 @@ import numpy as np
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
-from ensemble import rustrecom_binary  # noqa: E402
-from metrics import (EXPECTED_SPREAD, PlanContext, absolute_tidy, gerry_key, pop_off, tidy_terms, seat_bound, reach_bound, expected_count, hard_wins, shown_wins, metrics_json, plan_difference, plan_metrics,  # noqa: E402
+from pipeline.ensembles.ensemble import rustrecom_binary
+from pipeline.core.metrics import (EXPECTED_SPREAD, PlanContext, absolute_tidy, gerry_key, pop_off, tidy_terms, seat_bound, reach_bound, expected_count, hard_wins, shown_wins, metrics_json, plan_difference, plan_metrics,
                      compactness, polsby_popper, relabel_like, tidy_from_meta, water_crossings, water_edge_mask)
-from states import STATES  # noqa: E402
+from pipeline.core.states import STATES
 
 ROOT = Path(__file__).resolve().parents[2]
-import limits  # noqa: E402
-from paths import ARCHIVE_ROOT, BUILD_ROOT, SUBMISSIONS_ROOT, WEB_ROOT  # noqa: E402,F401  (live or trial)
-
+from pipeline.core import limits
+from pipeline.core.paths import ARCHIVE_ROOT, BUILD_ROOT, SUBMISSIONS_ROOT, WEB_ROOT  # noqa: F401  (live or trial)
 
 
 def split_limit(min_splits, cfg, seats):
@@ -463,7 +460,7 @@ def run_job(job):
                     if stale and job.get("border") and phase == "main" and not coarse:
                         # a stalled chunk of a scheduler try: border refinement of the districts near the line
                         # (border_refine.py); an accepted swap counts as progress
-                        import border_refine
+                        from pipeline.optimize import border_refine
                         bd = job["border"]
                         o = sobj
                         refined, n_sw = border_refine.refine(
@@ -1063,8 +1060,8 @@ def assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov=None
         cands["proportional"].insert(0, prop[0])
     prop_info = prop[1]
     # no two districts may rely on crossing water links (water_cross.py)
-    from water_cross import crossing_pairs, piece_land_edges, violations
-    from precinct_pieces import piece_land_violations
+    from pipeline.build.water_cross import crossing_pairs, piece_land_edges, violations
+    from pipeline.build.precinct_pieces import piece_land_violations
     crosses = crossing_pairs(code, edges, np.asarray(ctx.land, bool))
     piece_land = piece_land_edges(code)  # districts may not rely on a precinct's separate land piece
     for name, pool in cands.items():  # only valid plans compete; identical plans count once
@@ -1286,7 +1283,7 @@ def assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov=None
     # setting shares, one straight sum, among every map found; alternatives by the same rule as the seat settings
     sup = ch.get("supermajority") if gerry_on else None
     if sup:
-        import power
+        from pipeline.optimize import power
         tie_all = {k: tidy_terms(pp_all[k], tw_abs, cross_all[k], seats, off_all[k]) for k in uniq}
         for target in ("rep", "dem"):
             score = {k: round(power.seat_units(share_all[k], target, sup, pc["swing_range"]) + tie_all[k], 9) for k in uniq}
@@ -1362,7 +1359,7 @@ def assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov=None
     print(f"[{chamber}] wrote {len(entries)} plans to {out_dir}")
     # whole-district shapes for the zoomed-out maps: made for every new best map, removed for maps no longer best
     try:
-        from coarse_shapes import update as update_coarse
+        from pipeline.build.coarse_shapes import update as update_coarse
         update_coarse(out_dir, code, chamber)
     except Exception as e:  # (display only: never fails a selection)
         print(f"[{chamber}] district shapes not updated: {e}", flush=True)
@@ -1423,7 +1420,7 @@ def record_fallen(code, chamber, out_dir, levels, ctx, seats):
 def record_lost(code, chamber, out_dir, entries, plans, ctx, seats, profs, pc, split_cap, levels, fair_floor):
     """(user, 2026-12-24) A limit moved (a compactness level rose, or the county-split limit fell): every fair map and power
     gerrymander whose best map no longer meets its setting's limit, and whose replacement scores lower, is listed in
-    data/build/<STATE>/lost_<chamber>.json; pipeline/optimize/search_lost.py searches just those settings again. (U.S. House seat
+    data/build/<STATE>/lost_<chamber>.json; pipeline/optimize/rebuild.py lost searches just those settings again. (U.S. House seat
     gerrymanders: record_fallen, the scheduler and refine.)"""
     mf, bf = out_dir / f"optimized_{chamber}.json", out_dir / f"optimized_{chamber}.bin.gz"
     if not mf.exists() or not bf.exists():
@@ -1451,7 +1448,7 @@ def record_lost(code, chamber, out_dir, entries, plans, ctx, seats, profs, pc, s
     def score(key, pl):
         s = np.bincount(pl, weights=ctx.dem, minlength=seats + 1)[1:] / np.maximum(np.bincount(pl, weights=ctx.tp, minlength=seats + 1)[1:], 1e-9)
         if key[0] == "power":
-            import power
+            from pipeline.optimize import power
             return power.seat_units(s, key[1], sup, pc["swing_range"])
         return fair_value(key[0], s, sw, pc, fair_target(key[0], profs), plan=pl)
 
@@ -1478,7 +1475,7 @@ def record_lost(code, chamber, out_dir, entries, plans, ctx, seats, profs, pc, s
         have.setdefault(json.dumps(x["setting"]), x)
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text(json.dumps(list(have.values())))
-    print(f"[{chamber}] a limit moved: {len(lost)} settings lost their map; listed for a new search (search_lost.py)", flush=True)
+    print(f"[{chamber}] a limit moved: {len(lost)} settings lost their map; listed for a new search (rebuild.py lost)", flush=True)
 
 
 def _valid(plan, g, seats, tol):
@@ -1635,7 +1632,7 @@ def tidy_up(code, chamber, folder, out_dir, steps, tmp=None, margins=None, compa
             continue
         if e["kind"] == "power" and not margins:
             # power gerrymanders (trial): the same re-polish, the power score (seat units) in place of the seat score
-            import power
+            from pipeline.optimize import power
             ch_ = st["chambers"][chamber]
             obj = {"objective": "mander", **power.objective(e["target"], meta["seats"], ch_["supermajority"],
                                                              cfg["proportional"]["swing_range"]),
@@ -1767,7 +1764,7 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
     # reruns explore differently
     lo, hi = 4 * pass_no, 4 * pass_no + 4
     partisan_starts = {"dem": [ens[k] for k in order[::-1][lo:hi]], "rep": [ens[k] for k in order[lo:hi]]}
-    # AI first guesses (pipeline/archive/ai_seed.py), if present, replace each party's 4th start
+    # AI first guesses, if present, replace each party's 4th start
     ai_path = BUILD_ROOT / code / f"ai_starts_{chamber}.npz"
     ai_used = []
     if ai_path.exists() and not quick:
@@ -2003,7 +2000,7 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
     # (ignoring counties) or the county-following compact map (county mode)
     sup = ch.get("supermajority")
     if power_only and sup:
-        import power
+        from pipeline.optimize import power
         meta_on = json.loads((web / f"optimized_{chamber}.json").read_text())
         with gzip.open(web / f"optimized_{chamber}.bin.gz") as fh:
             plans_on = np.frombuffer(fh.read(), dtype=np.uint8).reshape(len(meta_on["plans"]), p["n"])
@@ -2044,7 +2041,7 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
                       and e["target"] == target and bool(e["county"]) == county and not e.get("rank")
                       and e["pp_floor"] == 0]
                 starts = on + ([best["compact_county"]] if county else list(partisan_starts[target]))
-                if os.environ.get("MANDER_FAIR_NEAR") in ("1", "only"):  # (search_lost.py: also the best map ever served, at any compactness)
+                if os.environ.get("MANDER_FAIR_NEAR") in ("1", "only"):  # (rebuild.py lost: also the best map ever served, at any compactness)
                     pw, over = np.asarray(p["pop"], float), (lambda sp: max(0, sp - split_cap) if county else 0)
                     ever = [pl for pl in load_archive(code, chamber, p["n"]) if pl.min() >= 1 and pl.max() == seats and
                             np.abs(np.bincount(pl, weights=pw, minlength=seats + 1)[1:] / (pw.sum() / seats) - 1).max() <= tol + 1e-9]

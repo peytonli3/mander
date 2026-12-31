@@ -17,12 +17,9 @@ Writes the repaired maps as an optimized-format folder for `optimize.py --merge`
 under the setting's ranking) and repair_<chamber>.json. --harder: for the settings whose seats the repair didn't win
 back and no saved map has either, the normal full search, from the repaired map and from the best map served now.
 """
-import sys
 from pathlib import Path
-sys.path[:0] = [str(p) for p in Path(__file__).resolve().parents[1].glob("[!_.]*/")]  # (every pipeline folder)
 
 import argparse
-import gzip
 import heapq
 import json
 import math
@@ -33,13 +30,14 @@ import time
 
 import numpy as np
 
-import limits  # noqa: E402
-import optimize as opt  # noqa: E402
-import power  # noqa: E402
-import refine  # noqa: E402
-from metrics import (PlanContext, compactness, gerry_key, pop_share, hard_wins, tidy_from_meta, tidy_terms)  # noqa: E402
-from paths import WEB_ROOT  # noqa: E402
-from states import STATES  # noqa: E402
+from pipeline.core import limits
+from pipeline.optimize import optimize as opt
+from pipeline.optimize import power
+from pipeline.optimize import refine
+from pipeline.core.maps import load_optimized, save_optimized
+from pipeline.core.metrics import (PlanContext, compactness, gerry_key, pop_share, hard_wins, tidy_from_meta, tidy_terms)
+from pipeline.core.paths import WEB_ROOT
+from pipeline.core.states import STATES
 
 W = {}  # the chamber's data, shared with the worker processes
 
@@ -49,9 +47,8 @@ def setting(e):
 
 
 def load_maps(folder, chamber, n):
-    meta = json.loads((folder / f"optimized_{chamber}.json").read_text())
-    with gzip.open(folder / f"optimized_{chamber}.bin.gz") as f:
-        return meta, np.frombuffer(f.read(), dtype=np.uint8).reshape(len(meta["plans"]), n).astype(np.int64)
+    meta, plans = load_optimized(folder, chamber)
+    return meta, plans.reshape(-1, n).astype(np.int64)
 
 
 def setup(code, chamber, src_meta=None):
@@ -61,7 +58,7 @@ def setup(code, chamber, src_meta=None):
     p = json.loads((web / "precincts.json").read_text())
     edges = json.loads((web / "graph.json").read_text())
     ctx, n = PlanContext(p, edges), p["n"]
-    from water_cross import crossing_pairs, piece_land_edges
+    from pipeline.build.water_cross import crossing_pairs, piece_land_edges
     cr, pl = crossing_pairs(code, edges, np.asarray(ctx.land, bool)), piece_land_edges(code)
     blocked = set(int(k) for k in pl)  # (links no district may rely on: not links for the repair either, 2026-12-19)
     nbrs, elen = [[] for _ in range(n)], [[] for _ in range(n)]
@@ -365,10 +362,7 @@ def repair_one(job):
 
 
 def write(out_dir, chamber, rows):
-    out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / f"optimized_{chamber}.json").write_text(json.dumps({"plans": [e for e, _ in rows]}))
-    with gzip.open(out_dir / f"optimized_{chamber}.bin.gz", "wb") as f:
-        f.write(np.stack([b for _, b in rows]).astype(np.uint8).tobytes() if rows else b"")
+    save_optimized(out_dir, chamber, {}, [e for e, _ in rows], [b.astype(np.uint8) for _, b in rows])
 
 
 def harder(src, out_dir):

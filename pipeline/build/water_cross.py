@@ -9,9 +9,7 @@ other across the Hudson).
 Each water link is drawn as the shortest segment between its two precincts' shapes; which pairs cross is computed once
 per state and cached in data/build/<STATE>/water_cross.json.
 """
-import sys
 from pathlib import Path
-sys.path[:0] = [str(p) for p in Path(__file__).resolve().parents[1].glob("[!_.]*/")]  # (every pipeline folder)
 import json
 from collections import defaultdict
 
@@ -20,7 +18,7 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
 ROOT = Path(__file__).resolve().parents[2]
-from paths import ARCHIVE_ROOT, BUILD_ROOT, SUBMISSIONS_ROOT, WEB_ROOT  # noqa: E402,F401  (live or trial)
+from pipeline.core.paths import ARCHIVE_ROOT, BUILD_ROOT, SUBMISSIONS_ROOT, WEB_ROOT  # noqa: F401  (live or trial)
 
 
 def _detour_ok(ln, other, part):
@@ -132,7 +130,7 @@ def crossing_pairs(code, edges, land):
             return out
     import geopandas as gpd
     import shapely
-    from states import STATES
+    from pipeline.core.states import STATES
     pairs = []
     if water:
         crs = STATES[code]["crs"]

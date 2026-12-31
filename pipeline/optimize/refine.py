@@ -14,9 +14,7 @@ Reads the served optimized_<chamber> file, refines every gerrymander in parallel
 optimized-format folder containing the refined plans (merge it with `optimize.py --merge`), plus a
 JSON report of gains over time.
 """
-import sys
 from pathlib import Path
-sys.path[:0] = [str(p) for p in Path(__file__).resolve().parents[1].glob("[!_.]*/")]  # (every pipeline folder)
 
 import argparse
 from collections import deque
@@ -30,8 +28,8 @@ import time
 
 import numpy as np
 
-from metrics import PlanContext, first_level, gerry_key, compactness, line_safety, pop_off, pop_share, reach_count, search_score, seat_safety, second_level, tidy_from_meta  # noqa: E402
-from water_cross import crossing_pairs, violations  # noqa: E402
+from pipeline.core.metrics import PlanContext, first_level, gerry_key, compactness, line_safety, pop_off, pop_share, reach_count, search_score, seat_safety, second_level, tidy_from_meta
+from pipeline.build.water_cross import crossing_pairs, violations
 
 data_crosses = []  # [(crossing pairs, edge ends a/b and land mask in graph.json order, piece land edges)], set in main
 
@@ -42,13 +40,13 @@ def rule_breaks(plan):
     if not data_crosses:
         return 0
     crosses, ea_g, eb_g, land_g, piece_land = data_crosses[0]
-    from precinct_pieces import piece_land_violations
+    from pipeline.build.precinct_pieces import piece_land_violations
     return violations(plan, ea_g, eb_g, land_g, crosses) + piece_land_violations(plan, ea_g, eb_g, piece_land)
-from states import STATES  # noqa: E402
+from pipeline.core.states import STATES
 
 ROOT = Path(__file__).resolve().parents[2]
-import limits  # noqa: E402
-from paths import ARCHIVE_ROOT, BUILD_ROOT, SUBMISSIONS_ROOT, WEB_ROOT  # noqa: E402,F401  (live or trial)
+from pipeline.core import limits
+from pipeline.core.paths import ARCHIVE_ROOT, BUILD_ROOT, SUBMISSIONS_ROOT, WEB_ROOT  # noqa: F401  (live or trial)
 CHECKPOINTS = (15, 30, 60, 120, 240, 480)
 
 
@@ -97,12 +95,12 @@ def peninsulas(a, seats, target, margin, floor, cap, tol, tidy, data, seconds, r
         if target is None:  # compact maps: fewest county splits (county mode), then compactness
             return (-splits, compactness(pp))
         if isinstance(target, tuple):  # competitive / proportional maps: their own score plus the shared tie-breakers
-            from optimize import competitive_value, proportional_value
-            from metrics import tidy_terms
+            from pipeline.optimize.optimize import competitive_value, proportional_value
+            from pipeline.core.metrics import tidy_terms
             if target[0] == "competitive":
                 return (competitive_value(share, target[1] if len(target) > 1 else None) + tidy_terms(pp, tidy, 0, seats, pop_off(b, pop, seats, tol)),)
             if target[0] == "typical":  # ("typical", target shares, weight[, the meta entry with a seat term])
-                from optimize import typical_value
+                from pipeline.optimize.optimize import typical_value
                 typ = target[3] if len(target) > 3 else {"target": target[1], "weight": target[2]}
                 return (typical_value(share, typ) + tidy_terms(pp, tidy, 0, seats, pop_off(b, pop, seats, tol)),)
             _, statewide, swing_range, swing_step, _pp_w = target
@@ -949,7 +947,7 @@ def main():
             land[u].append(v)
             land[v].append(u)
     data = (nbrs, elen_of, ctx.area, ctx.outer, np.array(p["pop"], float), ctx.dem, ctx.tp, ctx.county, ctx.n_counties, land)
-    from water_cross import piece_land_edges
+    from pipeline.build.water_cross import piece_land_edges
     _cr, _pl = crossing_pairs(a.state, edges, np.asarray(ctx.land, bool)), piece_land_edges(a.state)
     if _cr or _pl:
         data_crosses.append((_cr, ctx.ea, ctx.eb, np.asarray(ctx.land, bool), _pl))

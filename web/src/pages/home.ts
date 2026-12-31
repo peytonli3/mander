@@ -1,5 +1,5 @@
 // The main page's drawings (user, 2026-12-25): one state's three maps at the top, the 1812 cartoon, picture cards for the other
-// pages. The maps come from web/src/pages/home-maps.json (pipeline/site/site_home.py).
+// pages. The maps come from web/src/pages/home-maps.json (pipeline/site/pages.py home).
 import { DEM, REP, shareColor } from "../shared/colors";
 import data from "./home-maps.json";
 

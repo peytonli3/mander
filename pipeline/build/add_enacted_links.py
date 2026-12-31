@@ -7,8 +7,6 @@
 --min-share=0.01: only parts holding at least that share of the district's people (smaller ones are left to the start repair).
 """
 import sys
-from pathlib import Path
-sys.path[:0] = [str(p) for p in Path(__file__).resolve().parents[1].glob("[!_.]*/")]  # (every pipeline folder)
 import json
 
 import geopandas as gpd
@@ -16,9 +14,9 @@ import networkx as nx
 import numpy as np
 import shapely
 
-from ensemble import load_graph  # noqa: E402
-from paths import WEB_ROOT  # noqa: E402
-from states import STATES  # noqa: E402
+from pipeline.ensembles.ensemble import load_graph
+from pipeline.core.paths import WEB_ROOT
+from pipeline.core.states import STATES
 
 
 def main(code, chamber, districts, min_share=0.0):

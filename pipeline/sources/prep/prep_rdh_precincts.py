@@ -11,13 +11,12 @@ presidential candidate (G24PRE*).
 """
 import sys
 from pathlib import Path
-sys.path[:0] = [str(p) for p in Path(__file__).resolve().parents[2].glob("[!_.]*/")]  # (every pipeline folder)
 import gzip
 import shutil
 
 import geopandas as gpd
 
-from states import STATES  # noqa: E402
+from pipeline.core.states import STATES
 
 ROOT = Path(__file__).resolve().parents[3]
 

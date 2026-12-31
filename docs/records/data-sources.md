@@ -1,6 +1,6 @@
 # Data sources
 
-The visitor version is the site's Sources page (`docs/pages/sources.md`, state table from `pipeline/site/site_sources.py`); update both.
+The visitor version is the site's Sources page (`docs/pages/sources.md`, state table from `pipeline/site/pages.py sources`); update both.
 
 All retrieved 2026-11-27 unless noted. Raw files are cached in `data/raw/<STATE>/` (gitignored);
 `pipeline/build/build_state.py` re-downloads anything missing.
@@ -131,7 +131,7 @@ district perimeters.
 - **Statewide totals** are checked against the FEC's certified 2024 presidential results.
 - **Block populations for loaded files (2026-12-26):** `blockpop.bin.gz` in each state's folder holds the 2020 population
   (`POP20`) of every block in `blocks.csv.gz`, in the same order, from the same TIGER/Line block files
-  (`pipeline/build/block_pops.py`). Checked: each state's total equals its precincts' total. The site reads it only when a
+  (`pipeline/build/unit_files.py blockpops`). Checked: each state's total equals its precincts' total. The site reads it only when a
   block assignment CSV is loaded.
 
 ## Maine (ME)
@@ -242,14 +242,14 @@ Configured in `pipeline/core/states.py`; each gets a full section here once buil
   counts up to 15 km (FERRY_MAX_M), a longer one only as an island's only way across (shortest first).
   Every route that doesn't count is listed per state in
   `ferry_candidates.json`; routes approved by hand go in `states.py` (`ferries_added`, BTS segment ids) and count
-  regardless of landmass or length (`pipeline/archive/add_ferries.py <ST>` adds them to a built state). Earlier
+  regardless of landmass or length (a one-time script added them to the states already built). Earlier
   hand-listed links stay in `pipeline/core/states.py` (`links`). Connections
   enacted plans use across open water (e.g. New York's Staten Island–Lower Manhattan Assembly district) are kept
   from the plans themselves.
 - **BDistricting** (Brian Olson, https://bdistricting.com/2020/), 2020 neutral compact plans per chamber,
   `https://bdistricting.com/2020/<ST>_<Chamber>/solution.zip` (block assignment CSV, districts numbered from 0).
   CC BY-SA 3.0. Snapped to the map's precincts (majority population per precinct) and used as a starting point for
-  compact maps until 2026-12-27 (user: no longer used; `pipeline/archive/bdistricting.py`). Only U.S. House plans were used, in up
+  compact maps until 2026-12-27 (user: no longer used). Only U.S. House plans were used, in up
   to 39 states. The two published maps with a recorded link (both Hawaii) were replaced by a new search without them. Later searches
   did not pass the credit on, so other descendants can't be ruled out; of 3,370 distinct published House maps in those states none is
   within 2% of residents of his, 9 are within 5% (Maine, Montana), 48 within 10%. Cited on the sources page under Research.
@@ -270,7 +270,7 @@ Configured in `pipeline/core/states.py`; each gets a full section here once buil
 
 Used with the Redistricting Data Hub's permission (requested by the project owner, granted 2026-12-03). Downloaded
 through RDH's download API (pipeline/sources/rdh.py; login in `.env`) into `data/raw/<STATE>/rdh/`, then turned into one
-standard block assignment file per state, `data/raw/<STATE>/baf_congress_rdh.csv` (pipeline/sources/make_baf.py):
+standard block assignment file per state, `data/raw/<STATE>/baf_congress_rdh.csv` (pipeline/sources/block_files.py rdh):
 
 | state | RDH dataset | block file from |
 |---|---|---|
@@ -299,7 +299,7 @@ OK 499,599 / 1,036,213, VT 235,791 / 119,395. votes_total counts every president
 
 Every state's 2024 presidential votes now come from the Redistricting Data Hub's "<State> 2024 General Election
 Results Disaggregated to the 2020 Block" (CSV, `data/raw/<ST>/rdh/<st>_2024_gen_2020_blocks_csv.zip`, downloaded by
-`pipeline/sources/rdh_pres2024_get.py`). RDH splits each precinct's official results over its 2020 blocks by voting-age
+`pipeline/sources/rdh.py results 2024`). RDH splits each precinct's official results over its 2020 blocks by voting-age
 population minus prison population (`VAP_MOD`), in whole votes. `pipeline/sources/rdh_votes2024.py` adds each block's votes to
 the map unit holding the block's interior point (the same lookup as the 2020 votes), so no shapes change: precinct and
 town shapes still come from the sources above (NYT, or RDH precincts for NJ, OK, VT). Columns: `G24PREDHAR` (Harris),
@@ -404,7 +404,7 @@ In each state's map menu (`OTHER_MAPS` in pipeline/core/states.py; `finish_state
 runs finish. Precincts are split along each map's lines.
 
 Block files in `data/raw/<ST>/baf_congress_<tag>.txt` (`GEOID,CDFP`, as the Census files). Maps from district shapes
-only are turned into block files by `pipeline/sources/plan_to_baf.py`: each 2020 block goes to the district holding its Census
+only are turned into block files by `pipeline/sources/block_files.py plan`: each 2020 block goes to the district holding its Census
 internal point (`INTPTLAT20`/`INTPTLON20` of the state's TIGER block file); no block fell outside every district.
 
 | State | Map | Source | Check |
@@ -622,7 +622,7 @@ Built by `pipeline/sources/elections2026.py <STATE> sen2026|gov2026` (`--check` 
   last one left on each side. Alabama has 16 pairs by hand (`BY_HAND`).
 - **Sharing votes.** A result covering several map precincts is shared by their 2024 votes with one shift in lean (`elections.allocate`). Votes
   counted countywide (absentee, vote centers) go to the whole county; a precinct not found, to the parts of its county no other result covers.
-- **2026 U.S. House winners** (user, 2026-12-29; `pipeline/site/house_winners.py` -> `web/src/map/house2026.json`, shown in the current
+- **2026 U.S. House winners** (user, 2026-12-29; `pipeline/site/results_2026.py` -> `web/src/map/house2026.json`, shown in the current
   districts' popups): Call the Map's races.csv as of 2026-12-26 (CC BY 4.0; 136 of the 435 rows civicAPI's, 13 of Ohio's from Wikipedia's
   table). Winners only: 260 D, 175 R. Checked: 435 districts, the seat counts, and each district's 2026 share against its 2024 one, so that the numbers
   are those of the maps on the site. Names shortened to the ones in common use. Vacancies since the election aren't tracked.
@@ -690,7 +690,7 @@ Built by `pipeline/sources/elections.py <STATE> pres2020` (`rdh_pres2020`); show
   reported only for a county or district are placed into precincts, so totals match the certified results), split
   by RDH over each precinct's Census 2020 blocks in proportion to voting-age population minus prison population
   (P0040001 − P0050003; blocks assigned to precincts with maup, checked against the L2 voter file; see the file's
-  README). Downloaded through RDH's API by `pipeline/sources/rdh_pres2020_get.py` into
+  README). Downloaded through RDH's API by `pipeline/sources/rdh.py results 2020` into
   `data/raw/<STATE>/rdh/<st>_2020_gen_2020_blocks.zip`. RDH's precinct-shape files ("Precinct and Election Results
   (Extended)") exist for only 11 states, so the block files are the one RDH source for every state.
 - Blocks join the map's precincts by GEOID20 (each block's precinct: the one holding its interior point,
@@ -789,7 +789,7 @@ present and voting members), copied by hand from ncsl.org (the site refuses auto
   (File:The Gerry-Mander.png, marked public domain). Original: `data/raw/home/gerry-mander-1812.png`; served, shrunk to 720 px:
   `web/public/home/gerry-mander-1812.webp`.
 - North Carolina's three maps, precinct patch and random-map counts: the site's own data, drawn by
-  `pipeline/site/site_home.py` into `web/src/pages/home-maps.json`. Run again when North Carolina's U.S. House maps change.
+  `pipeline/site/pages.py home` into `web/src/pages/home-maps.json`. Run again when North Carolina's U.S. House maps change.
 
 ### Search box on the map (2026-12-29)
 

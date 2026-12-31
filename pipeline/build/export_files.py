@@ -11,7 +11,6 @@ Live: unit shapes from data/build/<ST>/tiles_precincts.geojsonl, written to web/
 data/trial/<ST>. Each unit's block population is checked against precincts.json (differences listed)."""
 import sys
 from pathlib import Path
-sys.path[:0] = [str(p) for p in Path(__file__).resolve().parents[1].glob("[!_.]*/")]  # (every pipeline folder)
 import gzip
 import json
 import os
@@ -23,7 +22,7 @@ import numpy as np
 import shapely
 from shapely.geometry import shape
 
-from states import STATES  # noqa: E402
+from pipeline.core.states import STATES
 
 ROOT = Path(__file__).resolve().parents[2]
 

@@ -3,7 +3,7 @@ import re
 
 import pytest
 
-from paths import ROOT, WEB_ROOT
+from pipeline.core.paths import ROOT, WEB_ROOT
 
 DIST = ROOT / "web/dist"
 MAX_FILE = 25 * 1024 * 1024  # Cloudflare's limit for one file

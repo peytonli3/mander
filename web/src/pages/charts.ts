@@ -1,5 +1,5 @@
 // Charts on the text pages, placed by a line "[[chart: name]]" in docs/pages/*.md. Numbers come from
-// data/US/findings.json (pipeline/site/site_findings.py), except the packing diagram, which is drawn from GRID below.
+// data/US/findings.json (pipeline/site/pages.py findings), except the packing diagram, which is drawn from GRID below.
 import { DEM, REP } from "../shared/colors";
 import { dataUrl, getJSON } from "../shared/data";
 
@@ -80,7 +80,7 @@ function packing(): string {
   return `<div class="multiples">${PLANS.map(one).join("")}</div>`;
 }
 
-/** The Sources page's table of current plans, from data/US/sources.json (pipeline/site/site_sources.py). */
+/** The Sources page's table of current plans, from data/US/sources.json (pipeline/site/pages.py sources). */
 async function plansTable(el: HTMLElement) {
   try {
     const states = (await getJSON(dataUrl("US", "sources.json"))) as { state: string; plans: { chamber: string; plan: string; source: string }[] }[];

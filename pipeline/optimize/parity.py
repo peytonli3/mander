@@ -9,8 +9,6 @@ usage: python pipeline/optimize/parity.py STATE CHAMBER [N_MAPS]
 """
 import sys
 from pathlib import Path
-sys.path[:0] = [str(p) for p in Path(__file__).resolve().parents[1].glob("[!_.]*/")]  # (every pipeline folder)
-import gzip
 import json
 import shutil
 import subprocess
@@ -18,13 +16,14 @@ import tempfile
 
 import numpy as np
 
-from ensemble import rustrecom_binary  # noqa: E402
-from metrics import PlanContext, gerry_key, pop_off, search_score, polsby_popper, tidy_from_meta, water_crossings  # noqa: E402
-from optimize import graph_dict, has_water, run_chunk  # noqa: E402
-from states import STATES  # noqa: E402
+from pipeline.ensembles.ensemble import rustrecom_binary
+from pipeline.core.maps import load_optimized
+from pipeline.core.metrics import PlanContext, gerry_key, pop_off, search_score, polsby_popper, tidy_from_meta, water_crossings
+from pipeline.optimize.optimize import graph_dict, has_water, run_chunk
+from pipeline.core.states import STATES
 
 ROOT = Path(__file__).resolve().parents[2]
-from paths import ARCHIVE_ROOT, BUILD_ROOT, SUBMISSIONS_ROOT, WEB_ROOT  # noqa: E402,F401  (live or trial)
+from pipeline.core.paths import ARCHIVE_ROOT, BUILD_ROOT, SUBMISSIONS_ROOT, WEB_ROOT  # noqa: F401  (live or trial)
 
 
 def squeeze(levels, value, margin, k):
@@ -41,9 +40,7 @@ def main(code, chamber, n_maps=8):
     p = json.loads((web / "precincts.json").read_text())
     edges = json.loads((web / "graph.json").read_text())
     ctx = PlanContext(p, edges)
-    meta = json.loads((web / f"optimized_{chamber}.json").read_text())
-    dt = np.uint16 if meta.get("dtype") == "uint16" else np.uint8
-    plans = np.frombuffer(gzip.open(web / f"optimized_{chamber}.bin.gz").read(), dt).reshape(len(meta["plans"]), -1)
+    meta, plans = load_optimized(web, chamber)
     seats, tol = meta["seats"], st["chambers"][chamber]["pop_tolerance"]
     tw = tidy_from_meta(cfg, meta, plans, ctx)  # with the chamber's compactness bar
     water_on = has_water(cfg, p, edges)

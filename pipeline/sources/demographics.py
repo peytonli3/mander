@@ -19,7 +19,6 @@ total exactly.
 """
 import sys
 from pathlib import Path
-sys.path[:0] = [str(p) for p in Path(__file__).resolve().parents[1].glob("[!_.]*/")]  # (every pipeline folder)
 import io
 import json
 import zipfile
@@ -27,8 +26,9 @@ import zipfile
 import numpy as np
 import pandas as pd
 
-from elections import block_units  # noqa: E402
-from paths import WEB_ROOT  # noqa: E402  (live, or trial with MANDER_TRIAL=1)
+from pipeline.core.maps import load_random
+from pipeline.sources.elections import block_units
+from pipeline.core.paths import WEB_ROOT  # (live, or trial with MANDER_TRIAL=1)
 
 ROOT = Path(__file__).resolve().parents[2]
 P3_FIELDS = 71  # segment 2: FILEID|STUSAB|CHARITER|CIFSN|LOGRECNO, then P3 (71 cells), P4 (73), H1 (3)
@@ -81,7 +81,6 @@ def majority_minority(plan, seats, res):
 
 def ensemble_counts(code, res):
     """Majority-minority counts of every random plan, added to ensemble_<chamber>_stats.json as mm_<key> lists."""
-    import gzip
     web = WEB_ROOT / code
     arr = {g: np.asarray(v, dtype=float) for g, v in res.items()}
     for sf in sorted(web.glob("ensemble_*_stats.json")):
@@ -89,7 +88,7 @@ def ensemble_counts(code, res):
         bf = web / f"ensemble_{s['chamber']}.bin.gz"
         if not bf.exists():
             continue
-        P = np.frombuffer(gzip.open(bf).read(), dtype=s.get("dtype", "uint8")).reshape(s["n_plans"], s["n_precincts"])
+        P = load_random(web, s["chamber"])[1]
         counts = [majority_minority(pl.astype(np.int64), s["seats"], arr) for pl in P]
         for key in counts[0]:
             s[f"mm_{key}"] = [c[key] for c in counts]

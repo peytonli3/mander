@@ -11,30 +11,28 @@ until it reaches the top level; the map before each give-up is kept too. All of 
 folder for `optimize.py --merge`, which picks the best map per setting as always: a map with fewer seats is only shown
 where no map with more seats is compact enough.
 """
-import sys
 from pathlib import Path
-sys.path[:0] = [str(p) for p in Path(__file__).resolve().parents[1].glob("[!_.]*/")]  # (every pipeline folder)
 import argparse
-import gzip
 import json
 import multiprocessing as mp
 import time
 
 import numpy as np
 
-import limits  # noqa: E402
-import refine  # noqa: E402
-from burst_polish import Burst  # noqa: E402
-from metrics import PlanContext, tidy_from_meta, tidy_terms  # noqa: E402
-from paths import WEB_ROOT  # noqa: E402
-from states import STATES  # noqa: E402
+from pipeline.core import limits
+from pipeline.optimize import refine
+from pipeline.optimize.burst_polish import Burst
+from pipeline.core.maps import load_optimized, save_optimized
+from pipeline.core.metrics import PlanContext, tidy_from_meta, tidy_terms
+from pipeline.core.paths import WEB_ROOT
+from pipeline.core.states import STATES
 
 G = {}
 
 
 def setup(code, chamber):
     import math
-    from water_cross import crossing_pairs, piece_land_edges
+    from pipeline.build.water_cross import crossing_pairs, piece_land_edges
     web = WEB_ROOT / code
     p, edges = json.loads((web / "precincts.json").read_text()), json.loads((web / "graph.json").read_text())
     ctx, n = PlanContext(p, edges), p["n"]
@@ -47,9 +45,7 @@ def setup(code, chamber):
     refine.data_crosses.clear()
     if cr or pl:
         refine.data_crosses.append((cr, ctx.ea, ctx.eb, np.asarray(ctx.land, bool), pl))
-    meta = json.loads((web / f"optimized_{chamber}.json").read_text())
-    with gzip.open(web / f"optimized_{chamber}.bin.gz") as f:
-        B = np.frombuffer(f.read(), np.uint8).reshape(len(meta["plans"]), n)
+    meta, B = load_optimized(web, chamber)
     xy = np.array(json.loads((web / "centroids.json").read_text()), dtype=float)
     xy[:, 0] *= math.cos(math.radians(float(xy[:, 1].mean())))
     st = STATES[code]
@@ -60,7 +56,7 @@ def setup(code, chamber):
 
 
 def fair_score(e):
-    from optimize import competitive_value, proportional_value, typical_value
+    from pipeline.optimize.optimize import competitive_value, proportional_value, typical_value
     meta, tidy, k = G["meta"], G["tidy"], G["ch"]["seats"]
     kind = e["kind"].removesuffix("_county")
     if kind == "competitive":
@@ -71,7 +67,7 @@ def fair_score(e):
     elif kind == "symmetric" and meta.get("symmetric"):
         core = lambda s: typical_value(s, meta["symmetric"])  # noqa: E731
     elif kind == "power":
-        import power
+        from pipeline.optimize import power
         pc = G["st"]["optimize"]["proportional"]
         core = lambda s: power.seat_units(s, e["target"], G["ch"]["supermajority"], pc["swing_range"])  # noqa: E731
     else:
@@ -157,11 +153,7 @@ def main():
                 entries.append({k: v for k, v in e.items() if k in ("kind", "target", "margin", "county", "pp_floor", "wins", "based_on",
                                                                     "author", "target_seats", "swing_range")})
     if plans:
-        a.out.mkdir(parents=True, exist_ok=True)
-        meta = {**{k: v for k, v in G["meta"].items() if k != "plans"}, "plans": entries}
-        (a.out / f"optimized_{a.chamber}.json").write_text(json.dumps(meta))
-        with gzip.open(a.out / f"optimized_{a.chamber}.bin.gz", "wb") as f:
-            f.write(np.stack(plans).tobytes())
+        save_optimized(a.out, a.chamber, G["meta"], entries, plans)
     print(f"[{a.state} {a.chamber}] done in {(time.time() - t0) / 60:.1f} min, {len(plans)} maps", flush=True)
 
 

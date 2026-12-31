@@ -12,8 +12,6 @@ coarse/counties.json: the counties, once. Called after every optimizer selection
 """
 import sys
 from pathlib import Path
-sys.path[:0] = [str(p) for p in Path(__file__).resolve().parents[1].glob("[!_.]*/")]  # (every pipeline folder)
-import gzip
 import hashlib
 import json
 
@@ -22,9 +20,10 @@ import numpy as np
 import shapely
 from shapely.geometry import mapping, shape
 
-import representative  # noqa: E402
-from states import STATES  # noqa: E402
-from paths import BUILD_ROOT  # noqa: E402
+from pipeline.ensembles import representative
+from pipeline.core.maps import load_optimized
+from pipeline.core.states import STATES
+from pipeline.core.paths import BUILD_ROOT
 
 
 def _tiles(d):
@@ -225,8 +224,7 @@ def update(d, code=None, chamber="congress"):
         index["atlarge"] = h
     mf = d / f"optimized_{chamber}.json"
     if mf.exists():
-        meta = json.loads(mf.read_text())
-        plans = np.frombuffer(gzip.open(d / f"optimized_{chamber}.bin.gz").read(), dtype=np.uint8).reshape(-1, n)
+        meta, plans = load_optimized(d, chamber)
         for k, e in enumerate(meta["plans"]):
             if e.get("rank"):
                 continue  # (alternatives: the precinct tiles draw them)

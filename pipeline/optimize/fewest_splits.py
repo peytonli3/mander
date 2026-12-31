@@ -14,9 +14,7 @@ districts (within the population limit) and every district stays inside its grou
  3. The map is polished for compactness with its number of splits as the limit (burst_polish.py).
 Writes <DIR>/<ST>_<chamber>.npy (districts from 1) and a line per chamber in results.jsonl.
 """
-import sys
 from pathlib import Path
-sys.path[:0] = [str(p) for p in Path(__file__).resolve().parents[1].glob("[!_.]*/")]  # (every pipeline folder)
 import argparse
 import json
 import math
@@ -26,15 +24,15 @@ import time
 
 import numpy as np
 
-import limits  # noqa: E402
-import refine  # noqa: E402
+from pipeline.core import limits
+from pipeline.optimize import refine
 
 GIVE_UP = 300.0  # seconds after the grouping without a map (--give-up; 2026-12-22 retries of the timed-out chambers: 1800)
-from burst_polish import Burst  # noqa: E402
-from county_groups import cutter  # noqa: E402
-from metrics import PlanContext  # noqa: E402
-from paths import WEB_ROOT  # noqa: E402
-from states import STATES  # noqa: E402
+from pipeline.optimize.burst_polish import Burst
+from pipeline.optimize.county_groups import cutter
+from pipeline.core.metrics import PlanContext
+from pipeline.core.paths import WEB_ROOT
+from pipeline.core.states import STATES
 
 
 def cut(nodes, L, pop, m, lo, hi, tries, rng):
@@ -71,7 +69,7 @@ def chamber(job):
     K, tol = c["seats"], c["pop_tolerance"]
     p, edges = json.loads((web / "precincts.json").read_text()), json.loads((web / "graph.json").read_text())
     ctx, n = PlanContext(p, edges), p["n"]
-    from water_cross import crossing_pairs, piece_land_edges
+    from pipeline.build.water_cross import crossing_pairs, piece_land_edges
     cr, pl = crossing_pairs(code, edges, np.asarray(ctx.land, bool)), piece_land_edges(code)
     refine.data_crosses.clear()
     if cr or pl:
