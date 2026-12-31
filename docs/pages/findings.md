@@ -20,7 +20,7 @@ Here, a map's compactness is scored from 0%, about what the messiest random maps
 
 ## Keeping counties whole removes some of the advantage
 
-The other common rule is to avoid splitting counties. With no compactness rule at all, it removes about a third of the Republican advantage and 40% of the Democratic one. Adding the strictest compactness rule on top brings both parties to their lowest totals. Even then, Republicans can still win 68 seats more than random maps give them, and Democrats 71.
+The other common rule is to avoid splitting counties. With no compactness rule at all, it removes about a third of the Republican advantage and 40% of the Democratic one. Adding the strictest compactness rule on top brings both parties to their lowest totals. Even then, Republicans can still win 69 seats more than random maps give them, and Democrats 72.
 
 ## Gerrymanders rely on narrow wins
 
@@ -64,7 +64,7 @@ Each map is measured by how far it is from giving each racial and ethnic group a
 
 - Most current maps come closer than random maps. In 28 of the 37 states, the map in use is closer than a typical random map, and in 19 it is closer than 9 out of 10 random maps.
 - Republican gerrymanders are usually further off. In 20 states, the strongest Republican gerrymander is further off than 9 out of 10 random maps.
-- Democratic gerrymanders vary by region. In Maryland, Michigan, Minnesota, New Jersey, Pennsylvania and Virginia, the strongest Democratic map is further off than any random map. In Alabama, Louisiana and Mississippi it comes closer than the map in use.
+- Democratic gerrymanders vary by region. In Maryland, Michigan, Minnesota, Pennsylvania and Virginia, the strongest Democratic map is further off than any random map. In Alabama, Louisiana and Mississippi it comes closer than the map in use.
 - Tennessee's current map is further off than every random map: it divides Nashville's and Memphis' Black populations among three districts each.
 
 ## Mid-decade redraws
@@ -79,7 +79,7 @@ A gerrymander wins many seats by narrow margins, so a big enough swing can flip 
 
 The 2026 Senate races give some idea of this. In North Carolina, South Carolina, Florida, Louisiana and Mississippi, Democrats did 5 to 12 points better than Harris did in 2024. With those Senate votes applied to the same maps:
 
-- The strongest Republican gerrymanders, which give Democrats no seats on the 2024 vote in any of these states, give them all 14 seats in North Carolina, 13 of 28 in Florida and at least half the seats in the other three states. Even the maps built to hold every seat by 10 points fail in North Carolina.
+- The strongest Republican gerrymanders, which give Democrats no seats on the 2024 vote in any of these states, give them all 14 seats in North Carolina, 12 of 28 in Florida and at least half the seats in the other three states. Even the maps built to hold every seat by 10 points fail in North Carolina.
 - The strongest Democratic gerrymanders gain almost nothing. Their seats were already spread as far as they go, so a good year can't add more.
 - The most compact maps move with the vote, from 6 to 12 Democratic seats in North Carolina and from 8 to 11 in Florida.
 
