@@ -218,7 +218,7 @@ REPOLISH_HELP = """One quick polish of every map in a set on its own setting's s
 
 Single-precinct border moves only (hull_polish.c anneal): the whole map, then each district with its neighbors, until a round gains
 nothing or --seconds are over. A map only changes if its score rises, and keeps its seats, compactness level and county limit. The
-most compact and fewest-splits maps have no tie-breaker and are left alone. The result is an optimized-format folder for
+most compact and fewest-splits maps have no tie-breaker and are left alone. --heavy adds larger moves and redrawn districts. The result is an optimized-format folder for
 `optimize.py --merge`.
 """
 
@@ -248,14 +248,28 @@ def repolish_one(job):
     if not gerry and score is None:
         return i, None, "no score for this kind"
     county = bool(e.get("county")) or e["kind"].endswith("_county")
-    P = climb.Burst(G["B"][i], G["ch"]["seats"], e["target"] if gerry else None, (e.get("margin") or 0.0) if gerry else 0.0,
-                    e.get("pp_floor") or 0.0, meta["county_split_cap"] if county else -1, G["ch"]["pop_tolerance"], G["tidy"], G["data"],
-                    G["xy"], refine.rule_breaks, G["flagged"], 7919 * i + 1, score)
+
+    def start(a, seed):
+        return climb.Burst(a, G["ch"]["seats"], e["target"] if gerry else None, (e.get("margin") or 0.0) if gerry else 0.0,
+                           e.get("pp_floor") or 0.0, meta["county_split_cap"] if county else -1, G["ch"]["pop_tolerance"], G["tidy"],
+                           G["data"], G["xy"], refine.rule_breaks, G["flagged"], 7919 * i + seed, score)
+    P = start(G["B"][i], 1)
     if P.cur is None:
         return i, None, "breaks a rule as served; left alone"
     off = lambda: pop_off(P.a + 1, G["ctx"].pop, P.k, P.tol)  # noqa: E731
     o0, c0, k0, everyone = off(), P.compact(P.a), P.cur, np.ones(P.k, np.uint8)
-    while time.time() - t0 < seconds:
+    if G["heavy"]:  # (user, 2026-12-31: akin to the site's Heavy)
+        P.run(seconds, until_stall=True)
+        P.stage()
+        P.escape(seconds)
+        if gerry:  # also from the map cleaned up on shape alone, every seat kept; the better one stays
+            Q = start(G["B"][i], 2)
+            Q.clean(seconds)
+            Q = start((Q.a + 1).astype(np.uint8), 3)
+            if Q.cur is not None:
+                Q.run(seconds / 2, until_stall=True)
+                P = Q if Q.cur > P.cur and Q.rules(Q.a + 1) <= P.base_rules else P
+    while not G["heavy"] and time.time() - t0 < seconds:
         before = P.cur
         for T in (1e-4, 3e-5, 1e-5):
             P.stage()
@@ -281,21 +295,32 @@ def repolish_main():
     ap.add_argument("chamber")
     ap.add_argument("--src", type=Path, required=True)
     ap.add_argument("--seconds", type=float, default=20, help="per map, at most")
+    ap.add_argument("--heavy", action="store_true", help="akin to the site's Heavy: larger moves and redrawn districts too, --seconds for each step")
     ap.add_argument("--limit", type=int, default=0, help="(tests) only this many maps, spread over the set")
     ap.add_argument("--out", type=Path, required=True)
     x = ap.parse_args()
     climb.Burst.key = repolish_key
+    G["heavy"] = x.heavy
     climb.setup(x.state, x.chamber)
     G["meta"], G["B"] = load_optimized(x.src, x.chamber)
     G["tidy"] = {**tidy_from_meta(G["st"]["optimize"], G["meta"], G["B"], G["ctx"]), "water": 0.0}
     G["minority"] = optimize.minority_profile(x.state, x.chamber, G["ch"]["seats"])
-    todo, seen = [], set()
+    todo, seen = [], {}
     for i, e in enumerate(G["meta"]["plans"]):
         # (a map in several settings: once per party, margin, level and county setting)
         k = (G["B"][i].tobytes(), e["kind"], e.get("target"), e.get("margin"), bool(e.get("county")), e.get("pp_floor"))
+        if x.heavy:  # (the maps shown first only, each once: at the highest level it serves, so what it gains counts at every one)
+            if e.get("rank"):
+                continue
+            k = k[:-1]
+            if k in seen and e["kind"] not in SKIP:
+                j = seen[k]
+                if (e.get("pp_floor") or 0) > (G["meta"]["plans"][todo[j][0]].get("pp_floor") or 0):
+                    todo[j] = (i, x.seconds)
+                continue
         if e["kind"] in SKIP or k in seen:
             continue
-        seen.add(k)
+        seen[k] = len(todo)
         todo.append((i, x.seconds))
     if x.limit:
         todo = todo[:: max(1, len(todo) // x.limit)][:x.limit]
