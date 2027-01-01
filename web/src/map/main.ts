@@ -2684,10 +2684,28 @@ const METRICS: MetricRow[] = [
   { label: "County splits", stat: "county_splits", value: (r) => r.countySplits, fmt: (x) => `${Math.round(x)}`, hint: "A county divided among 3 districts counts as 2.", rel: "none" },
 ];
 
+/** Every precinct is assigned and no district is empty: the map can be measured. */
+const allDrawn = (dr: { seats: number; count: ArrayLike<number> }) =>
+  dr.count[0] === 0 && Array.from({ length: dr.seats }, (_, k) => dr.count[k + 1]).every((c) => c > 0);
+
+/** Editing: the Results section of the map being drawn. Nothing is counted while it is closed. */
+function renderDrawResults() {
+  const dr = drawings.get(view), ch = data.enacted[view];
+  if (!dr || $("draw-results").classList.contains("shut")) return;
+  const plans: PlanRow[] = ch.district ? [["Enacted", evaluatePlan(ctx, ch.district, ch.seats, shares0), ch.district]] : [];
+  const whole = allDrawn(dr);
+  if (whole) plans.push(["Your map", withReps(evaluatePlan(ctx, dr.assign, ch.seats, shares0), repsTotal()), dr.assign]);
+  renderSeatHero(ch.seats);
+  renderMetricsTable(plans);
+  if (!plans.length && !ensemble) $("placement").innerHTML = ""; // (a custom map under way: nothing to list yet)
+  if (!whole) $("placement").insertAdjacentHTML("beforeend", `<p class="planline">Assign ${dr.count[0] ? "every precinct" : "precincts to every district"} to see the metrics.</p>`);
+  if (!ensemble?.plans && ensemble && electionId !== BASE_ELECTION) needPlans(); // (the chart's random maps in another election)
+}
+
 function renderPlanSection() {
   if (isRaw(view)) return;
   const ch = data.enacted[view];
-  if (drawing) return; // (editing shows the tools only)
+  if (drawing) { renderDrawResults(); return; } // (editing: the tools and Results only)
   const mode = planMode[view];
   for (const b of document.querySelectorAll<HTMLButtonElement>("#plan-buttons button, #plan-buttons-opt button")) {
     const group = b.dataset.group;
@@ -2739,13 +2757,17 @@ function renderPlanSection() {
   let whole = false;
   if (mode === "mine") {
     const a = mineAssignment();
-    const undrawn = !a || Array.prototype.includes.call(a, 0);
-    whole = !undrawn;
-    if (a && !undrawn) plans.push(["Your map", withReps(evaluatePlan(ctx, a, ch.seats, shares0), repsTotal()), a]);
+    whole = !!a && !Array.prototype.includes.call(a, 0) && new Set(Array.from(a)).size === ch.seats; // (no district empty)
+    if (a && whole) plans.push(["Your map", withReps(evaluatePlan(ctx, a, ch.seats, shares0), repsTotal()), a]);
   }
   renderSeatHero(ch.seats);
   renderMetricsTable(plans);
-  if (mode === "mine" && !whole && mineAssignment()) $("placement").insertAdjacentHTML("beforeend", `<p class="planline">Assign every precinct to see the metrics.</p>`);
+  const mine = mode === "mine" && !whole ? mineAssignment() : null;
+  if (mine) {
+    $("gerry-hero").hidden = true;
+    if (!plans.length && !st) $("placement").innerHTML = "";
+    $("placement").insertAdjacentHTML("beforeend", `<p class="planline">Assign ${Array.prototype.includes.call(mine, 0) ? "every precinct" : "precincts to every district"} to see the metrics.</p>`);
+  }
   if (import.meta.env.DEV) updateEvalButton(whole);
   const waits = !!ensemble && !ensemble.plans && electionId !== BASE_ELECTION; // (every random map is recounted)
   if (waits) needPlans();
@@ -2794,7 +2816,7 @@ function pctileColor(q: number): string {
  *  what it means and what it compares are in its bubble. plans: the table's columns, the shown map last. */
 function renderGerryScore(plans: PlanRow[]) {
   const el = $("gerry-hero"), b = ensemble?.gerry;
-  const undrawn = drawing && drawings.get(view)!.count[0] > 0; // (no score until every precinct is assigned)
+  const undrawn = drawing && !allDrawn(drawings.get(view)!); // (no score until the map is whole)
   el.hidden = !b || !plans.length || undrawn;
   if (el.hidden || !b) return;
   const s = plans.map(([, r]) => gerryScore(b, r.share.subarray(1, b.seats + 1)));
@@ -2872,7 +2894,7 @@ function renderSeatHero(seats: number) {
   if (reps) seats = reps.total;
   let r = seats - d - tied;
   if (reps) r = reps.rep.reduce((a, b) => a + b, 0);
-  else if (drawing || view === CUSTOM) { // districts with no votes yet don't count for either party
+  else if (drawing || view === CUSTOM || planMode[view] === "mine") { // districts with no votes yet don't count for either party
     r = 0;
     for (let k = 1; k <= seats; k++) if (result.votes[k] > 0 && result.share[k] < 0.5 && !isTied(result.share[k])) r++;
   }
@@ -3597,6 +3619,8 @@ function putEditing(on: boolean) {
   $("search").hidden = on;
   $("panel").classList.toggle("drawing", on);
   $("draw-section").hidden = !on;
+  // (one set of results: in the Draw panel while editing, else in its own section)
+  $(on ? "draw-results" : "metrics-section").querySelector(".fold-h")!.after($("gerry-hero"), $("seat-hero"), $("placement"));
   syncShownVisible();
   if (on) {
     renderOptControls();
@@ -5043,6 +5067,7 @@ function wireDraw() {
   $("tab-explore").addEventListener("click", () => void doneEdit());
   $("start-from").addEventListener("change", (e) => { const m = e.target as HTMLSelectElement; m.blur(); void pickStart(m.value); });
   wireFolds();
+  $("draw-results").querySelector(".fold-h")!.addEventListener("click", () => { if (drawing) renderDrawResults(); });
   $("unsaved-note").addEventListener("click", (e) => { const ch = (e.target as HTMLElement).dataset.ch; if (ch && drawings.has(ch)) viewUnsaved(ch); });
   for (const id of ["save-map", "edit-save"]) $(id).addEventListener("click", showSave);
   for (const id of ["share-map", "edit-share"]) $(id).addEventListener("click", showShare);
