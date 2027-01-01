@@ -495,7 +495,7 @@ async function main() {
   wireDistrictList();
   wireDistrictOrder();
   wireDraw();
-  wireEval();
+  if (import.meta.env.DEV) addEval();
   const m = location.hash.match(/^#(m|plan)=([A-Za-z0-9_]+)\.(?:(\d+)\.(\d+)\.(?:r(\d+)\.)?)?([A-Za-z0-9_-]+)(?:\.v([a-z0-9]+))?$/);
   const qs = new URLSearchParams(location.search).get("state")?.toUpperCase();
   if (!TRIAL && m?.[2] === CUSTOM && qs) { location.replace(`${location.pathname}?trial&state=${qs}${location.hash}`); return; } // (a custom map's link: only the trial draws them)
@@ -2750,7 +2750,7 @@ function renderPlanSection() {
   renderSeatHero(ch.seats);
   renderMetricsTable(plans);
   if (mode === "mine" && !whole && mineAssignment()) $("placement").insertAdjacentHTML("beforeend", `<p class="planline">Assign every precinct to see the metrics.</p>`);
-  updateEvalButton(whole);
+  if (import.meta.env.DEV) updateEvalButton(whole);
   const waits = !!ensemble && !ensemble.plans && electionId !== BASE_ELECTION; // (every random map is recounted)
   if (waits) needPlans();
   if (!ensemble || !st || waits) {
@@ -4195,9 +4195,8 @@ function renderEditLine() {
   $("edit-cancel").hidden = autosaved();
   $("edit-delete").hidden = !autosaved() || !!edit?.nat;
   $("edit-name").textContent = view === CUSTOM ? size : `${data.enacted[view].label}, ${size}`;
-  const whole = dr.count[0] === 0, ev = $<HTMLButtonElement>("edit-eval");
-  ev.disabled = !whole || !optimized;
-  ev.title = evalTitle(whole);
+  const whole = dr.count[0] === 0;
+  if (import.meta.env.DEV) { const ev = $<HTMLButtonElement>("edit-eval"); ev.disabled = !whole || !optimized; ev.title = evalTitle(whole); }
   const seats = r.reps ? r.reps.total : dr.seats, filled = dr.count.subarray(1).reduce((t, x) => t + (x ? 1 : 0), 0);
   let gop = 0, off = 0, inv = 0;
   if (r.reps) gop = r.reps.rep.reduce((a, b) => a + b, 0);
@@ -5284,7 +5283,7 @@ function standings(assign: ArrayLike<number>, seats: number): Standing[] {
   return out;
 }
 
-// ---- Evaluate (user, 2026-12-22): a drawn map against one of the site's options, beside the site's best and the
+// ---- Evaluate (user, 2026-12-22; on localhost only, beside Submit, since 2027-01-01): a drawn map against one of the site's options, beside the site's best and the
 // enacted map. Gerrymanders: the highest compactness level the map meets, counties kept when it is within the split
 // limit; fair maps: their own level (the score ported in fairscore.ts, the same tie-breaker added).
 const EVAL_MARGINS: [number, string][] = [[-0.05, "In reach"], [0, "Any margin"], [0.025, "+5"], [0.05, "+10"], [0.075, "+15"], [0.1, "+20"]];
@@ -5556,7 +5555,17 @@ function updateEvalButton(whole: boolean) {
 }
 const evalTitle = (whole: boolean) => (view === CUSTOM && !optimized ? "No maps of this size to compare with" : !optimized ? "No maps for this chamber to compare with yet" : !whole ? "Assign every precinct to evaluate" : "");
 
-function wireEval() {
+/** Its two buttons and popup. */
+function addEval() {
+  $("edit-share").insertAdjacentHTML("afterend", `<button type="button" id="edit-eval" aria-haspopup="dialog">Evaluate</button>`);
+  $("placement").insertAdjacentHTML("afterend", `<p class="planline"><button type="button" id="draw-eval" hidden>Evaluate</button></p>`);
+  document.body.insertAdjacentHTML("beforeend", `<div id="eval-dialog" class="modal-backdrop" hidden>
+    <div class="modal eval-modal" role="dialog" aria-modal="true" aria-labelledby="eval-title">
+      <h2 id="eval-title">Evaluate your map</h2>
+      <div class="eval-pick"><select id="eval-option" aria-label="Option"></select><select id="eval-margin" aria-label="Safety" hidden></select></div>
+      <div id="eval-body"></div>
+      <div class="modal-actions"><button type="button" id="eval-close">Close</button></div>
+    </div></div>`);
   for (const id of ["draw-eval", "edit-eval"]) $(id).addEventListener("click", openEval);
   $("eval-close").addEventListener("click", () => { $("eval-dialog").hidden = true; });
   $("eval-dialog").addEventListener("click", (ev) => { if (ev.target === ev.currentTarget) $("eval-dialog").hidden = true; });

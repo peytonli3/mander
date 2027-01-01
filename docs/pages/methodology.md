@@ -157,8 +157,6 @@ The **optimized maps** come from computer searches that start from random maps, 
 
 ## Your own maps
 
-**Evaluate** scores your map with the formulas above, next to the enacted map and the best map found for the same setting.
-
 **Balance & polish** evens out population first, then cleans up district shapes, then improves the map's score for the margin you pick. If the map can't reach the compactness level you pick, it skips the last step.
 
 - **Protect D or R seats** keeps every seat that party holds past the margin you pick. It gives one up only if population can't be balanced otherwise.

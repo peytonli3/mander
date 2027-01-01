@@ -91,7 +91,6 @@
             <div class="seg small" id="edit-actions">
               <button type="button" id="edit-save" aria-haspopup="dialog">Save</button>
               <button type="button" id="edit-share" aria-haspopup="dialog">Share</button>
-              <button type="button" id="edit-eval" aria-haspopup="dialog">Evaluate</button>
               <button type="button" id="edit-cancel">Discard changes</button>
               <button type="button" id="edit-delete" hidden>Delete</button>
             </div>
@@ -185,7 +184,6 @@
           <div id="gerry-hero" hidden></div>
           <div id="seat-hero"></div>
           <div id="placement"></div>
-          <p class="planline"><button type="button" id="draw-eval" hidden>Evaluate</button></p>
         </section>
 
         <section id="seats-section" class="view-only fold" data-fold="seats">
@@ -242,13 +240,5 @@
       <input type="file" id="load-file" accept=".json,.csv,.txt,application/json,text/csv" hidden />
     </div>
     <script type="module" src="/src/map/main.ts"></script>
-    <div id="eval-dialog" class="modal-backdrop" hidden>
-    <div class="modal eval-modal" role="dialog" aria-modal="true" aria-labelledby="eval-title">
-      <h2 id="eval-title">Evaluate your map</h2>
-      <div class="eval-pick"><select id="eval-option" aria-label="Option"></select><select id="eval-margin" aria-label="Safety" hidden></select></div>
-      <div id="eval-body"></div>
-      <div class="modal-actions"><button type="button" id="eval-close">Close</button></div>
-    </div>
-    </div>
 </body>
 </html>
