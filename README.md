@@ -1,15 +1,6 @@
 # Mandle
 
-The code behind [mandlemaps.org](https://mandlemaps.org), a site about gerrymandering in the United States. It shows how
-far each state's districts could be pushed toward either party, next to the current map and 1,000 random ones, and lets
-visitors draw their own.
-
-It covers the U.S. House in the 44 states with more than one district, and 89 state legislative chambers. How the maps are
-made and scored is on the [methodology page](https://mandlemaps.org/methodology.html); the data is credited on the
-[sources page](https://mandlemaps.org/sources.html).
-
-The site is static. Python scripts build each state's data ahead of time, and everything else, including the optimizer for
-drawn maps, runs in the browser.
+Code for [mandlemaps.org](https://mandlemaps.org), a gerrymandering simulator.
 
 ## Folders
 
@@ -21,7 +12,7 @@ drawn maps, runs in the browser.
 | `tests/` | checks on the finished maps and the built site |
 | `data/`, `web/public/data/` | not in Git: downloads and working files, and the files the site serves |
 
-The data files are too large for Git, so a fresh copy of the repository has no maps until at least one state is built.
+The data files aren't in Git, so a fresh copy of the repository has no maps until at least one state is built.
 
 ## Running the site
 
