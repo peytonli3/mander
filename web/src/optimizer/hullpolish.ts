@@ -537,7 +537,8 @@ export function hullPolish(I: HullInput, a0: Int32Array, until: number, stop: ()
 
   // ------------------------------------------------------------ the search
   let changes = 0, fails = 0;
-  const enough = () => (changes >= I.limit.changes || fails >= I.limit.fails) && I.met();
+  // (Medium also when stuck short of a requirement, such as the county limit: more small changes seldom reach it; user, 2027-01-01)
+  const enough = () => ((changes >= I.limit.changes || fails >= I.limit.fails) && I.met()) || (!!I.origin && fails >= I.limit.fails);
   const ended = () => stop() || enough() || performance.now() >= until;
   const take = (b: Int32Array) => {
     const kb = I.key(b);

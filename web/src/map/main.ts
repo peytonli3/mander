@@ -354,7 +354,7 @@ let pendingPlan: { state: string; chamber: string; code: string; old: boolean; s
 const optSettings = { target: "none" as "dem" | "rep" | "none", margin: 0, floor: 0, county: false, effort: "light" as Effort }; // floor: index into the site's levels
 // (user, 2026-12-22) effort levels in place of run times: each stops when it stalls, at the latest at its ceiling
 type Effort = "balance" | "light" | "medium" | "heavy"; // (balance: population only, 2026-12-25)
-const EFFORT_CEILING: Record<Effort, number> = { balance: 60, light: 60, medium: 120, heavy: 600 };
+const EFFORT_CEILING: Record<Effort, number> = { balance: 60, light: 60, medium: 30, heavy: 120 }; // (medium 2 min and heavy 10 min until 2027-01-01)
 /** Precinct centroids for the Heavy polish (x scaled by cos of the mean latitude; a missing one takes its neighbors'
  *  mean), per state; null if the file is missing. */
 const xyCache = new Map<string, Float64Array | null>();

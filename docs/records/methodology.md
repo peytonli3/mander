@@ -733,6 +733,10 @@ setting and compactness level.
   - A run ends, once population, seats, county limit and compactness level are met, after a set number of changes kept or tries in a row
     without one: Heavy's redraws 15 and 100, the clean-up 10 and 25. Until then it goes on, up to 2 minutes (Medium) or 10 (Heavy). Once
     one of the page's parallel searches has everything, the others get as long again.
+  - 2027-01-01 (user): the ceilings are 30 seconds (Medium) and 2 minutes (Heavy), and Medium also ends after 25 tries in a row without a
+    change when a requirement isn't met: with a county limit it nearly always fell short and ran on for its full 2 minutes. Balancing gets
+    half the run at every effort. Texas's U.S. House map with counties kept whole needs about 5 minutes of a 10-minute Heavy run to reach its split limit, so it now falls short.
+  - 2027-01-01 (user): Evaluate (a drawn map beside the best one found) is on localhost only, next to Submit.
   - Keep counties mostly whole: at most the site's county split limit, ahead of the compactness level and the score, after population and
     seats. Compactness is a share of the most compact county-following map's. Heavy also moves whole counties by annealing, with a few
     border counties then opened precinct by precinct (`hullpolish.ts` countyMoves).

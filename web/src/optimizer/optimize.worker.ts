@@ -31,7 +31,7 @@ export interface OptInput {
   margin: number; // two-party share above 50% (0.05 = 10-point margin; -0.05 = In reach)
   ppFloor: number; // 0 = no limit (only a check: a map that reaches it doesn't go back under it)
   tidy: { safety: number; pp_mean: number; pp_cap: number; pp_zero?: number; pop?: number }; // (pop: even population, metrics.ts evenness)
-  seconds: number; // the ceiling (Light 1 min, Medium 2 min, Heavy 10 min); each phase also stops when it stalls
+  seconds: number; // the ceiling (Light 1 min, Medium 30 s, Heavy 2 min); each phase also stops when it stalls
   seed: number;
   /** how long it goes on when stuck: KICKS shake-ups in a row without a better map, within `seconds` */
   effort?: "light" | "medium" | "heavy";
@@ -560,12 +560,12 @@ function run(I: OptInput) {
   } else if (dev0 > I.tol) {
     // the usual staged ReCom search (population limit loose, then tightening), scored on population alone -- excess
     // over the real limit, never below the seat count kept, no safety or other tie-breakers -- until a balanced plan
-    // proves it can be done. Time (user, 2026-12-09): half the run for 30 s and 2 min runs, 3 minutes for 10 min runs;
+    // proves it can be done. Time (user, 2026-12-09): half the run;
     // its first two thirds keep every seat, the last third may give up one (protecting a party); then an error.
     balanceFocus = true;
     tally(best);
     const keepWins = I.unbiased ? 0 : Math.max(winsOf(), seatFloor); // (Unbiased: no seats kept)
-    const allot = I.seconds > 120 ? 180_000 : 0.5 * (deadline - tAt); // (Light 30 s, Medium 1 min, Heavy 3 min)
+    const allot = 0.5 * (deadline - tAt); // (Light 30 s, Medium 15 s, Heavy 1 min)
     const runStages = (until: number) => {
       tally(best);
       let devNow = 0;
