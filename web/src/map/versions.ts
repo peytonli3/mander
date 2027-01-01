@@ -1,4 +1,4 @@
-// Saved maps after a state's precincts are rebuilt (user, 2026-12-29). Every saved map, share link and map file carries the stamp of
+// Saved maps after a state's precincts are rebuilt. Every saved map, share link and map file carries the stamp of
 // the data it was drawn on. pipeline/build/precinct_versions.py lists the earlier stamps (US/was.json, {state: [stamp]}) and
 // writes a file per earlier version (<ST>/was_<stamp>.json): for each precinct of today the earlier one it lies in, and what
 // share links of that version need to be read.

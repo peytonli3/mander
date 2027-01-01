@@ -1,4 +1,4 @@
-"""The November 2026 results by district (user, 2026-12-29), shown on the current maps only: web/public/data/<ST>/results2026.json,
+"""The November 2026 results by district, shown on the current maps only: web/public/data/<ST>/results2026.json,
 {chamber: {district: [contest, ...]}}, and data/US/results2026.json, {state: {district: [contest, ...]}} for the U.S. House.
 data/<ST>/results2026_counties.json: each U.S. House race by county, {district: {c: [[name, party], [name, party]], p: {fips: [votes, votes,
 other votes]}}}, the two leading candidates (Alaska: by state house district, 029 and its number).
@@ -37,7 +37,7 @@ def clean(s):
 
 
 def house_winners():
-    """Who won each U.S. House district in November 2026 (user, 2026-12-29), for the current maps' tooltips: web/src/map/house2026.json,
+    """Who won each U.S. House district in November 2026, for the current maps' tooltips: web/src/map/house2026.json,
     {state: [[name, party], ...] by district}. From Call the Map's races.csv (CC BY 4.0; data/raw/US/callthemap2026/, some rows civicAPI's or Wikipedia's)."""
     r = pd.read_csv(ROOT / "data/raw/US/callthemap2026/races.csv")
     h = r[r.office == "House"]

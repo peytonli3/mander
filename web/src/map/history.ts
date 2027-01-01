@@ -1,4 +1,4 @@
-// Undo history of the maps in My maps (user, 2026-12-26: a saved map keeps it between edits). In IndexedDB, as it can be larger than
+// Undo history of the maps in My maps (a saved map keeps it between edits). In IndexedDB, as it can be larger than
 // localStorage allows. Each is stored with the plan it belongs to and is only used on exactly that plan.
 import type { Step } from "./draw";
 

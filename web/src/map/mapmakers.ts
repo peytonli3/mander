@@ -1,4 +1,4 @@
-// Who drew each enacted map (user, 2026-12-17): the side with the final say, not whoever sketched it.
+// Who drew each enacted map: the side with the final say, not whoever sketched it.
 // A map left out here shows no label: one-seat states.
 // Sources: Loyola Law School's All About Redistricting (each state's page), the Brennan Center (which party controlled the
 // 2021-22 U.S. House maps) and NCSL (party control of legislatures, February 2021).

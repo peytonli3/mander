@@ -1,4 +1,4 @@
-// Districts that elect several representatives (user, 2026-12-25; custom maps). A district's reps come from its population:
+// Districts that elect several representatives (custom maps). A district's reps come from its population:
 // the nearest whole number of one rep's share of the state. Its seats are split by the D'Hondt method on the two-party
 // vote: with k reps, a party gets its j-th seat above a vote share of j / (k + 1) (one rep: above a half).
 

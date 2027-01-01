@@ -1,4 +1,4 @@
-// The visitor's saved maps, kept in this browser (no account, no server): one list for every state (user, 2026-12-25),
+// The visitor's saved maps, kept in this browser (no account, no server): one list for every state,
 // and national maps -- a House of any size, or districts of any population -- made of one saved map per state.
 import { STATE_POP, apportion } from "../shared/apportion";
 
@@ -29,8 +29,8 @@ export interface NatMap {
   saved: number;
 }
 
-/** Limits (user, 2026-12-25): districts per state, and how far a district's population may be off. */
-export const MAX_HOUSE = 4000; // seats in a national map (user, 2026-12-26: one national limit; keeps California under MAX_SEATS)
+/** Limits: districts per state, and how far a district's population may be off. */
+export const MAX_HOUSE = 4000; // seats in a national map (one national limit; keeps California under MAX_SEATS)
 export const MAX_SEATS = 500, MIN_TOL = 0.001, MAX_TOL = 0.25;
 export const CUSTOM = "custom";
 

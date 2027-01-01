@@ -1,10 +1,10 @@
-// The site build's data step (user, 2026-12-25): copies only the files visitors use from public/data into the built site,
+// The site build's data step: copies only the files visitors use from public/data into the built site,
 // compressed. .json files are stored as .json.gz and unpacked by the page (src/shared/data.ts), so it doesn't matter whether a host
 // compresses them. Random and optimized maps are stored with the precincts in order of place (a Hilbert curve; order.bin.gz
 // holds the order), which halves them. Each state gets a version, added to its files' addresses, so browsers can
 // keep files for good and still see new data at once.
 // Map tiles are cut into parts (TILE_PART), and each set of random maps gets its districts' shares in a file of their own, so
-// the maps themselves are only downloaded when one is shown (user, 2026-12-27; free hosting, faster pages).
+// the maps themselves are only downloaded when one is shown (free hosting, faster pages).
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";

@@ -1,4 +1,4 @@
-"""Border refinement of a gerrymander (2026-12-04, the user's design): precinct swaps across the borders of the districts
+"""Border refinement of a gerrymander (2026-12-04): precinct swaps across the borders of the districts
 closest to the setting's line, run by a scheduler try whenever a search chunk stalls (optimize.run_job).
 
 For each district D within 5 share points of the line, closest first; for each of its neighbors N, the most extreme
@@ -22,9 +22,9 @@ import numpy as np
 
 from pipeline.core.metrics import compactness, gerry_key, pop_share
 
-NEAR = 0.05  # districts within 5 share points of the line (user, 2026-12-04)
-MAX_STRANDED = 2  # stranded precincts carried along per added precinct (user, 2026-12-04)
-FLAT = 10  # stop once D's share has not risen over the last 10 added precincts (user, 2026-12-04)
+NEAR = 0.05  # districts within 5 share points of the line
+MAX_STRANDED = 2  # stranded precincts carried along per added precinct
+FLAT = 10  # stop once D's share has not risen over the last 10 added precincts
 
 _cache = {}
 

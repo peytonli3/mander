@@ -4,18 +4,18 @@ import { dataUrl, tryJSON } from "../shared/data";
 
 export const GROUPS = ["hisp", "black", "asian", "native", "pacific"] as const;
 export type Group = (typeof GROUPS)[number] | "white" | "minority" | "largest" | Extra;
-/** State-map views from census_extra.json (user, 2026-12-21): share of adults 65+, adults 25+ with a bachelor's degree,
+/** State-map views from census_extra.json: share of adults 65+, adults 25+ with a bachelor's degree,
  *  median household income, people per square mile (hue: urban / rural). Display only. */
 export const EXTRAS = ["age", "college", "income", "density"] as const;
 export type Extra = (typeof EXTRAS)[number];
-/** The groups the "Shown" selector offers, in its order (non-Hispanic white added, user 2026-12-10). */
-export const SELECTABLE: Group[] = ["largest"]; // (user, 2026-12-21: the one-group views and "Non-white" removed)
+/** The groups the "Shown" selector offers, in its order (non-Hispanic white added). */
+export const SELECTABLE: Group[] = ["largest"];
 export const GROUP_LABELS: Record<Group, string> = {
   white: "White (non-Hispanic)", black: "Black", hisp: "Hispanic", asian: "Asian", native: "Native American",
   pacific: "Pacific Islander", minority: "Non-white", largest: "Race/Ethnicity",
   age: "Age", college: "Education", income: "Income", density: "Population density",
 };
-/** "Largest group" view (user, 2026-12-21): each area's color mixes the groups' colors, weighted by the square of each
+/** "Largest group" view: each area's color mixes the groups' colors, weighted by the square of each
  *  group's share (the largest leads; 47-46 and 46-47 look alike), darker with the square root of the largest group's
  *  share, as the one-group views were (low shares stand apart more). The map value is the color packed as r*65536 + g*256 + b. */
 export const LARGEST_ORDER = ["white", "hisp", "black", "asian", "native", "pacific"] as const;
@@ -49,7 +49,7 @@ export function largestGroup(d: Demographics, ids: number[]): (typeof LARGEST_OR
   return best;
 }
 
-/** Hovers list a group only above this share of the voting-age population (user, 2026-12-10). */
+/** Hovers list a group only above this share of the voting-age population. */
 const HOVER_MIN = 0.05;
 
 export interface Demographics {
@@ -127,7 +127,7 @@ export function districtShares(d: Demographics, assign: ArrayLike<number>, seats
 /** Tooltip rows (two-column grid): the groups over 5% of the voting-age population here, largest first; the group
  *  the map is colored by (shown) comes first whatever its share, in bold. */
 export function demoRow(d: Demographics, ids: Iterable<number>, shown: Group | null = null): string {
-  if (!shown) return ""; // (only while the map is colored by a group; user, 2026-12-26)
+  if (!shown) return ""; // (only while the map is colored by a group)
   const list = [...ids];
   let vap = 0;
   for (const i of list) vap += d.vap[i];
@@ -148,7 +148,7 @@ export function demoRow(d: Demographics, ids: Iterable<number>, shown: Group | n
 }
 
 /** The group scale's five colors, evenly spaced along the square root of the share: a smooth curve that tells small
- *  groups apart instead of showing them all in the lightest purple (user, 2026-12-11; was linear in the share). */
+ *  groups apart instead of showing them all in the lightest purple (was linear in the share). */
 export const GROUP_COLORS = ["#f4f1fa", "#cbbfe3", "#9580c4", "#5e3f9e", "#2f1a66"];
 
 export function groupColorExpression(stateKey: string, g: Group | null = null): unknown {
@@ -176,7 +176,7 @@ function extraSums(x: ExtraData, ids: Iterable<number>): Sums {
 }
 
 /** The income bracket holding the median household (index into the 16 brackets; -1 without households). No guess
- *  within the bracket (user, 2026-12-22). */
+ *  within the bracket. */
 function medianBracket(s: Sums): number {
   if (!(s.hh > 0)) return -1;
   let cum = 0;
@@ -200,11 +200,11 @@ const INCOME_GROUPS: [string, number, number][] = [["Under $30,000", 0, 30], ["$
   ["$100,000–$199,999", 100, 200], ["$200,000 or more", 200, Infinity]];
 /** Display ranges (darkest at the top end): average adult age 35-60, bachelor's 0-100% of adults 25+, income $20k-$200k (log),
  *  density: DENSITY_STOPS. */
-export const AGE_RANGE = [40, 57], INCOME_RANGE = [20_000, 200_000]; // (age 40-57, user 2026-12-22: about the middle 90% of adults; was 35-60)
+export const AGE_RANGE = [40, 57], INCOME_RANGE = [20_000, 200_000]; // (age 40-57, about the middle 90% of adults; was 35-60)
 export const URBAN_HEX = "#653a9c", RURAL_HEX = "#447a12";
 const hexRgb = (h: string) => [1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16));
 const URBAN_RGB = hexRgb(URBAN_HEX), RURAL_RGB = hexRgb(RURAL_HEX), PALE = [0xf4, 0xf1, 0xf6];
-/** Density shades (user, 2026-12-25: suburbs, towns and cities looked alike; before, 10-30,000 on one log scale ending at
+/** Density shades (suburbs, towns and cities looked alike; before, 10-30,000 on one log scale ending at
  *  the full hue): people per square mile -> shade, straight lines on a log scale between. 0 = blank, DENSITY_FULL = the
  *  full urban or rural hue, 1 = that hue almost black. Most of the range goes to 1,000-30,000, where most people live;
  *  below 1,000 the shades are about as before. */
@@ -225,7 +225,7 @@ const logPos = (v: number, [lo, hi]: number[]) => clamp01(Math.log(v / lo) / Mat
 
 function extraColor(g: Extra, s: Sums, edges: number[]): number {
   if (g === "age") return s.adults > 0 ? ramp((s.age_sum / s.adults - AGE_RANGE[0]) / (AGE_RANGE[1] - AGE_RANGE[0])) : NaN;
-  if (g === "college") return s.ed25 > 0 ? ramp(s.bach / s.ed25 / 0.8) : NaN; // (user, 2026-12-22: 0-80% again, after a day at 0-100%)
+  if (g === "college") return s.ed25 > 0 ? ramp(s.bach / s.ed25 / 0.8) : NaN; // (0-80%)
   if (g === "income") {  // (color: the bracket's middle; the open top bracket at its lower edge, the darkest)
     const j = medianBracket(s);
     if (j < 0) return NaN;
@@ -233,7 +233,7 @@ function extraColor(g: Extra, s: Sums, edges: number[]): number {
     return ramp(logPos(1000 * mid, INCOME_RANGE));
   }
   if (!(s.pop > 0) || !(s.aland > 0)) return NaN;
-  // (user, 2026-12-22) anyone living there: at least a faint shade; the hue blends urban and rural by
+  // anyone living there: at least a faint shade; the hue blends urban and rural by
   // the share of residents in urban blocks
   const u = s.upop / s.pop, hue = [0, 1, 2].map((c) => u * URBAN_RGB[c] + (1 - u) * RURAL_RGB[c]);
   const t = densityShade(s.pop / (s.aland / SQMI));
@@ -271,7 +271,7 @@ export function extraRows(x: ExtraData, g: Extra, ids: Iterable<number>): string
   if (g === "income") {
     const j = medianBracket(s);
     if (j < 0) return "";
-    // households in the exit polls' income groups (user, 2026-12-22); the median keeps its detailed bracket
+    // households in the exit polls' income groups; the median keeps its detailed bracket
     const ks = x.income_brackets_k, share = (lo: number, hi: number) => pct(s.inc.reduce((t, h, i) => t + (ks[i] >= lo && ks[i] < hi ? h : 0), 0) / s.hh);
     return row("Median household", bracketLabel(j, ks), true) + INCOME_GROUPS.map(([a, lo, hi]) => row(a, share(lo, hi))).join("");
   }

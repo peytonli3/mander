@@ -1,5 +1,5 @@
-"""Replace a state's 2024 presidential votes with the Redistricting Data Hub's block-level 2024 results (the user's RDH
-2024 vote switch: designed 2026-12-10, started 2026-12-14).
+"""Replace a state's 2024 presidential votes with the Redistricting Data Hub's block-level 2024 results
+(in use since 2026-12-14).
 
     .venv/bin/python pipeline/sources/rdh_votes2024.py NC [--apply]          (MANDER_TRIAL=1: the trial folders)
 
@@ -79,7 +79,7 @@ def run(code, apply=False):
     if not (bak / "precincts.json").exists():
         shutil.copy2(WEB_ROOT / code / "precincts.json", bak / "precincts.json")
     p["dem"], p["rep"], p["total"] = dem.tolist(), rep.tolist(), tot.tolist()
-    # (block-group states: every unit's votes are RDH's estimates, so the page keeps its note -- user, 2026-12-24)
+    # (block-group states: every unit's votes are RDH's estimates, so the page keeps its note)
     p["estimated"] = list(range(p["n"])) if STATES[code].get("block_groups") else []
     p["votes_source"] = "Redistricting Data Hub, 2024 General Election Results Disaggregated to the 2020 Block"
     (WEB_ROOT / code / "precincts.json").write_text(json.dumps(p, separators=(",", ":")))

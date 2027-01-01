@@ -105,7 +105,7 @@ export interface HistogramMarks {
   before?: number; // Dem seats of the map before a mid-decade redraw (while it is shown)
   beforeLabel?: string; // its years, for the legend
   shown?: number; // Dem seats of the plan on the map
-  voteNote?: string; // the statewide two-party vote and the seats it would be worth, written below (no line: user, 2026-12-16)
+  voteNote?: string; // the statewide two-party vote and the seats it would be worth, written below (no line)
 }
 
 /** Bars of plan counts per Dem seat total; returns an SVG string. The marker lines (enacted plan, the plan on the

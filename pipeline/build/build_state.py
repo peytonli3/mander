@@ -279,10 +279,10 @@ def _polygonal(geom):
 EXTRA_WATER = []  # water cut out of blocks that hold both land and water (load_blocks), for owned_water
 OCEAN_WATER = []  # NHD sea/ocean features only (load_blocks): the open sea, for own_all_water states
 KEEP_RULES_WATER = []  # own_all_water states: NHD rivers, and lakes/reservoirs over 250 km², kept under the usual rules
-OWN_ALL_LAKE_M2 = 250e6  # (the user's limit, 2026-12-03: Lake Pontchartrain stays open)
+OWN_ALL_LAKE_M2 = 250e6  # (so Lake Pontchartrain stays open)
 SEA_WATER = []  # NHD sea/ocean, bay/inlet and estuary water, and any feature over OPEN_AREA and OPEN_WIDTH (load_blocks):
 # split among precincts roughly (split_by_type)
-NHD_SEA_FTYPES = [445, 312, 493]  # sea/ocean, bay/inlet, estuary (estuaries split roughly too: user, 2026-12-04)
+NHD_SEA_FTYPES = [445, 312, 493]  # sea/ocean, bay/inlet, estuary (estuaries split roughly too)
 
 
 # NHD feature types that are water (as TIGER counts it): lake/pond, reservoir, estuary (waterbodies); bay/inlet, canal,
@@ -341,7 +341,7 @@ def load_blocks(path, crs, log, state_name=None):
                 OCEAN_WATER.extend(g.geometry.values[(g.MTFCC == "H2053").values].tolist())  # ocean / sea: no shore bands
         aw = np.concatenate(aw) if aw else np.array([])
         if len(aw) and os.environ.get("MANDER_ROUGH_WATER") == "1":
-            # coarse water rules (user, 2026-12-06, for Alaska): every water body gets the fast rough split, not only
+            # coarse water rules (for Alaska): every water body gets the fast rough split, not only
             # the sea, bays and estuaries
             SEA_WATER.extend(aw.tolist())
         if len(aw):
@@ -577,7 +577,7 @@ def split_by_type(part, mainland, near, tree, spacing):
     return {i: _polygonal(shapely.make_valid(shapely.union_all(ws))) for i, ws in cells.items()}
 
 
-EXACT_SIMPLIFY_M = 5.0  # the exact split works on the water piece simplified to 5 m (user, 2026-12-04)
+EXACT_SIMPLIFY_M = 5.0  # the exact split works on the water piece simplified to 5 m
 
 
 def _exact_simplified(reg, mainland, nr, spacing):
@@ -701,7 +701,7 @@ def owned_water(land, blocks, bl, max_area, lenient, log, spacing=100.0, own_all
             # own_all_water (Louisiana's bayous): all water is divided among the precincts on its shores (each keeping
             # only pieces joined to its land), except the open sea (NHD sea/ocean), rivers, and lakes over 250 km², which
             # keep the usual rules
-            # the open sea (NHD sea/ocean) is left open with no shore bands at all (user, 2026-12-04: Louisiana's Gulf
+            # the open sea (NHD sea/ocean) is left open with no shore bands at all (Louisiana's Gulf
             # band step ran out of memory twice); rivers and big lakes keep the usual rules
             def _union_hit(geoms):
                 arr = np.array(geoms, dtype=object)
@@ -769,7 +769,7 @@ def owned_water(land, blocks, bl, max_area, lenient, log, spacing=100.0, own_all
 
     def shore_near(g, box, pad):  # the outline of g near a box (all that can be the nearest land to it)
         x0, y0, x1, y1 = shapely.bounds(box)
-        # simplified to 5 m before it is widened into a band (user, 2026-12-05: a detailed coastline's widened outline
+        # simplified to 5 m before it is widened into a band (a detailed coastline's widened outline
         # took 4-5 GB at once in Texas)
         return shapely.simplify(shapely.clip_by_rect(shapely.boundary(g), x0 - pad, y0 - pad, x1 + pad, y1 + pad),
                                 EXACT_SIMPLIFY_M)
@@ -915,7 +915,7 @@ def owned_water(land, blocks, bl, max_area, lenient, log, spacing=100.0, own_all
         # states, whose marsh precincts' whole-land buffers took over 11 GB on an 86 km² river body in Louisiana)
         big = len(near) > 50 or own_all
         kept = []
-        # no bands on the open Gulf (USGS sea/ocean water), in every state (user, 2026-12-05; Louisiana's own_all rule
+        # no bands on the open Gulf (USGS sea/ocean water), in every state (Louisiana's own_all rule
         # already skips its sea): bands only in bays, channels and inland water
         oc_here = None
         if OCEAN_WATER:
@@ -1596,7 +1596,7 @@ def drop_edges(edges, drop, water_ids, link_geom, link_kind, edge_geoms, outer):
 def drop_over_links(prec, edges, link_geom, link_kind, log):
     """Links (bridges, ferries, water lines) that pass over another precinct's land or water are left out: only links
     a district can use on its own are kept. Each end is linked instead to the first precinct the link crosses from
-    that end (user, 2026-12-06), unless they already border, so a unit never loses its only connection. Returns
+    that end, unless they already border, so a unit never loses its only connection. Returns
     (edges, link_geom, link_kind), re-indexed (the replacement links at the end)."""
     geoms = prec.geometry.values
     tree = shapely.STRtree(shapely.buffer(geoms, -1.0))
@@ -1738,7 +1738,7 @@ def connect_components(prec, edges, log, same_county=False, link_geoms=None):
                 best = (int(i), int(outside[k]), float(d))
         i, k, d = best
         # the line to the nearest populated unit may cross another precinct (it would then be dropped as passing over
-        # it, leaving the piece with no connection): link to the first precinct crossed instead (user, 2026-12-06)
+        # it, leaving the piece with no connection): link to the first precinct crossed instead
         full = prec.geometry.values
         if inner_tree is None:
             inner_tree = shapely.STRtree(shapely.buffer(full, -1.0))

@@ -2,7 +2,7 @@
 
     MANDER_TRIAL=1 .venv/bin/python pipeline/build/add_enacted_links.py AK house 5 37
 
-(user, 2026-12-24: Alaska House districts 5 and 37 are coastal communities joined over water wider than the 20 km rule.) Each is an
+(Alaska House districts 5 and 37 are coastal communities joined over water wider than the 20 km rule.) Each is an
 "enacted" link, as the build's own: an edge at the end of graph.json, its line in links.json. Run again after a rebuild.
 --min-share=0.01: only parts holding at least that share of the district's people (smaller ones are left to the start repair).
 """

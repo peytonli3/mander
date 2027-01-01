@@ -52,7 +52,7 @@ else { // the header and the page's title on a navy banner with a line drawing
   doc.before(hero);
 }
 document.querySelector("#hero, #band")!.setAttribute("style", art(["findings", "detecting", "methodology", "sources"].includes(page) ? page : "home"));
-// pointing at a link to the maps starts loading that page's code (user, 2026-12-27)
+// pointing at a link to the maps starts loading that page's code
 let mapsAhead = false;
 for (const kind of ["pointerover", "touchstart", "focusin"]) document.addEventListener(kind, (e) => {
   if (mapsAhead || import.meta.env.DEV || !(e.target as Element).closest?.('a[href*="map.html"]')) return;

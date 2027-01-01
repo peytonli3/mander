@@ -1,6 +1,6 @@
 """Finish a built state's precinct shapes in one pass, without a rebuild: cuts, then gaps, then separate pieces; borders,
-links, lines, tiles and every saved map rewritten once at the end (user, 2026-12-15: "streamline fills and splits so that no
-redundant work is done"; the checks are a step of their own, after everything: pipeline/build/check_state.py).
+links, lines, tiles and every saved map rewritten once at the end (the checks are a step of their own,
+after everything: pipeline/build/check_state.py).
 
     .venv/bin/python pipeline/build/finish_state.py FL --dir STAGE --archive STAGE/_archive --subs STAGE/_submissions [--before congress | --other ID]
 
@@ -9,17 +9,17 @@ Shapes, in this order:
  2. --before / --plan CHAMBER, --other ID (states.py OTHER_MAPS: one more U.S. House map of the decade): units the pre-redraw (or enacted) map's lines cut are split along them (add_plan.py's rules).
  3. Gaps: every hole in the state's shape is split among the units around it by equal distance. Open stay: a hole over
     OPEN_AREA and wider than OPEN_WIDTH, and a hole wider than OPEN_WIDTH that is part of a body of water passing both
-    limits (USGS NHD: the mouth of Tampa Bay, cut off by precincts that cross the bay; user, 2026-12-15).
- 4. Separate pieces (user, 2026-11-30 and 2026-12-15: no two parts of a district may hang together only through a
+    limits (USGS NHD: the mouth of Tampa Bay, cut off by precincts that cross the bay).
+ 4. Separate pieces (no two parts of a district may hang together only through a
     precinct's separate pieces): a piece without residents that borders other units goes to the one in its own enacted
     districts (a tie: the longest border); a piece with residents becomes a unit of its own (votes shared by population,
     marked estimated). A piece bordering nobody (an island) stays, and no link runs through it.
- 5. Enacted districts in pieces (user, 2026-12-16: Washoe County 7563): a district's empty blocks inside another district's
+ 5. Enacted districts in pieces (Washoe County 7563): a district's empty blocks inside another district's
     unit are normally left there; where a district is in pieces without them, the ones joining it (fewest units, then least
     area) become units of their own, without residents or votes. Saved maps keep the old unit's district there.
 Then the graph, from the final shapes: untouched pairs keep their measured borders, touched ones are measured again, borders
 first (all drawn), then links over water. Last, bridges, ferries and water links are looked for on the final shapes with the
-build's own rules (missing_links.py; user, 2026-12-15), and a unit left without any connection gets a link to the nearest unit.
+build's own rules (missing_links.py), and a unit left without any connection gets a link to the nearest unit.
 """
 from pathlib import Path
 import argparse
@@ -547,7 +547,7 @@ def rebuild_graph(S, g_cut, g_fill, pop):
             was = old_ln.get(k)
             if was is not None:
                 before = border_len(S.old[k[0]], S.old[k[1]])
-                # (2026-12-19, user: a piece cut along a line keeps a link only where it still shares a real border;
+                # (a piece cut along a line keeps a link only where it still shares a real border;
                 # water and island links (no shared border) keep theirs. Corner links had kept 0.1 m and let districts cross)
                 if after >= MIN_SHARED or k in was_water or not was or KEEP_LINKS and k not in barred and not cut & set(k):
                     border[k] = round(max(0.1, was + after - before), 1)
@@ -610,7 +610,7 @@ def rebuild_graph(S, g_cut, g_fill, pop):
                 wet.add(k)
         elif k not in link:
             link[k] = e
-    # bridges, ferries and water links, looked for on the final shapes (user, 2026-12-15): two units that touched only through
+    # bridges, ferries and water links, looked for on the final shapes: two units that touched only through
     # a piece that has gone to a neighbor no longer do, and the build had no reason to look for a bridge between them
     near_link, near_kind = {}, {}
     found, _ = find_links(S.code, geom, main_parts(S), pop, P["geoid"] + [""] * (n - n0), list(P["county"]) + [P["county"][S.root(x)] for x in range(n0, n)],

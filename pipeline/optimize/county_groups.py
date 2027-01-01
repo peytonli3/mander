@@ -1,4 +1,4 @@
-"""Maps with the fewest county splits (user, 2026-12-17: "yes, do the county grouping step").
+"""Maps with the fewest county splits, from counties put in groups.
 
     MANDER_TRIAL=1 .venv/bin/python pipeline/optimize/county_groups.py NC house --out DIR
 

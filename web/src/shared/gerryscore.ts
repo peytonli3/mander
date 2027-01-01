@@ -1,16 +1,16 @@
-// Gerrymander grade (user, 2026-12-17; trial first): points from 0 to 100, shown as a letter.
+// Gerrymander grade (trial first): points from 0 to 100, shown as a letter.
 // Seats: each district counts half as won or lost and half as its chance to win (the page's "expected" curve), so a seat that
 // barely flips doesn't move the score by a whole seat. A party's extra seats are the ones beyond the random maps' median, each
 // weighted by how rarely random maps have it, 1 - 2 x the share that do; the part that brings the party up to its share of the
-// statewide vote counts a quarter. Half the score is the 2024 result, half the average over shifts of the vote both ways (user, 2026-12-24:
-// was only against the party, which missed seats sitting just short of flipping together)
-// (the fair maps' swing curve: Student t, 4 degrees of freedom, 5 points of vote share wide). 100 = extra seats as many as the random maps' spread, 5th to 95th percentile, at least 1 seat (user, 2026-12-20; was a fifth of the seats).
+// statewide vote counts a quarter. Half the score is the 2024 result, half the average over shifts of the vote both ways
+// (was only against the party, which missed seats sitting just short of flipping together)
+// (the fair maps' swing curve: Student t, 4 degrees of freedom, 5 points of vote share wide). 100 = extra seats as many as the random maps' spread, 5th to 95th percentile, at least 1 seat (was a fifth of the seats).
 // Competitive districts: up to 10 points more when random maps rarely have as few, times how far short of the random maps' median
-// the map falls (user, 2026-12-25; was the rarity alone, which hit large chambers for small shortfalls). No bonus for many.
+// the map falls (was the rarity alone, which hit large chambers for small shortfalls). No bonus for many.
 import { COMPETITIVE_HI, COMPETITIVE_LO, winProb } from "./metrics";
 
 const STEP = 0.005, SIDE = 40, SPREAD = 0.05; // shifts: half a point of vote share apart, up to 20 points each way
-const TOWARD_VOTE = 0.25, FEW_COMPETITIVE = 10; // quarter credit toward the vote share (user, 2026-12-20; was half)
+const TOWARD_VOTE = 0.25, FEW_COMPETITIVE = 10; // quarter credit toward the vote share (was half)
 const CELLS = 20; // tables in steps of 0.05 seats
 const N = 2 * SIDE + 1;
 const W = Float64Array.from({ length: SIDE + 1 }, (_, i) => (i ? (1 + ((i * STEP) / SPREAD) ** 2 / 4) ** -2.5 : 0));
@@ -62,7 +62,7 @@ export function gerryBase(rows: Float64Array, seats: number, vote: number): Gerr
     for (let c = C - 1; c >= 0; c--) rep[o + c] = rep[o + c + 1] + (clip((2 * count[c + 1]) / M - 1) * toward(c, false)) / CELLS;
   }
   const won = Int32Array.from(maps, (m) => m.reduce((n, x) => n + (x > 0.5 ? 1 : 0), 0)).sort(), h = M >> 1;
-  // how far apart the random maps run: 5th to 95th percentile of their seats (user, 2026-12-20)
+  // how far apart the random maps run: 5th to 95th percentile of their seats
   const sp = Float64Array.from(maps, (m) => seatsAt(m, SIDE)).sort();
   const spread = sp[Math.floor(0.95 * (M - 1))] - sp[Math.floor(0.05 * (M - 1))];
   return { spread, seats, dem, rep, random: M % 2 ? won[h] : (won[h - 1] + won[h]) / 2, competitive: Int32Array.from(maps, countCompetitive).sort() };
@@ -89,7 +89,7 @@ export function gerryScore(b: GerryBase, shares: ArrayLike<number>): GerryScore 
   return { lean, competitive, points: Math.min(100, Math.abs(lean) + FEW_COMPETITIVE * short * clip(1 - (2 * few) / b.competitive.length)) };
 }
 
-// letter grades on the rounded points (user, 2026-12-17): no D, which would read as "Democratic"
+// letter grades on the rounded points: no D, which would read as "Democratic"
 const GRADES: [number, string][] = [[50, "F"], [40, "C−"], [30, "C"], [20, "C+"], [17, "B−"], [13, "B"], [10, "B+"], [7, "A−"], [4, "A"], [0, "A+"]];
 export const gerryGrade = (s: GerryScore) => GRADES.find(([from]) => Math.round(s.points) >= from)![1];
 /** The party a map favors; none for an A or A+, or when only the lack of competitive districts lowers the grade. */

@@ -1,4 +1,4 @@
-"""2020 Census block groups as a state's map units (user, 2026-12-22: Connecticut and Hawaii, whose towns / precincts are
+"""2020 Census block groups as a state's map units (Connecticut and Hawaii, whose towns / precincts are
 too coarse for their legislative chambers), in the shape the build reads from the NYT file (GEOID, votes_dem,
 votes_rep, votes_total, official_boundary).
 
@@ -33,7 +33,7 @@ def prep(ab):
     if not bgz.exists():
         try:
             urllib.request.urlretrieve(f"https://www2.census.gov/geo/tiger/TIGER2020/BG/tl_2020_{st['fips']}_bg.zip", bgz)
-        except OSError as e:  # offline (user, 2026-12-23): the 2020 blocks on file, joined by block group (blocks nest in them)
+        except OSError as e:  # offline: the 2020 blocks on file, joined by block group (blocks nest in them)
             bgz.unlink(missing_ok=True)
             print(f"{ab}: block group download failed ({e}); joining the 2020 blocks in data/raw/{ab}/blocks.zip", flush=True)
     if bgz.exists():

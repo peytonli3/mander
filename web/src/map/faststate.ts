@@ -45,7 +45,7 @@ function patchConfiguration(proto: any) {
   const update = proto.updatePaintArrays, upload = proto.upload;
   proto.updatePaintArrays = function (states: any[], positions: any, vtLayer: any, layer: any, options: any) {
     const changed = active?.[layer.sourceLayer];
-    // (a tile just in, `fresh`: every state is applied, by the same shortcuts; user, 2026-12-27: big states froze while opening)
+    // (a tile just in, `fresh`: every state is applied, by the same shortcuts; big states froze while opening)
     if (!changed && !fresh) { this._todo = "all"; return update.call(this, states, positions, vtLayer, layer, options); }
     if (!changed) { this._todo = "all"; states = present(states, positions); }
     const todo: Map<string, [number, number]> | "all" = (this._todo ??= new Map());

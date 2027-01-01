@@ -67,7 +67,7 @@ body.doc-page { margin: 0; background: #fff; }
 #doc thead th { position: sticky; top: 0; background: #f6f6f6; }
 #doc tr.first > * { border-top: 1px solid var(--line); }
 
-/* main page (user, 2026-12-25): pale band with the maps, cartoon, picture cards */
+/* main page: pale band with the maps, cartoon, picture cards */
 #site .logo { width: 17px; height: 17px; margin-right: 8px; vertical-align: -3px; }
 #band { background: var(--tint); border-bottom: 1px solid var(--tint-line); }
 #band .in { max-width: 64rem; margin: 0 auto; padding: 34px 20px 40px; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 28px 48px; align-items: center; line-height: 1.6; }
@@ -113,9 +113,9 @@ body.doc-page { margin: 0; background: #fff; }
   #doc figure[data-chart="cartoon"] { float: none; width: min(17rem, 100%); margin: 0 auto 1.2em; }
 }
 
-/* after the Redistricting Data Hub's pages (user, 2026-12-28): tinted blocks, striped tables */
+/* after the Redistricting Data Hub's pages: tinted blocks, striped tables */
 #doc h1, #doc h2, #doc h3, #doc h4, #band h1 { font-weight: 400; letter-spacing: 0; }
-/* (user, 2026-12-28: each page's top title and the name in the header in bold, section titles not) */
+/* (each page's top title and the name in the header in bold, section titles not) */
 #band h1 { font-size: 2rem; }
 #band h1, #doc h1:first-of-type { font-weight: 700; }
 #site .name { font-weight: 600; font-size: 1.1rem; }
@@ -130,10 +130,10 @@ body.doc-page { margin: 0; background: #fff; }
 #site-foot a { color: #fff; }
 #site-foot .name { text-decoration: none; }
 
-/* phones: links in black (user, 2026-12-27) */
+/* phones: links in black */
 @media (max-width: 760px) { #site a { color: var(--ink); } }
 
-/* navy banners with line drawings of real maps, on cool gray paper (user, 2026-12-29): public/art, pipeline/site/pages.py art */
+/* navy banners with line drawings of real maps, on cool gray paper: public/art, pipeline/site/pages.py art */
 :root { --night: #14233f; --paper: #e4eaf0; --line: #d5dde5; --tint: #edf1f5; --tint-line: #cfd8e1; }
 body.doc-page { background: var(--paper); }
 #doc h1, #doc h2, #doc h3, #doc h4, #band h1, #hero h1, .button, .pick button, .won b, #site .name, #site-foot .name, .card strong { font-family: var(--head) !important; }

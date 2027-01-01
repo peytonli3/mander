@@ -30,7 +30,7 @@ G = climb.G
 
 # ---------------------------------------------------------------------- push
 
-PUSH_HELP = """Seat push for gerrymanders (user, 2026-12-17): the unrestricted map pushes seats; safer and more compact maps follow from it.
+PUSH_HELP = """Seat push for gerrymanders: the unrestricted map pushes seats; safer and more compact maps follow from it.
 
     .venv/bin/python pipeline/optimize/seats.py push TX congress --target dem --out DIR
 
@@ -39,7 +39,7 @@ PUSH_HELP = """Seat push for gerrymanders (user, 2026-12-17): the unrestricted m
     stalls (--stall seconds without progress) is a weak seat given up, and the rest tried again, until all are over the
     margin. Then try to win a seat back. +10 starts from the +5 map, and so on.
  3. Each of those maps is polished and climbs the compactness levels (climb.py's steps).
-With --reach (user, 2026-12-17), In reach goes the other way from the "Any" map (--start, else the served one): first the
+With --reach, In reach goes the other way from the "Any" map (--start, else the served one): first the
 same seats, then one more at a time, each time at the highest share all of them can reach together, until the In reach
 score stops rising; the best is polished.
 The result is an optimized-format folder for `optimize.py --merge`.
@@ -74,7 +74,7 @@ def lib():
 
 
 def line(margin):
-    """The share a seat needs to count: just over 50% + the margin (user, 2026-12-28: +5..+20 count the seats past the line);
+    """The share a seat needs to count: just over 50% + the margin (+5..+20 count the seats past the line);
     In reach: where its win chance in the seat score is 99%."""
     if margin >= 0:
         return 0.5 + margin + 2e-5
@@ -124,7 +124,7 @@ class Push(Burst):
         """Push until every wanted district is over the line, or `stall` seconds bring no progress."""
         best, sb = a, self.short(a)
         last, n = time.time(), 0
-        t0, self.at_stall = time.time(), None  # (shortfall `stall` seconds in, logged to check a give-up rule, user 2026-12-18)
+        t0, self.at_stall = time.time(), None  # (shortfall `stall` seconds in, logged to check a give-up rule)
         while sb > 1e-9 and time.time() - last < stall and (step is None or DONE.value != step):
             r = self.rng.random()
             b = best.copy()
@@ -152,7 +152,7 @@ class Push(Burst):
             if self.at_stall is None and time.time() - t0 >= stall:
                 self.at_stall = min(sb, s)
                 if giveup is not None and self.at_stall > giveup:
-                    break  # (clearly hopeless, user 2026-12-18: every try that later won was under 4 points short here)
+                    break  # (clearly hopeless, every try that later won was under 4 points short here)
             if s < sb - 1e-9 and self.legal(b):
                 if s < sb * 0.99:
                     last = time.time()
@@ -228,7 +228,7 @@ def reach(pool, w, a, target, margin, stall, say, keep):
 
 
 def clean_job(x):
-    """The cleanup between pushes (user, 2026-12-28: on shape alone, hull_polish.py clean), keeping every seat won and past the margin."""
+    """The cleanup between pushes (on shape alone, hull_polish.py clean), keeping every seat won and past the margin."""
     a, target, margin, seconds, seed = x
     P = Burst(a + 1, G["ch"]["seats"], target, margin, 0.0, G.get("cap", -1), G["ch"]["pop_tolerance"], G["tidy"], G["data"], G["xy"],
               refine.rule_breaks, G["flagged"], seed)
@@ -303,7 +303,7 @@ def ladder(pool, w, a, target, margins, stall, say, keep, clean=0.0, only=None, 
         a, want = add(a, want, 0.0)
         yield 0.0, a
     for m in margins:
-        if served is not None:  # (user, 2026-12-18) upward: from the previous map or the one served, whichever holds more
+        if served is not None:  # upward: from the previous map or the one served, whichever holds more
             # seats over the line (a +5 map may hold none over +10), then one seat at a time
             starts = [(np.flatnonzero(share(b) > line(m)).tolist(), b) for b in (a, served[m])]
             want, a = max(starts, key=lambda s: len(s[0]))
@@ -333,7 +333,7 @@ def push_main():
     ap.add_argument("--target", choices=("dem", "rep"), required=True)
     ap.add_argument("--stall", type=float, default=30)
     ap.add_argument("--clean", type=float, default=60, help="seconds of cleanup after every seat found, at most (0: none)")
-    ap.add_argument("--up", action="store_true", help="each margin upward from the previous map or the served one (user, 2026-12-18)")
+    ap.add_argument("--up", action="store_true", help="each margin upward from the previous map or the served one")
     ap.add_argument("--no-any", action="store_true", help="continue from --start with the margins only (no Any step)")
     ap.add_argument("--polish-only", nargs="+", type=Path, help="polish and climb these maps (.npy, districts from 1), one per --margins entry")
     ap.add_argument("--only", type=float, help="(tests) one margin, from --start: push for more seats only")
@@ -351,7 +351,7 @@ def push_main():
     plans = G["meta"]["plans"]
     pick = {e["margin"]: i for i, e in reversed(list(enumerate(plans))) if e["kind"] == "gerrymander" and e["target"] == x.target
             and bool(e.get("county")) == x.county and not e.get("rank") and not e.get("pp_floor")}
-    if x.county:  # (user, 2026-12-18) county maps: every move within the setting's split limit
+    if x.county:  # county maps: every move within the setting's split limit
         G["cap"] = G["meta"]["county_split_cap"]
     a0 = np.ascontiguousarray(G["B"][pick[0.0]].astype(np.int32) - 1)
     if x.start:
@@ -386,16 +386,16 @@ def push_main():
 
 # ----------------------------------------------------------------------- add
 
-ADD_HELP = """One more seat over even for +5..+20 (user, 2026-12-28): the seats past the line stay, their spare votes win another.
+ADD_HELP = """One more seat over even for +5..+20: the seats past the line stay, their spare votes win another.
 
     pipeline/limited.sh .venv/bin/python pipeline/optimize/seats.py add IA congress dem:0.05:0 --out DIR
 
 For each setting (party:margin:counties 0/1), without a compactness level: from the party's served maps of any margin, hold as many
 districts past the setting's line as the served map has and push one more district over 50%, again and again until a round fails. No
-more seats past the line are looked for (user). A fourth part 1..3 (party:margin:counties:level) is a compactness level (user,
-2026-12-28): the start maps are the ones served at that level, the levels beside it and without one, and the push holds the level
+more seats past the line are looked for. A fourth part 1..3 (party:margin:counties:level) is a compactness level
+(since 2026-12-28): the start maps are the ones served at that level, the levels beside it and without one, and the push holds the level
 too (a point under it counts like a point of votes). A round is one try per worker (seats.py push's push), over the start maps in turn.
-Every map that wins its seat is cleaned up on shape alone before the search goes on from it (user, 2026-12-28; hull_polish.py clean).
+Every map that wins its seat is cleaned up on shape alone before the search goes on from it (hull_polish.py clean).
 The maps that gained are polished and climb the compactness levels (climb.py), and all of them are written as an
 optimized-format folder for `optimize.py --merge`.
 """
@@ -431,7 +431,7 @@ def add_job(x):
 
 
 def clean_seat(x):
-    """A map that won its seat, cleaned up on shape alone with every seat kept (user, 2026-12-28)."""
+    """A map that won its seat, cleaned up on shape alone with every seat kept."""
     b, target, margin, cap, seconds, seed, level = x
     P = Burst(b, G["ch"]["seats"], target, margin, level, cap, G["ch"]["pop_tolerance"], G["tidy"], G["data"], G["xy"],
               refine.rule_breaks, G["flagged"], seed)
@@ -557,7 +557,7 @@ def add_main():
 
 # ---------------------------------------------------------------------- past
 
-PAST_HELP = """One more seat past the margin at +5..+20 (user, 2026-12-28), from the party's most even maps, with the cleanup built in.
+PAST_HELP = """One more seat past the margin at +5..+20, from the party's most even maps, with the cleanup built in.
 
     pipeline/limited.sh .venv/bin/python pipeline/optimize/seats.py past PA --out DIR [--party rep] [--margins 0.05,0.1] [--starts FOLDER ...]
 
@@ -647,7 +647,7 @@ def past_main():
 
 # -------------------------------------------------------------------- levels
 
-LEVELS_HELP = """Seats at the compactness levels (user, 2026-12-28): each +5..+20 setting from its lowest level up.
+LEVELS_HELP = """Seats at the compactness levels: each +5..+20 setting from its lowest level up.
 
     pipeline/limited.sh .venv/bin/python pipeline/optimize/seats.py levels KS congress --out DIR [--only dem:0.05:0 ...]
 

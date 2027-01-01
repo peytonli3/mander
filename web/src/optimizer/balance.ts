@@ -1,4 +1,4 @@
-// Evening out a drawing's population (user, 2026-12-25), before the polisher's searches (optimize.worker.ts).
+// Evening out a drawing's population, before the polisher's searches (optimize.worker.ts).
 //
 // fillEmpty: districts with no precincts get land: undrawn areas, and the districts with the most people to spare, are
 //   split with random spanning trees (as ReCom does) into parts of equal population. An empty drawing becomes a random map.
@@ -39,7 +39,7 @@ const safest = (share: (d: number) => number, m: Int32Array, wins: number): Int3
 };
 
 /** Seats to keep while evening out: at least `wins` where `own` votes pass `thr` of own + other. `aim`: the party's share of each
- *  district as drawn, where it leads (0: it doesn't), whose safety is given up last (user, 2026-12-29: a district at D+9.5 with
+ *  district as drawn, where it leads (0: it doesn't), whose safety is given up last (a district at D+9.5 with
  *  the margin at +10 was not protected at all). */
 export interface Keep { own: Float64Array; other: Float64Array; thr: number; wins: number; aim: Float64Array }
 
@@ -172,7 +172,7 @@ export function evenOut(U: Units, from: Int32Array, seats: number, tol: number, 
     a[u] = to;
   };
   const wins = () => { let w = 0; for (let d = 1; d <= seats; d++) if (W[d] + L[d] > 0) w += seatsPast(W[d] / (W[d] + L[d]), mem[d], keep!.thr); return w; };
-  // how far off: what all the districts are past the limit, together (user, 2026-12-26; was the worst district alone, which one
+  // how far off: what all the districts are past the limit, together (was the worst district alone, which one
   // precinct too large for any district keeps where it is, so no better map was ever kept). 0: every district within it
   const dev = () => { let w = 0; for (let d = 1; d <= seats; d++) w += Math.max(0, Math.abs(P[d] / ideal - 1) - tol - 1e-12); return w; };
   let best = Int32Array.from(a), bestDev = dev();

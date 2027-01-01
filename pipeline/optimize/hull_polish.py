@@ -1,4 +1,4 @@
-"""A stronger polish for gerrymanders (2026-12-16, user: "it should try harder to increase compactness").
+"""A stronger polish for gerrymanders, aimed at compactness.
 
 The gaps between a district and its convex hull (a rubber band around it) show where its bays and arms are, however wide.
 The hull is only used to choose what to try; it isn't part of the ranking. Over and over:
@@ -181,7 +181,7 @@ class Polish:
     def anneal(self, a, active, steps, T0, T1, pen=1.0):
         self.seed += 1
         lib().set_zero(self.tidy.get("pp_zero", 0.0))
-        # even population (user, 2026-12-30), as in tidy_terms; the most compact maps and seats given up: shape alone
+        # even population, as in tidy_terms; the most compact maps and seats given up: shape alone
         lib().set_pop(0.0 if self.free or (not self.target and self.score is None) else self.tidy.get("pop", 0.0) / self.k, self.tol)
         lib().set_line(0.5 + min(self.margin, 0.0) if self.target else 0.5)  # (In reach: safety from its own line)
         if self.target and self.margin != 0:  # metrics.line_safety, written per district (the cushion is averaged over its seats)
@@ -200,7 +200,7 @@ class Polish:
         return a
 
     def seat_term(self):
-        """(weight, center, span) of the ranking's seat term for the repair (2026-12-19, user: safer seats count as in the
+        """(weight, center, span) of the ranking's seat term for the repair (safer seats count as in the
         ranking): Any (span 0): margin / (margin + 10 points), averaged over won seats, at the ranking's weight; other
         margins: win chances on the seat score's curve (In reach its main term); none once a climb gives seats up."""
         if not self.target or self.free:
@@ -238,7 +238,7 @@ class Polish:
             self.kept += 1
             self.kept_by[kind] = self.kept_by.get(kind, 0) + 1
             return True
-        # (user, 2026-12-18: the site's ranking decides, safer seats against compactness at its exchange rate; until then a
+        # (the site's ranking decides, safer seats against compactness at its exchange rate; until then a
         # polish also required more compactness and never made a seat safer at any cost to it)
         if kb is None or kb <= self.cur or self.rules(b + 1) > self.base_rules:
             return False
@@ -330,7 +330,7 @@ class Polish:
                         for S in self.parts(half.tolist()):
                             for w in {int(a[v]) for u in S for v in self.land[u]} - {d}:
                                 sets[(w, frozenset(S))] = "arm"
-        # tips (user, 2026-12-16): the counties (the district's part of them) at the hull's corners, i.e. at the ends of arms
+        # tips: the counties (the district's part of them) at the hull's corners, i.e. at the ends of arms
         for c in set(self.county[mine[H.vertices]].tolist()):
             part = mine[self.county[mine] == c]
             if self.pop[part].sum() <= self.pop[mine].sum() / 2:
@@ -408,7 +408,7 @@ class Polish:
     KICKS = (1e-3, 3e-3, 1e-2)  # starting temperatures of the shake-ups, in turn
 
     def clean(self, seconds, kicks=3):
-        """Clean the map up on shape alone (user, 2026-12-28: part of every seat search): every seat won and every one past the
+        """Clean the map up on shape alone (part of every seat search): every seat won and every one past the
         margin is kept, and safer seats count for nothing. A round is every bay, arm and county tip tried, then a whole-map
         reshuffle; DRY rounds in a row without any gain, and the best map is shaken up and cleaned again, until `kicks` shake-ups
         in a row gave nothing better or `seconds` are over. The stage and the key are the full formula's again afterwards."""

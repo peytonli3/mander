@@ -211,7 +211,7 @@ def expected_count(t, margin):
 
 def reach_count(t, margin):
     """Seat score (every setting but "Any"), as in the Rust objective: 0.95 x expected seats past the setting's line + 0.05 x
-    districts won today. One formula for In reach and +5..+20 (user, 2026-12-24; In reach was 0.9 / 0.075 win chances today /
+    districts won today. One formula for In reach and +5..+20 (In reach was 0.9 / 0.075 win chances today /
     0.025); In reach keeps the wider 2-point curve (an uncertain better year)."""
     t = np.asarray(t, dtype=float)
     chances = _win_chances(t, 0.5 + margin, REACH_SPREAD) if margin < 0 else _win_chances(t, 0.5 + margin)
@@ -219,7 +219,7 @@ def reach_count(t, margin):
 
 
 def first_level(t, margin):
-    """First ranking level: "Any" (margin 0): seats won; +5..+20: seats won by more than the margin (user, 2026-12-28); In
+    """First ranking level: "Any" (margin 0): seats won; +5..+20: seats won by more than the margin; In
     reach: the seat score (reach_count; no levels there -- the seat score plus the tie-breakers, see gerry_key)."""
     if margin < 0:
         return reach_count(t, margin)
@@ -240,7 +240,7 @@ def hard_wins(share, target, margin):
 
 
 def second_level(t, margin):
-    """Second ranking level of a gerrymander: total seats actually won ("Any": the same as the first; +5..+20: user,
+    """Second ranking level of a gerrymander: total seats actually won ("Any": the same as the first; +5..+20: since
     2026-12-28). None for In reach: seats won would beat a better expected count (as in the Rust objective)."""
     if margin < 0:
         return 0
@@ -328,7 +328,7 @@ def absolute_tidy(tw, max_pp, zero=None):
     out["pp_cap"] = tw.get("pp_cap_fraction", 0.0) * max_pp
     worth = out.pop("pp_worth", None)
     if worth and zero is not None and max_pp > zero:
-        # the same worth in every state (user, 2026-12-17): compactness counts on the site's scale, from 0% (`zero`, the
+        # the same worth in every state: compactness counts on the site's scale, from 0% (`zero`, the
         # least compact 5% of random maps) to 100% (max_pp), and going from 0% to 100% is worth `worth`; diminishing returns
         # as before, with the bar at pp_cap_fraction of that scale. The weight is written so that m (1 - e^(-c/m)) of the
         # raw score, which the Rust search and the page use, gives exactly that above 0%.
@@ -358,7 +358,7 @@ def pop_share(P, tol):
 
 def tidy_terms(pp, tidy, crossings, k, off):
     """The tie-breaker terms every setting shares: compactness with smoothly diminishing returns, m (1 - e^(-c/m)) with
-    m = the bar "pp_cap" (as in Rust), detached pieces ("water", capped), and even population ("pop", user, 2026-12-30): pop x (1 - off), off = pop_off.
+    m = the bar "pp_cap" (as in Rust), detached pieces ("water", capped), and even population ("pop"): pop x (1 - off), off = pop_off.
     pp: Polsby-Popper per district."""
     c = compactness(pp)
     cap = tidy.get("pp_cap", 0.0)
@@ -372,18 +372,18 @@ SAFETY_HALF = 0.05  # share over 50% (a 10-point win) at which a won seat has ha
 
 
 def seat_safety(t):
-    """A won seat's safety: margin / (margin + 10 points) (user, 2026-12-21). A tie is worth 0, a 10-point win 1/2, a 20-point
+    """A won seat's safety: margin / (margin + 10 points). A tie is worth 0, a 10-point win 1/2, a 20-point
     win 2/3; the first points on a weak seat always count the most. (Was the square root of the margin, then the chance to
     hold after a statewide swing, which valued every point up to about 8 the same and left seats at a tie.)"""
     m = np.maximum(np.asarray(t, dtype=float) - 0.5, 0.0)
     return m / (m + SAFETY_HALF)
 
 
-CUSHION = 0.25  # line_safety: the cushion's weight against the first part's (0.4 against 1.6 on the site; user, 2026-12-24)
+CUSHION = 0.25  # line_safety: the cushion's weight against the first part's (0.4 against 1.6 on the site)
 
 
 def safety_parts(t, margin):
-    """(safety between a tie and the setting's line, cushion past the higher of the two), user, 2026-12-24, one rule for every
+    """(safety between a tie and the setting's line, cushion past the higher of the two), one rule for every
     setting but "Any". Each seat's margin counts from the lower of the two (+5..+20: a tie; In reach: its line, a 10-point loss)
     as seat_safety does. The first part stops at the higher one and is averaged over all districts, so one more win never lowers
     it; the cushion is what the seats past the higher one have beyond it, averaged over those seats."""
@@ -408,7 +408,7 @@ def search_score(share, target, margin, value):
 
 def gerry_key(share, target, margin, pp, tidy, crossings=0, *, off):
     """Ranking key for a gerrymander: (seats won by more than `margin`, total seats won, tidy value, safety), compared in
-    that order; In reach has one level, the seat score plus the tidy value. (user, 2026-12-28: +5..+20 were one sum too, and an
+    that order; In reach has one level, the seat score plus the tidy value. (+5..+20 were one sum too, and an
     extra seat past the line or won at all could lose to compactness. The searches still climb that sum, search_score,
     whose soft line tells them when a seat is close.)
 
@@ -422,7 +422,7 @@ def gerry_key(share, target, margin, pp, tidy, crossings=0, *, off):
     safety = float(per_seat.mean()) if any_won.any() else 0.0  # returned for reference (e.g. "safer" alternatives)
     if margin != 0:
         safety = line_safety(t, margin)
-    # tie-breaker: safety averaged over won seats (user, 2026-12-21; was summed, so in big states it outweighed
+    # tie-breaker: safety averaged over won seats (was summed, so in big states it outweighed
     # compactness, which counts once per map); every other setting: line_safety
     value = tidy["safety"] * safety
     value += tidy_terms(pp, tidy, crossings, len(share), off)

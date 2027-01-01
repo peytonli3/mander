@@ -9,7 +9,7 @@ has one (TX, UT, TN, CA); from the district shapes otherwise (AL, LA, OH -- Ohio
 each 2020 Census block goes to the district holding its interior point (its representative point).
 
 plan: A downloaded congressional plan as a block file like the Census Bureau's ("GEOID,CDFP" per 2020 block), for the 2020s
-maps (user, 2026-12-23: every map used in the 2020s, and prominent maps never used).
+maps (every map used in the 2020s, and prominent maps never used).
 
     .venv/bin/python pipeline/sources/block_files.py plan ST ZIP OUT [--member NAME] [--block-col COL --district-col COL]
 

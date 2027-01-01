@@ -4,7 +4,7 @@ centroids: A point inside each unit (its representative point), for the circle d
 
     .venv/bin/python pipeline/build/unit_files.py centroids <state folder> [...]      -> <folder>/centroids.json: [[lon, lat], ...]
 
-blockpops: Each 2020 Census block's population, for importing block assignment files on the site (user, 2026-12-26).
+blockpops: Each 2020 Census block's population, for importing block assignment files on the site.
 
 blockpop.bin.gz: one little-endian uint16 per line of blocks.csv.gz, in its order.
     .venv/bin/python pipeline/build/unit_files.py blockpops [ST ...]   (default: every state with blocks.csv.gz)

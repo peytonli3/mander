@@ -1,4 +1,4 @@
-"""The 50th percentile random map of each state's U.S. House ensemble, for the national view (user, 2026-12-15).
+"""The 50th percentile random map of each state's U.S. House ensemble, for the national view.
 
     .venv/bin/python pipeline/ensembles/representative.py [<state folder> ...]     (default: every live state)
 

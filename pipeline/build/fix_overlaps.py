@@ -1,4 +1,4 @@
-"""Overlapping precincts, fixed in place (user, 2026-12-19: "as targeted as possible, without redoing everything").
+"""Overlapping precincts, fixed in place, without rebuilding the state.
 
     MANDER_TRIAL=1 .venv/bin/python pipeline/build/fix_overlaps.py CA [--dry]
 

@@ -19,14 +19,14 @@ export interface FocusPrecincts {
   scale?: { dem: ArrayLike<number>; rep: ArrayLike<number> };
 }
 
-/** Every precinct of the state as a circle (user, 2026-12-25: the precinct view), as the county circles: its area the votes the
+/** Every precinct of the state as a circle (the precinct view), as the county circles: its area the votes the
  *  winner won it by, its color the winner's. The circles together cover DOT_COVER of the state's area at the zoom where the state fills DOT_FIT_PX2 square
  *  pixels; zooming in, they grow by half as many steps as the map, so crowded city precincts come apart. */
 const DOT_COVER = 0.3, DOT_FIT_PX2 = 350_000;
 
 export interface CountyPart { name: string; dem: number; rep: number; total: number; county: string; ids: number[] }
 
-/** What the circles show (user, 2026-12-22: the view shown, not always the votes): net votes; the swing, as arrows
+/** What the circles show (the view shown, not always the votes): net votes; the swing, as arrows
  *  (New York Times style: leaning right and red toward Republicans, left and blue toward Democrats, length the shift
  *  in margin); or a population view, circles sized by a weight (adults) in a color from the part's precincts. */
 export type FocusSpec =
@@ -37,7 +37,7 @@ export type FocusSpec =
   | { kind: "size"; weight: ArrayLike<number>; color: (ids: number[]) => string };
 
 const ARROW_ANGLE = Math.PI / 4; // (45 degrees up from flat)
-// (user, 2026-12-22) one scale everywhere, every state and pair of elections, on screen at any zoom: ARROW_PX_PER_PT px
+// one scale everywhere, every state and pair of elections, on screen at any zoom: ARROW_PX_PER_PT px
 // per point of shift. From ARROW_FULL_PX up the arrow has its full shaft width and head and only the shaft grows; a
 // shorter arrow is the full one scaled down whole.
 const ARROW_PX_PER_PT = 4, ARROW_FULL_PX = 20, ARROW_SHAFT_PX = 2, ARROW_HEAD_PX = 9, ARROW_HEAD_W = 1.15;
@@ -92,7 +92,7 @@ export class DistrictFocus {
     const edgeLine = (id: string, state: string, color: string, width: unknown) => this.map.addLayer({
       id, type: "line", source: this.src, "source-layer": "edges", layout: { "line-join": "round", "line-cap": "round" },
       paint: { "line-color": color, "line-width": width as never, "line-opacity": ["case", st(state), 1, 0] as never } });
-    // every precinct line, light and thin (the precinct circles; user, 2026-12-25): on with a plain opacity value
+    // every precinct line, light and thin (the precinct circles): on with a plain opacity value
     this.map.addLayer({ id: "focus-plines", type: "line", source: this.src, "source-layer": "edges", layout: { "line-join": "round", "line-cap": "round" },
       paint: { "line-color": "#d2d2d2", "line-width": 0.5, "line-opacity": 0, "line-opacity-transition": { duration: 30, delay: 0 } } });
     // county lines a little bolder than precinct lines; the district border as bold as the usual district lines; the

@@ -174,8 +174,8 @@ _JOB = None
 _GEN = None
 
 
-TRY_FACTOR = 2  # attempts per plan wanted (user, 2026-12-05: 32 + 16 attempts for 16 + 8 plans)
-GEN_LIMIT_S = 120.0  # one plan's generation and repair: dropped past this (user, 2026-12-05)
+TRY_FACTOR = 2  # attempts per plan wanted (32 + 16 attempts for 16 + 8 plans)
+GEN_LIMIT_S = 120.0  # one plan's generation and repair: dropped past this
 
 
 def _generate_to_pipe(task, conn):

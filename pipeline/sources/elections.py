@@ -300,7 +300,7 @@ def vest_pres2020(code):
 
 def rdh_pres2020(code):
     """2020 presidential results from the Redistricting Data Hub (used with permission; RDH for every state's 2020
-    results, user 2026-12-10): "<State> 2020 General Election Results Disaggregated to the 2020 Block" -- VEST's
+    results): "<State> 2020 General Election Results Disaggregated to the 2020 Block" -- VEST's
     certified-total precinct results, split by RDH over each precinct's 2020 blocks by voting-age population minus
     prison population (their README). Saved by pipeline/sources/rdh.py results 2020 as
     data/raw/<STATE>/rdh/<st>_2020_gen_2020_blocks.zip. Blocks join the map's precincts by GEOID20 (each block's
@@ -330,11 +330,11 @@ def rdh_pres2020(code):
 
 
 def rdh2026(code, office):
-    """2026 U.S. Senate (office "USS") or governor ("GOV") results from the Redistricting Data Hub (user, 2026-12-18):
+    """2026 U.S. Senate (office "USS") or governor ("GOV") results from the Redistricting Data Hub:
     "<State> 2026 General Election Results Disaggregated to the 2020 Block", saved as
     data/raw/<STATE>/rdh/<st>_2026_gen_2020_blocks.zip. The Democrat against the Republican; where no Democrat ran, the
     independent with the most votes in the Democrat's place (dem_party "I"). Where an independent beat the Democrat (Montana's
-    Senate race; user, 2026-12-25), the same, and the Democrat is the race's third candidate ("third"). Candidate names from the file's README."""
+    Senate race), the same, and the Democrat is the race's third candidate ("third"). Candidate names from the file's README."""
     import re
     import zipfile
     f = ROOT / "data/raw" / code / "rdh" / f"{code.lower()}_2026_gen_2020_blocks.zip"

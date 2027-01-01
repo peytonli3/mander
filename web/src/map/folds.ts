@@ -1,5 +1,5 @@
-// Collapsible sections of the panel (user, 2026-12-29). A section's heading opens and closes it. Each page load starts from the defaults
-// (`shut` in map.html): remembering them made sections look closed by default (user, 2026-12-29).
+// Collapsible sections of the panel. A section's heading opens and closes it. Each page load starts from the defaults
+// (`shut` in map.html): remembering them made sections look closed by default.
 
 function setFold(el: HTMLElement, open: boolean) {
   el.classList.toggle("shut", !open);

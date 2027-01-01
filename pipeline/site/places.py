@@ -1,4 +1,4 @@
-"""Cities, towns and ZIP codes for the map's search box (user, 2026-12-29):
+"""Cities, towns and ZIP codes for the map's search box:
 
     .venv/bin/python pipeline/site/places.py [ST ...]
 

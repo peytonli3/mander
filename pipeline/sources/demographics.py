@@ -1,5 +1,5 @@
 """Voting-age population by race and Hispanic origin per precinct, from the Census 2020 redistricting file
-(P.L. 94-171, table P4: population 18 and over), for display only -- never used by the optimizer (user, 2026-12-10).
+(P.L. 94-171, table P4: population 18 and over), for display only -- never used by the optimizer.
 
     .venv/bin/python pipeline/sources/demographics.py NC        # needs data/raw/NC/pl94171.zip
 

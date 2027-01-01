@@ -1,4 +1,4 @@
-// Fair maps' own scores, ported from pipeline/optimize/optimize.py (user, 2026-12-22: the Draw tab's Evaluate popup). Each
+// Fair maps' own scores, ported from pipeline/optimize/optimize.py (the Draw tab's Evaluate popup). Each
 // takes the districts' Democratic two-party shares (index 0..k-1, 2024 votes). Must match the pipeline: checked
 // against fair_value on the served maps (GA, NC).
 import { EXPECTED_SPREAD, capped, type TidyWeights } from "./metrics";

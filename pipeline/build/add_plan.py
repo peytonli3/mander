@@ -1,5 +1,5 @@
-"""Cutting units along an enacted plan's lines (a plan added to a built state without rebuilding it: the user's choice,
-2026-12-03). Used by finish_state.py, which does everything else (links, lines, saved maps) once, after the cuts:
+"""Cutting units along an enacted plan's lines (a plan added to a built state without rebuilding it,
+since 2026-12-03). Used by finish_state.py, which does everything else (links, lines, saved maps) once, after the cuts:
 
     finish_state.py UT --plan house --dir ...        (the chamber's block file from states.py)
     finish_state.py UT --before congress --dir ...   (the map before the state's mid-decade redraw, states.py BEFORE_REDRAW:
@@ -54,7 +54,7 @@ def shared(a, b):
 
 def piece_names(names, parents):
     """Names extended for new pieces: the parent's town name (without any "(part ...)") and "(part k)", k counting
-    every piece of that town so far (user, 2026-12-14: pieces had no names, so hovers showed another unit's name)."""
+    every piece of that town so far (pieces had no names, so hovers showed another unit's name)."""
     import re
     names = list(names)
     base = lambda s: re.sub(r" \(part [^)]*\)$", "", s)  # noqa: E731
@@ -104,7 +104,7 @@ def _overlap(a, b):
 
 def settle_parts(geom, parent_of, new_units, n, district, bl, pts):
     from pipeline.build.build_state import SNAP_TOL
-    """Every leftover part of a cut unit goes to the district it lies in (user, 2026-12-14: cutting pieces out of a
+    """Every leftover part of a cut unit goes to the district it lies in (cutting pieces out of a
     unit left slivers where block and unit shapes don't quite meet, and empty areas across a line, scattered through
     the other district). Each connected part of a cut unit or its pieces holding residents' block points stays with
     the unit's part (parent or piece) of those residents' district, so no resident changes unit; a part without

@@ -103,7 +103,7 @@ export function withReps(r: PlanResult, total: number): PlanResult {
 }
 
 /** An exact tie in a two-party share, floating-point dust aside (one vote is over 1e-7 in any district). It counts for neither
- *  party on the page (user, 2026-12-24); the scores always gave it to neither. */
+ *  party on the page; the scores always gave it to neither. */
 export const isTied = (share: number) => Math.abs(share - 0.5) < 1e-9;
 
 export function evaluatePlan(ctx: PlanContext, assign: ArrayLike<number>, seats: number, shares: Float64Array): PlanResult {
@@ -214,7 +214,7 @@ export function lowQuarterMean(pp: ArrayLike<number>, seats: number): number {
 }
 
 export interface TidyWeights { safety: number; pp_mean: number; water: number; water_cap: number; water_cap_min: number; pp_cap?: number; pp_zero?: number; pp_cap_fraction?: number;
-  /** even population (user, 2026-12-30): weight, and the chamber's limit (pop_tol, set by the page) */
+  /** even population: weight, and the chamber's limit (pop_tol, set by the page) */
   pop?: number; pop_tol?: number }
 export const DEFAULT_TIDY: TidyWeights = { safety: 0.4, pp_mean: 0.25, water: 0.25, water_cap: 2, water_cap_min: 30 };
 
@@ -263,7 +263,7 @@ export const EXPECTED_SPREAD = 0.002; // seat curve width: 0.2 points of two-par
 /** In reach (margin < 0) keeps a wider 2-point curve (pipeline/core/metrics.py REACH_SPREAD). */
 export const REACH_SPREAD = 0.02;
 /** A district's chance to win at the shown swing ("expected" seats, the gerrymander grade): the same 2-point curve
- *  (user, 2026-12-17). */
+ *. */
 export const WIN_PROB_SPREAD = REACH_SPREAD;
 export function winProb(demShare: number): number {
   return normCdf((demShare - 0.5) / WIN_PROB_SPREAD);
@@ -276,7 +276,7 @@ export function winChance(t: number, margin: number): number {
 }
 
 /** A district's share of the seat score (as metrics.reach_count): 95% its win chance at the setting's line + 5% if
- *  won today (one formula for In reach and +5..+20: user, 2026-12-24; In reach on the wider 2-point curve). */
+ *  won today (one formula for In reach and +5..+20; In reach on the wider 2-point curve). */
 export function seatValue(t: number, margin: number): number {
   return 0.95 * winChance(t, margin) + (t > 0.5 ? 0.05 : 0);
 }
@@ -319,7 +319,7 @@ export function evenness(pop: ArrayLike<number>, ideal: number, tol: number, sea
 }
 
 /** Ranking key of a gerrymander, as in pipeline/core/metrics.py gerry_key: seats won by more than `margin`, then all
- *  seats won (user, 2026-12-28; In reach: one sum instead), then the tie-breaker value (safety of won seats, least-compact and mean Polsby-Popper, water crossings). 2024 result. */
+ *  seats won (In reach: one sum instead), then the tie-breaker value (safety of won seats, least-compact and mean Polsby-Popper, water crossings). 2024 result. */
 export function gerryKey(ctx: PlanContext, assign: ArrayLike<number>, seats: number, target: "dem" | "rep",
   margin: number, w: TidyWeights = DEFAULT_TIDY, mem?: ArrayLike<number>): GerryKey { // (mem: reps per district; none: one each)
   const r = evaluatePlan(ctx, assign, seats, makeShares0(ctx));
@@ -341,13 +341,13 @@ export function gerryKey(ctx: PlanContext, assign: ArrayLike<number>, seats: num
     winsAny += t > 0.5 && margin >= 0 ? 1 : 0;
     }
   }
-  // every setting but "Any" (user, 2026-12-24): metrics.line_safety
+  // every setting but "Any": metrics.line_safety
   const [between, cushion] = safetyParts(ts, margin);
   const safety = margin !== 0 ? between + CUSHION * cushion : nAny ? safe / nAny : 0;
   const ppMean = lowQuarterMean(r.pp, seats);
   const crossings = waterCrossings(ctx, assign);
   const cap = Math.max(1, Math.round(w.water_cap * seats), w.water_cap_min);
-  // safety averaged over won seats (user, 2026-12-21)
+  // safety averaged over won seats
   let value = w.safety * safety + w.pp_mean * capped(ppMean, w) +
     w.water * (1 - Math.min(crossings, cap) / cap);
   const one = mem ? (r.ideal * seats) / Array.from(mem).reduce((a, b) => a + b, 0) : r.ideal;

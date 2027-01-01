@@ -93,8 +93,8 @@ export const OPT_KINDS: [OptKind | "gerry_rep" | "gerry_dem", string][] = [
   ["symmetric", "Symmetric"],
   ["competitive", "Highly competitive"], // (the Average random map was dropped, 2026-12-12)
   ["compact", "Most compact"], // (the county toggle picks the county-following version)
-  ["fewest_splits", "Fewest county splits"], // (user, 2026-12-18: its own map; it sets the county-split limit)
-  ["minority", "Proportional racial representation"], // (user, 2026-12-21; every state since 2026-12-24)
+  ["fewest_splits", "Fewest county splits"], // (its own map; it sets the county-split limit)
+  ["minority", "Proportional racial representation"], // (every state since 2026-12-24)
 ];
 
 const cache = new Map<string, Promise<Optimized | null>>();
@@ -117,7 +117,7 @@ async function fetchOptimized(code: string, chamber: string): Promise<Optimized 
 }
 
 const loadingPlans = new WeakMap<Optimized, Promise<void>>();
-/** Loads the maps themselves (user, 2026-12-27: only when one is shown or compared with). */
+/** Loads the maps themselves (only when one is shown or compared with). */
 export function loadOptPlans(o: Optimized, code: string): Promise<void> {
   if (o.plans) return Promise.resolve();
   if (!loadingPlans.has(o)) {

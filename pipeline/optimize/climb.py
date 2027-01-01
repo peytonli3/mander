@@ -1,11 +1,11 @@
-"""Polish every map a chamber serves with hull_polish.py, and climb the compactness levels (user, 2026-12-16).
+"""Polish every map a chamber serves with hull_polish.py, and climb the compactness levels.
 
     .venv/bin/python pipeline/optimize/climb.py FL congress --seconds 60 --out DIR [--only compact|gerry|fair]
 
-Every distinct map served (not the alternatives) is polished until it stalls, at most --seconds (user, 2026-12-18: 150, so a round of polish and bursts takes at most
+Every distinct map served (not the alternatives) is polished until it stalls, at most --seconds (150, so a round of polish and bursts takes at most
 5 minutes; 60 s cut big states off while still improving, no limit at all was too long), then gerrymanders and
 compact maps get redraws and bursts (burst_polish.py, at most --seconds more). A gerrymander without a compactness level
-(user, 2026-12-17: the unrestricted map leads, the more compact ones follow from it; the others are only polished) that
+(the unrestricted map leads, the more compact ones follow from it; the others are only polished) that
 stalls under the top compactness level gives up the seat that frees the most compactness and is polished again, and so on
 until it reaches the top level; the map before each give-up is kept too. All of them are written as an optimized-format
 folder for `optimize.py --merge`, which picks the best map per setting as always: a map with fewer seats is only shown
@@ -95,12 +95,12 @@ def one(job):
     c0, out, path = P.compact(P.a), [], []
     top = max(meta["pp_floor_levels"]["county" if county else "off"]) if gerry else 0
     won = lambda: int((P.t > 0.5 + P.margin).sum())  # noqa: E731
-    if gerry and not G.get("quick"):  # (user, 2026-12-28: shape alone first, then the site's formula)
+    if gerry and not G.get("quick"):  # (shape alone first, then the site's formula)
         out.append(P.clean(seconds).astype(np.uint8))
         path.append(f"cleaned {P.compact(P.a):.4f}")
     while True:
         P.run(seconds, until_stall=True)
-        if G.get("quick"):  # (one polish round, no redraws or bursts, no seats given up: 2026-12-19, user)
+        if G.get("quick"):  # (one polish round, no redraws or bursts, no seats given up)
             P.t = np.bincount(P.a, P.own, P.k) / np.bincount(P.a, P.tp, P.k)
             out.append((P.a + 1).astype(np.uint8))
             path.append(f"{won()}@{P.compact(P.a):.4f}" if gerry else f"{P.compact(P.a):.4f}")

@@ -1,4 +1,4 @@
-// National "Statewide totals" view, one map type at a time (user, 2026-12-29): each state's seats and gerrymander grade in
+// National "Statewide totals" view, one map type at a time: each state's seats and gerrymander grade in
 // 2024 votes, worked out ahead by scripts/state-scores.mjs so the view needn't read every state's maps.
 import { dataUrl, tryJSON } from "../shared/data";
 import { type GerryScore, gerryParty } from "../shared/gerryscore";

@@ -40,7 +40,7 @@ page; tooltips on the site stay short and point here.
     gaps, separate pieces, then borders, links, lines and saved maps rewritten once from the final shapes. An empty piece
     goes to the neighbor in its own enacted districts (a tie: the longest border). Islands left without a link get one
     over the water to the nearest unit. The checks are a step of their own, last (pipeline/build/check_state.py).
-    Since 2026-12-15 (user) bridges, ferries and water links are looked for last, on the final shapes, just before the
+    Since 2026-12-15 bridges, ferries and water links are looked for last, on the final shapes, just before the
     checks (pipeline/build/missing_links.py, the build's own rules). Two precincts that touched only through a separate piece
     stop touching when the piece goes to a neighbor, and the build had never looked for a bridge between them. Found on
     Mustang Island, Texas: precincts 0019 and 0081 in Nueces County, either side of a channel about 50 m wide.
@@ -55,7 +55,7 @@ page; tooltips on the site stay short and point here.
   *2026-12-14 (trial statehouse maps, all 36 states):* split units redone with the leftover-part rule (a part with
   residents stays with its residents' district; an empty part goes to the district it overlaps most, or to the
   touching unit of that district with the longest border; zero-area parts dropped). Three faults in how pieces were
-  joined to their neighbors were fixed after the user saw gaps and short stray district lines in Illinois: a split
+  joined to their neighbors were fixed after gaps and short stray district lines turned up in Illinois: a split
   unit's old neighbor links were re-pointed only among the pieces cut in the same run (pieces cut again for a second
   chamber kept links to units they no longer touched); borders between new pieces and their neighbors had no drawn
   line (gaps up to 17 km); and only the latest chamber's cuts were redrawn. Now every link is re-pointed among every
@@ -152,12 +152,12 @@ page; tooltips on the site stay short and point here.
   against a target of 4. Most competitive is the one fair setting scored at the 2024 vote alone.) Before 2026-12-12 there was no seat term and credit peaked only
   at exactly 50%: which party won the close seats was left to chance, and the best maps' seats looked like
   gerrymanders in several states (Pennsylvania 2 of 17 Democratic, North Carolina 11 of 14).
-- **Random map shown first, and the percentile slider's order** (user, 2026-12-15): Random plans open on the 50th
+- **Random map shown first, and the percentile slider's order** (2026-12-15): Random plans open on the 50th
   percentile map, and the national view's random choice shows each state's. Order: Democratic seats; then the Democratic
   seat score, the sum over districts of sqrt(min(winning margin / 20 points, 1)), plus for a Democratic district and minus
   for a Republican one (the curve of the gerrymanders' safety term); then the sum of district shares. All at the 2024 vote
   (`orderPlans` in the browser, `pipeline/ensembles/representative.py` for the national view).
-  - 2026-12-23 (user): the slider's order and seat count follow the election shown (a swing map: its second election);
+  - 2026-12-23: the slider's order and seat count follow the election shown (a swing map: its second election);
     switching elections keeps the same random map and moves the slider to its place in the new order. The map shown
     first, the national view's choice and the gerrymander score's baseline stay at the 2024 vote.
   - Tried and dropped the same day: (1) a "Most representative random map", among the maps with the random average of
@@ -169,7 +169,7 @@ page; tooltips on the site stay short and point here.
     half of the U.S. House maps with the median seats had the same value (seat score: 2 states, where every
     district is past 20 points). The 50th percentile is an ordinary map, not the most typical one: its districts are
     about 3.2 margin points from the medians, against 3.6 for the usual map with the median seats and 1.0 for the closest.
-- **Average random map** (internally "typical"; 2026-12-05 to 2026-12-12, dropped by the user's choice: it gave the
+- **Average random map** (internally "typical"; 2026-12-05 to 2026-12-12, then dropped: it gave the
   same seats as the Symmetric random map in 36 of 44 states). Its target, the random maps' average sorted district
   shares, is still computed (`typical` in the metadata), and the Symmetric target is built from it: sort each map's
   districts by Democratic share; the target is the random maps' average sorted shares. The Random plans view shows
@@ -191,7 +191,7 @@ page; tooltips on the site stay short and point here.
     - **Seats (since 2026-12-10):** minus |the map's expected Democratic seats − the target's|. Expected seats are
       averaged over uniform swings, weighted as in Proportional to votes (Student t, 4 degrees of freedom, 5-point
       scale). A 1-seat gap therefore costs as much as a typical random map's whole-shape distance.
-    - **Two seat gaps (user, 2026-12-15):** the seat term is now ½ × the gap above + ½ × the same gap at the 2024 vote
+    - **Two seat gaps (2026-12-15):** the seat term is now ½ × the gap above + ½ × the same gap at the 2024 vote
       itself (the 0.2-point seat curve, as in Highly competitive). Pennsylvania's House map met the swing average exactly
       (99.7 expected seats) but won 105 seats at the 2024 vote where the target wins 100. Half each rather than 1 each:
       the two gaps usually move together, so 1 each would count one miss twice and halve the weight of shape.
@@ -291,47 +291,47 @@ check (`pipeline/optimize/parity.py`) confirms all three give the same scores.
   worse, 3 points of compactness less on average. +5 to +20 got the same tie-breaker (their score
   is now 95% seats past the line + 5% seats won), so that a map with every seat past +10 is the best Any, +5 and +10 map
   alike: 84 of 93 such cases on file, 32 before. In reach had no safety part until 2026-12-24.
-- 2026-12-24 (user), In reach gets safety too, at the same weight; the seat score stays 90% better year + 10% today,
+- 2026-12-24, In reach gets safety too, at the same weight; the seat score stays 90% better year + 10% today,
   since the setting is for maps that may lose every seat by 5 points today. Without it, a seat about 8 points past the
   line had nothing left to gain and compactness decided: against the "Any" map with about the same score, In reach was
   the less safe in 72 of 74 cases. Margins count from the setting's line and are averaged over all districts. Averaging
   over seats in reach only would lower the score when a weak seat is added (up to 1.2 expected seats lost on 240 saved
   settings; three Kentucky seats at R+5 would rank below two won ones). Over all districts: 51 picks safer, none less
   safe, at most 0.2 expected seats lost.
-- 2026-12-28 (user), +5 to +20 ranked by levels instead of one sum: seats won by more than the margin, then all seats won, then
+- 2026-12-28, +5 to +20 ranked by levels instead of one sum: seats won by more than the margin, then all seats won, then
   safety, cushion, compactness and detached pieces as before. In the sum a seat won short of the line was worth 0.05 and safety paid
   for getting nearer the line, so in a state like Utah a Democratic map at D+11 and D+1 lost to one at D+30 with one seat. Weights such as
   0.85 + 0.15 were considered and dropped: any weight lets compactness buy a seat somewhere. The "most districts over
   the line" alternative is gone, since the best map now always has the most. The searches still climb the old sum (its soft line
   tells them when a seat is close); only the choice between maps uses the levels. `seat_push.py` counts a seat from just past the line
   (0.9 points past it before), and `seat_add.py` searches for one more seat where the votes allow it.
-- 2026-12-28 (user), random U.S. House maps whose districts were in pieces: six states (GA, IN, MD, MO, MS, NY) drawn again from scratch.
+- 2026-12-28, random U.S. House maps whose districts were in pieces: six states (GA, IN, MD, MO, MS, NY) drawn again from scratch.
   Random maps are never repaired or edited, and the compactness levels move with the new draws; saved maps that end up under
   a level that moved are polished back over it (`nudge.py`), without a new search. Every state's set was re-picked on 2026-12-28 and 29.
-- 2026-12-28 and 29 (user), searches under the new ranking, only for settings below the best possible: `seat_past.py` for one more seat past
+- 2026-12-28 and 29, searches under the new ranking, only for settings below the best possible: `seat_past.py` for one more seat past
   the margin (starting from the In reach and Any maps), `seat_add.py` for one more seat over even, `seat_levels.py` for the compactness
   levels from the lowest up (a level is skipped when the best map of the level below already meets it). `clean_first.py` polishes on
   shape alone before the full formula, and its --lift option raises the votes to spare first; the later searches have that cleanup built in.
   Seats past the margin gained in the last round: MI D+5 (10 to 11); VA D+15 (8 to 9) and D+20 (7 to 8); NJ R+15 (4 to 5) and R+20 (2 to 3);
   NC D+10 (10 to 11) and R+20 (9 to 10); GA R+15 (11 to 12); OH R+15 (13 to 14), D+15 (6 to 8) and D+20 (5 to 6). Some of these win fewer seats in all, which the ranking allows.
-- 2026-12-29 (user), 2026 results by district: in Shown while a chamber's current enacted map is on screen, for display only. Margin colors where
+- 2026-12-29, 2026 results by district: in Shown while a chamber's current enacted map is on screen, for display only. Margin colors where
   the two leading candidates are a Democrat and a Republican (Arizona's two-seat house districts: votes per candidate; two contests in a district: their
   average), else the winner's party in a flat color, the scale's deepest where only that party ran. The swing slider moves the Democrat-Republican
   races; the grade, metrics and random maps stay on 2024.
-- 2026-12-29 (user), swing maps can have the 2026 results of the current enacted map's chamber on either side: each district's shift in two-party
+- 2026-12-29, swing maps can have the 2026 results of the current enacted map's chamber on either side: each district's shift in two-party
   margin, only where the two leading candidates were a Democrat and a Republican (else gray). U.S. House districts open to arrows by county.
-- 2026-12-29 (user), saved maps, share links and map files carry a stamp of the state's precincts (`web/src/map/versions.ts`). After a rebuild,
+- 2026-12-29, saved maps, share links and map files carry a stamp of the state's precincts (`web/src/map/versions.ts`). After a rebuild,
   `pipeline/build/precinct_versions.py ST <copy from before>` writes the file that carries older maps over; each precinct takes the district
   of the earlier precinct most of its people lived in.
-- 2026-12-29 (user), Statewide totals view: besides the presidential vote, the seats of one map type (the U.S. House menu's). States are colored
+- 2026-12-29, Statewide totals view: besides the presidential vote, the seats of one map type (the U.S. House menu's). States are colored
   by the Democratic share of their seats (even: middle of the scale, all: its end), or by gerrymander grade: blue or red for the party
   favored, deeper in proportion to the points; no party favored: white for an A+, light grays below it; one-seat states: a darker gray.
   Points are not shown, only grades. Seats follow the election shown and the swing; grades are always from 2024 votes. The numbers are worked out ahead by `web/scripts/state-scores.mjs` (`US/statescores.json`) with the site's own code; run it again
   after any U.S. House map, random maps or votes change (the site build stops if the file is older than the maps).
-- 2026-12-29 (user), Montana's Democratic seat past +5 brought back: a D+5.9 map from the precincts before the 2026-12-24 rebuild had not
+- 2026-12-29, Montana's Democratic seat past +5 brought back: a D+5.9 map from the precincts before the 2026-12-24 rebuild had not
   come through it. Carried over by blocks and mended (`repair_maps.py`, 0.5% of residents moved), it wins the seat by 5.2 points. Every
   backup on file with its precincts was then compared with the served U.S. House maps: no other setting had fewer seats past its margin.
-- 2026-12-28 (user), the web optimizer works in stages: population balance, then shape, then the score. The score stage is skipped when the
+- 2026-12-28, the web optimizer works in stages: population balance, then shape, then the score. The score stage is skipped when the
   compactness level isn't reached.
 - 2026-12-21, later: the chance to hold is worth about the same per point from a tie to 8 points, so Georgia's Republican
   map went from 14 seats at R+1.7 to R+4.1 to eight seats under R+1. Safety is now the average of margin / (margin + 10
@@ -396,7 +396,7 @@ check (`pipeline/optimize/parity.py`) confirms all three give the same scores.
 
 ## Power gerrymanders
 
-*2026-12-14 (user):* a state legislature gerrymander aims at power, not a seat count: a +15 majority that almost
+*2026-12-14:* a state legislature gerrymander aims at power, not a seat count: a +15 majority that almost
 surely holds is worth more than a supermajority by half a point. In trial, chambers with a supermajority set
 (states.py; NC: the veto override, 3/5) get a "Power" seat setting beside In reach .. +20, for each party, county
 setting and compactness level.
@@ -405,7 +405,7 @@ setting and compactness level.
   (50): 26 / 30 / 21 seats; NC House (120): 61 / 72 / 49 (blocking = seats - supermajority + 1).
 - **Chances** over two layers: a statewide swing (Student's t, 4 df, scale 0.05 share = 10 margin points, the site's
   expected-seat curve; 64 equally likely points) and, on top, each district's own shift, independent and normal with
-  sd 0.055 share = 11 margin points (user's choice; Gelman & King 1990, JASA, state legislative districts in OH, CT
+  sd 0.055 share = 11 margin points (Gelman & King 1990, JASA, state legislative districts in OH, CT
   and WI: about 0.19-0.22 on the logit scale from one election to the next). A district at +15 then holds with
   about 90% chance.
 - **Search:** the Rust mander objective's goal "power" approximates the seats held as normal (continuity correction)
@@ -414,12 +414,12 @@ setting and compactness level.
   compactness levels: the served gerrymanders at no compactness level (one per seat setting) plus the party's most
   favorable random plans (ignoring counties) or the county-following compact map (county mode). Every map on file
   competes.
-- **Ranking, like +5..+20** (user, 2026-12-14): the score in seat units (x the chamber's seats) plus the tie-breakers
+- **Ranking, like +5..+20** (2026-12-14): the score in seat units (x the chamber's seats) plus the tie-breakers
   every setting shares (compactness, detached pieces), one straight sum. Times seats, one extra safe seat is worth
   about 1-6 on NC's maps in both chambers (R maps 0.9-2.3, D maps 1.8-5.7), so compactness trades against safety at
   about the seat settings' rate, the same in a small chamber as a large one. Each chosen map gets the same final
   tidy-up as the seat settings (the power score in place of the seat score), and alternatives follow the same rule.
-- **U.S. House** keeps the seat settings unchanged (user).
+- **U.S. House** keeps the seat settings unchanged.
 
 ## Submitted maps
 
@@ -522,21 +522,21 @@ setting and compactness level.
   majority (218th of 435 by Democratic share), marked in the list and named above it with its margin.
 - **State shapes** (2026-12-14): every state is drawn from the outline of its own precincts (merged, gaps closed and simplified at 0.0003°, ~30 m), served as map tiles (data/US/states.pmtiles), so neighboring states line up with the open state's precincts; the Census 1:20,000,000 shapes are no longer drawn.
 - **Export** (Draw tab, 2026-12-14): block assignment CSV (every 2020 block by its interior point's unit), precinct CSV, and GeoJSON, shapefile and KML of the districts merged from the units' shapes (simplified to about 10 m).
-- **Districts in order** (user, 2026-12-15): on state pages this chart replaced "Seats by winning margin" (the national screen keeps
+- **Districts in order** (2026-12-15): on state pages this chart replaced "Seats by winning margin" (the national screen keeps
   that one). One dot per district of the map shown, from most Republican to most Democratic, by two-party share; behind
   it the 5th–95th percentile and median of the random plans at the same rank, at the election and swing shown. Computed
   in the browser from the random plans (`web/src/map/districtorder.ts`). No ranges while a drawing is incomplete or where a
   chamber has no random plans. Considered and not added: the share of each party's voters living in districts it won
   (the efficiency gap says more). Mean–median stays, without party color: its sign misleads in lopsided states.
-  The chart's axis and hover show the two-party margin instead of the Democratic share (user, 2026-12-15).
-- **Metrics table** (user, 2026-12-14): the majority-minority, "Seats, near-ties split" and "Partisan bias at 50%" rows removed (efficiency gap and mean–median kept as the fairness measures); the optimized column is headed by its setting alone ("R gerrymander").
+  The chart's axis and hover show the two-party margin instead of the Democratic share (2026-12-15).
+- **Metrics table** (2026-12-14): the majority-minority, "Seats, near-ties split" and "Partisan bias at 50%" rows removed (efficiency gap and mean–median kept as the fairness measures); the optimized column is headed by its setting alone ("R gerrymander").
 - **Gerrymander seat line** (2026-12-14, display only; the ranking is unchanged): +5..+20 now read "9 D seats won by
   10+ points", counting whole districts with at least that margin (one won by 9.9 is left out); In reach reads
   "10.98 D seats expected in a 10-point better year". Both replaced "seats past the line in a N-point worse/better
   year".
 - **Districts list** (state view, 2026-12-13): the left panel lists every district of the map shown (enacted, random,
-  optimized or the user's drawing) in numerical order with its two-party margin at the race and swing shown, black text
-  on white with the margin in bold party blue or red (user's choice over map-color shading); on the swing map, each
+  optimized or the visitor's drawing) in numerical order with its two-party margin at the race and swing shown, black text
+  on white with the margin in bold party blue or red (chosen over map-color shading); on the swing map, each
   district's 2020 → 2024 shift, colored the same way. Districts with no votes
   yet show a dash. Hovering a row lights the district on the map (no popup). Legislative chambers scroll in a
   fixed-height box. The state subtitle now names the race shown ("2020 presidential results"); it had read 2024 for
@@ -569,34 +569,34 @@ setting and compactness level.
   the random maps' 99th percentile is about 30 to 40 points in most chambers. Letter cutoffs unchanged.
 - 2026-12-20: seats that bring a party toward its share of the statewide vote count a quarter (was half), so maps
   drawn closer to proportional, such as Wisconsin's 2024 legislative maps, aren't graded as gerrymanders as harshly.
-- 2026-12-24 (user): the swing half averages extra seats over shifts both ways (was only against the party). A Tennessee
+- 2026-12-24: the swing half averages extra seats over shifts both ways (was only against the party). A Tennessee
   map with four seats at R+2 to R+9, ready to flip together, had an A+ (now C+). On 15 states' U.S. House maps,
   gerrymanders at A- or better went from 127 to 177 of 1,440 (the new ones within a seat of the random median), F from
   609 to 568, fair maps at A- or better from 78 to 67 of 143 (mostly Highly competitive).
-- 2026-12-25 (user): the points for few competitive districts are also multiplied by how far short of the random maps'
+- 2026-12-25: the points for few competitive districts are also multiplied by how far short of the random maps'
   median the map falls (was rarity alone). Random maps of large chambers sit close together, so 42 competitive districts
   against a typical 48 (Connecticut House) cost 9 of the 10 points, A+ to B; now 1 point. Enacted statehouse grades
   lowered by this part: 28 of 89, from 48; U.S. House: 7 of 44, as before. North Carolina's 2022 court map: B to A-.
 
 ## Proportional racial representation
 
-- 2026-12-24 (user): the setting is called Proportional racial representation; it was Proportional minority representation.
+- 2026-12-24: the setting is called Proportional racial representation; it was Proportional minority representation.
 - 2026-12-21 (pilot: GA, NY, TX, CA U.S. House): each group's districts over half the voting-age population (Hispanic,
   Black, Asian, Native American, Pacific Islander, white) as close as possible to its share of the state's adults x
-  seats. Overshoot penalized like shortfall (user: counting white voters too). Targets rounded to whole districts after
+  seats. Overshoot penalized like shortfall (counting white voters too). Targets rounded to whole districts after
   a test run parked a district at exactly 50% to count it in part. 50% follows Bartlett v. Strickland's test for a
   Voting Rights Act district; voting-age, not citizen voting-age, population.
-- 2026-12-21, after the pilot (user): majority counting replaced by a share-cubed credit. A 50% line scored 51-49 (1 and
+- 2026-12-21, after the pilot: majority counting replaced by a share-cubed credit. A 50% line scored 51-49 (1 and
   0) far from 49-47-4 (0 each), gave nothing for raising a group from 35% to 45%, and made the search draw districts with
   no majority when a group's target couldn't be reached (Georgia: a 48-41 Black and white district, so white didn't go
   over its target). Each district now gives each group share^3 / the sum of cubes; targets are exact shares, no
   longer rounded. Considered and dropped: a pull toward the next majority district (the credit does that now), half
   credit for pluralities, a 55% floor, less credit above 65% (proportional targets already stop packing), best-effort
   districts for groups that can't reach a majority. The enacted map is now also a starting map.
-- 2026-12-21 (user): squared gaps to the targets in place of plain gaps (one large gap is worse than several small
+- 2026-12-21: squared gaps to the targets in place of plain gaps (one large gap is worse than several small
   ones). Georgia test: squared total 5.1 -> 4.5, a fourth Black-majority district, compactness 61% -> 42%.
 
-- 2026-12-24 (user), search starts: the saved maps, the enacted map and the random maps in one list ranked by the
+- 2026-12-24, search starts: the saved maps, the enacted map and the random maps in one list ranked by the
   minority score, best first, each at least 15% of residents different from the starts already taken; the version that
   ignores counties also starts from the best map within the county split limit, even below its compactness minimum (the
   search can raise it). Test: California 48.4 -> 31.1 ignoring counties, Georgia 4.46 -> 4.39 and 6.08 -> 5.18
@@ -605,39 +605,39 @@ setting and compactness level.
   the districts' perimeters, so it saw maps as up to 0.4% (California; 0.5% Utah) more compact than they are. Searches stopped just
   under the compactness minimum and selection dropped the map (13 of 16 California minority searches). The engine's
   minimum is now raised by the overstatement measured on the map at hand.
-- 2026-12-24 (user), county-following searches: with one search per party and margin, it starts from the best saved
+- 2026-12-24, county-following searches: with one search per party and margin, it starts from the best saved
   county-following gerrymander for that party and margin (drawn under the stricter split limit) instead of the state's most
   compact county-following map. From New Mexico on in the split-limit reruns; not tested separately.
-- 2026-12-24 (user), rebuilt states (block groups): every saved map is carried over by residents (pipeline/optimize/port_maps.py) and
+- 2026-12-24, rebuilt states (block groups): every saved map is carried over by residents (pipeline/optimize/port_maps.py) and
   kept as it is, mended only when it breaks a rule; then a 10-second search per U.S. House gerrymander setting from its own map,
   and a repair search only where a seat was lost. No full searches.
-- 2026-12-24 (user), water links for enacted House districts whose parts lie across water with no link on our map
+- 2026-12-24, water links for enacted House districts whose parts lie across water with no link on our map
   (pipeline/build/add_enacted_links.py): Alaska 5 and 37 (up to 73 km), Maine 15, 16 and 110 (0.6 to 5.2 km). Shortest crossings.
   Their random House maps start from the enacted map. Run again after any rebuild of these states.
-- 2026-12-24 (user), one formula for every setting but "Any" (metrics.safety_parts, reach_count): 0.95 x expected seats past the
+- 2026-12-24, one formula for every setting but "Any" (metrics.safety_parts, reach_count): 0.95 x expected seats past the
   line + 0.05 x seats won today, + 1.6 x safety between a tie and the line (averaged over all districts) + 0.4 x cushion past
   the higher of the two (averaged over the seats past it). Before: +5..+20 averaged safety over won seats, so winning one more
   weak seat could lower the score (Maine +10: two Democratic seats at D+11 and D+3 lost to one seat at about +20); In reach had
   0.9 / 0.075 / 0.025 and no separate cushion. On the saved maps, 0.95 / 0.05 for In reach gives more better-year seats than
   0.90 / 0.10. The 0.4 is a chosen weight (a quarter of the first part's). Saved maps re-picked without new searches.
-- 2026-12-24 (user): after the re-pick every state's In reach and +5..+20 maps are polished once under the new score (border
+- 2026-12-24: after the re-pick every state's In reach and +5..+20 maps are polished once under the new score (border
   moves only, at most 60 s a map; pipeline/archive/polish_unified.py). Indiana test: most maps gained under 0.01 of a seat, one
   Democratic +15 map gained a second seat past the line, seats won today never changed on any one map.
-- 2026-12-24 (user), proportional minority representation in every state with 2 or more U.S. House seats (was the four pilot
+- 2026-12-24, proportional minority representation in every state with 2 or more U.S. House seats (was the four pilot
   states), and a choice on the national map. Until a state's own searches have run, the setting shows the best of its maps on file.
-- 2026-12-24 (user), trade check (pipeline/archive/trade_check.py): for every saved gerrymander, each neighbouring pair of districts is
+- 2026-12-24, trade check (pipeline/archive/trade_check.py): for every saved gerrymander, each neighbouring pair of districts is
   evened out on paper at the same combined vote. Ignoring counties 1 of 440 settings could gain over 0.1 of a seat, keeping counties
   mostly whole 93; 52 of these get a 5-minute search each.
 
-- 2026-12-25 (user): statehouses too, for consistency; same score and starts, every chamber with optimized maps. Georgia
+- 2026-12-25: statehouses too, for consistency; same score and starts, every chamber with optimized maps. Georgia
   Senate test: gap 85.7 enacted, 126.7 random median, 47.5 found (54.7 keeping counties whole).
 
 ## Upkeep of saved maps
 
-- 2026-12-24 (user), when a limit moves (compactness level or county limit): each setting whose map drops out is listed
+- 2026-12-24, when a limit moves (compactness level or county limit): each setting whose map drops out is listed
   (optimize.record_lost) and gets its old map back with the smallest changes that fit, then a polish (search_lost.py). A
   full search only where that fails.
-- 2026-12-24 (user), county-limit reruns skip every setting already at its seat ceiling: at every compactness level the map
+- 2026-12-24, county-limit reruns skip every setting already at its seat ceiling: at every compactness level the map
   has the most seats the votes allow (vote_bound, within 0.005 of a seat), so no search can add one.
 - 2026-12-25, after precincts are split along another map, measured compactness shifts by up to 0.2%, which can drop a map
   just under its level. A few border precincts of the old map are moved first (pipeline/archive/nudge_maps.py; one precinct
@@ -645,7 +645,7 @@ setting and compactness level.
   earlier seats.
 - Exact ties: a district tied to the vote counts for neither party and is shown as tied (2026-12-24).
 
-- 2026-12-26 (user): the Texas House, the Connecticut House and both Hawaii chambers went from a ±10% to a ±5% population limit, like
+- 2026-12-26: the Texas House, the Connecticut House and both Hawaii chambers went from a ±10% to a ±5% population limit, like
   every other statehouse. Random maps were drawn again; the optimized maps were brought within the limit, polished, and
   rescued where they fell out of their setting. With no compactness minimum, a party's chance of a majority changed by at most 1
   point (2 for Texas Republicans with counties kept mostly whole). The most compact maps found rose (Texas House 0.263 to
@@ -656,16 +656,16 @@ setting and compactness level.
 
 ## Earlier and unused U.S. House maps
 
-- 2026-12-25 (user): the "Before mid-decade redistricting" button in a state became a menu of every U.S. House map
+- 2026-12-25: the "Before mid-decade redistricting" button in a state became a menu of every U.S. House map
   adopted since 2021, unused ones marked struck down or rejected (states.py OTHER_MAPS, finish_state.py --other). Precincts
   are split along each map's lines, so its districts are exact. Saved maps are unchanged: a new piece takes the district
   of the precinct it came from. The national map keeps its single "Before mid-decade redistricting" choice.
 
 ## Display only
 
-- 2026-12-25 (user): "Submit to site" and the user-maps list were removed; "My maps" keeps named maps in the visitor's
+- 2026-12-25: "Submit to site" and the list of visitors' maps were removed; "My maps" keeps named maps in the visitor's
   browser. Submitted maps already in use stay.
-- 2026-12-25 (user): shared links store only what a model can't guess from the neighbors, the county, how full each district is
+- 2026-12-25: shared links store only what a model can't guess from the neighbors, the county, how full each district is
   and the enacted map (web/src/map/plancode.ts). Tested on 9 chambers' optimized maps: 81,281 characters in all before, 15,398 now.
   Since 2027-01-01 a second method is tried too, and the shorter link wins: one district at a time, followed outward from its first precinct
   with one question per neighbor ("does it go on here?"), as districts are nearly always connected. Gerrymanders' links are 8-25% shorter.
@@ -674,61 +674,61 @@ setting and compactness level.
   opening. Links made before this still open.
 - 2026-12-25: exported shapes no longer carry zero-size holes or outlines that touch themselves, and the shapefile sits at
   the top of its .zip.
-- 2026-12-25 (user): custom maps in Draw mode (any number of districts up to 500 per state, by districts, people per
+- 2026-12-25: custom maps in Draw mode (any number of districts up to 500 per state, by districts, people per
   district or U.S. House size; limit ±0.1% to ±25%) and national maps made of one custom map per state. House sizes are
   apportioned by equal proportions on the 2020 resident counts; the formula gives today's 435 seats in all 50 states.
   "My maps" is one list for every state. Custom maps have no random maps, so no percentiles, % compact or grade.
   Later that day: a custom map with as many districts as one of the state's chambers uses that chamber's compactness
   scale, levels and Evaluate; new national maps start at 435 seats; View and Draw each remember their own map and "Shown"
-  choice. Multi-member districts (D'Hondt) were built and dropped before release (user: too much of a headache for now).
-- 2026-12-26 (user): the national page has View and Draw tabs like a state's page. My maps is a choice beside every
+  choice. Multi-member districts (D'Hondt) were built and dropped before release (too much of a headache for now).
+- 2026-12-26: the national page has View and Draw tabs like a state's page. My maps is a choice beside every
   chamber's plans in View and lists all of the state's maps, whatever their number of districts. A national map can have
   at most 4,000 seats (one national limit in place of the message about California's 500). The visitor methodology page
   was rewritten in plainer language.
-- 2026-12-26 (user): custom maps of any size, national maps to draw and multi-member districts moved to the trial ("?trial",
+- 2026-12-26: custom maps of any size, national maps to draw and multi-member districts moved to the trial ("?trial",
   on the site's own data; "?trial=data" loads a trial build of the data). On the main site the national page only shows
   maps, and Draw mode has the state's own chambers. A shared link to a custom map opens in the trial.
-- 2026-12-26 (user): Balance & polish never goes back to the starting drawing by itself, whether it finishes or is stopped:
+- 2026-12-26: Balance & polish never goes back to the starting drawing by itself, whether it finishes or is stopped:
   the closest map found is kept, and the panel says which limit it misses. Balancing is judged by what all the districts are
   past the limit together (was the worst district alone, so one oversized precinct meant no better map was ever kept).
-- 2026-12-27 (user): searches no longer start from BDistricting's plans; Hawaii's U.S. House maps searched again from scratch.
+- 2026-12-27: searches no longer start from BDistricting's plans; Hawaii's U.S. House maps searched again from scratch.
 - 2026-12-27: enacted districts corrected in 88 units of 11 states. Pieces cut along one map's lines had taken their parent
   precinct's district in the state's other maps (North Carolina's District 12 was in two parts because of one). Every unit now
   has the district most of its residents are in by the official block file, except eight units (3 to 30 people) of
   Alabama, Florida, New York and Tennessee that touch no part of it. No enacted U.S. House seat count changed.
   pipeline/build/finish_state.py now reads each piece's own blocks for every map.
-- 2026-12-27 (user): the line with districts credited to each racial group was removed from the state pages; the racial
+- 2026-12-27: the line with districts credited to each racial group was removed from the state pages; the racial
   representation gap stays in the metrics table. The creation times of optimized maps are no longer shown.
-- 2026-12-27 (user): faster loading. The national map reads every state's votes and House shapes from two files, and a state's
+- 2026-12-27: faster loading. The national map reads every state's votes and House shapes from two files, and a state's
   precinct tiles only once zoomed in on it; its zoomed-out shapes are rounded to 0.001 degrees (about 100 m). Optimized maps
   are read when shown or evaluated. The largest data files are packed before compression, without loss.
-- 2026-12-27 (user): the built site cuts map tiles into parts and downloads random maps only when one is shown (their
+- 2026-12-27: the built site cuts map tiles into parts and downloads random maps only when one is shown (their
   districts' vote shares come in a small file), so it can be hosted free as plain static files.
-- 2026-12-26 (user): the View and Draw tabs became one page. Edit copies the map shown, New starts from a blank or random one,
+- 2026-12-26: the View and Draw tabs became one page. Edit copies the map shown, New starts from a blank or random one,
   Load opens My maps or a file, and Save saves, shares or exports. Exit asks once whether to save a new map; a saved map
   is saved as it is drawn on, with its undo history. A map left by a closed tab can be reopened, and editing another map
   in its place gives a warning first.
-- 2026-12-26 (user): files that can be loaded: map files, 2020 block assignment CSVs and exported precinct CSVs. A precinct
+- 2026-12-26: files that can be loaded: map files, 2020 block assignment CSVs and exported precinct CSVs. A precinct
   whose blocks are in several districts goes to the district with most of its people.
-- 2026-12-26 (user): the disconnected-district warning no longer counts parts joined across water, nor pieces where nobody lives.
+- 2026-12-26: the disconnected-district warning no longer counts parts joined across water, nor pieces where nobody lives.
   The district table used to call parts joined across water "detached" (2,361 of the 6,606 enacted districts). About 317
   enacted districts are still marked, most over a piece of under 100 people. The search and Evaluate are unchanged.
-- 2026-12-26 (user): the hover box shows racial shares only while the map is colored by a population group.
-- 2026-12-25 (user): Balance & polish balances population directly first (web/src/optimizer/balance.ts): population flows
+- 2026-12-26: the hover box shows racial shares only while the map is colored by a population group.
+- 2026-12-25: Balance & polish balances population directly first (web/src/optimizer/balance.ts): population flows
   between neighboring districts, moved as border precincts, then single moves and swaps. A protected party's seats are kept,
   or won back while balanced. The staged search runs only when this fails. Tested on 28 drawings (up to 348% off) and on
   gerrymanders of PA, NC and TX for either party: all balanced, no seat lost. A separate "Balance only" level was dropped the
-  same day (user): balancing alone left ugly districts (NC with 3 empty districts: worst one 3% as compact as a circle).
-- 2026-12-25 (user): the trial build, with every state legislature, became the main site.
-- 2026-12-25 (user): national numbers on the text pages count all 435 U.S. House seats, one-district states included (429 before).
-- 2026-12-25 (user): in Precincts view, a click shows a circle per precinct sized by its margin in votes, over thin precinct lines.
-- 2026-12-25 (user): Montana's 2026 Senate race shows three candidates (Bodnar, independent; Alme, Republican; Bankhead,
+  same day: balancing alone left ugly districts (NC with 3 empty districts: worst one 3% as compact as a circle).
+- 2026-12-25: the trial build, with every state legislature, became the main site.
+- 2026-12-25: national numbers on the text pages count all 435 U.S. House seats, one-district states included (429 before).
+- 2026-12-25: in Precincts view, a click shows a circle per precinct sized by its margin in votes, over thin precinct lines.
+- 2026-12-25: Montana's 2026 Senate race shows three candidates (Bodnar, independent; Alme, Republican; Bankhead,
   Democrat). Races with an independent opponent are labeled I instead of D, the swing slider included.
-- 2026-12-25 (user): "Symmetric random map" is now called "Symmetric", since no such map is drawn.
-- 2026-12-27 (user), terms of use: rewritten from lawyer-written texts (Creative Commons BY-NC 4.0, GitHub's CC0 site policies, the
+- 2026-12-25: "Symmetric random map" is now called "Symmetric", since no such map is drawn.
+- 2026-12-27, terms of use: rewritten from lawyer-written texts (Creative Commons BY-NC 4.0, GitHub's CC0 site policies, the
   Redistricting Data Hub's terms). No map from Mandle may be submitted or proposed for adoption without written permission; Massachusetts
   law; indemnification.
-- 2026-12-30 (user), "Balance & polish" on the site:
+- 2026-12-30, "Balance & polish" on the site:
   - Medium keeps to the starting map: its bays and arms only, each precinct leaves its district at most once, no shake-ups, and never merges
     and splits districts, for balance either. Heavy first merges two or three neighboring districts and splits them again (`web/src/optimizer/redraw.ts`: straight
     or round cuts, or random spanning trees as in ReCom), each result repaired and smoothed, slightly worse maps accepted at times; then
@@ -736,35 +736,35 @@ setting and compactness level.
   - A run ends, once population, seats, county limit and compactness level are met, after a set number of changes kept or tries in a row
     without one: Heavy's redraws 15 and 100, the clean-up 10 and 25. Until then it goes on, up to 2 minutes (Medium) or 10 (Heavy). Once
     one of the page's parallel searches has everything, the others get as long again.
-  - 2027-01-01 (user): the ceilings are 30 seconds (Medium) and 2 minutes (Heavy), and Medium also ends after 25 tries in a row without a
+  - 2027-01-01: the ceilings are 30 seconds (Medium) and 2 minutes (Heavy), and Medium also ends after 25 tries in a row without a
     change when a requirement isn't met: with a county limit it nearly always fell short and ran on for its full 2 minutes. Balancing gets
     half the run at every effort. Texas's U.S. House map with counties kept whole needs about 5 minutes of a 10-minute Heavy run to reach its split limit, so it now falls short.
-  - 2027-01-01 (user): Evaluate (a drawn map beside the best one found) is on localhost only, next to Submit.
+  - 2027-01-01: Evaluate (a drawn map beside the best one found) is on localhost only, next to Submit.
   - Keep counties mostly whole: at most the site's county split limit, ahead of the compactness level and the score, after population and
     seats. Compactness is a share of the most compact county-following map's. Heavy also moves whole counties by annealing, with a few
     border counties then opened precinct by precinct (`hullpolish.ts` countyMoves).
   - Statehouses: Protect D / Protect R keep the party's statehouse score (power.py power_score, ported in `web/src/shared/power.ts`) at least at
     the drawing's own, or the first balanced map's if the drawing broke a rule, in place of seats at a margin. Nothing else counts as odds.
-    The last step ranks maps by that score plus the tie-breakers, the site's statehouse ranking, also where shapes lose by it (user); the
+    The last step ranks maps by that score plus the tie-breakers, the site's statehouse ranking, also where shapes lose by it; the
     hard limits (compactness level, county splits, population) hold.
   - The last evening-out of population gives up at most 0.002 of the score (about 1% of compactness) in Medium and Heavy, and leaves the
     even-population term out; with it, up to 10% of compactness went.
-- 2026-12-30 (user), even population in the tie-breaker: 0.1 x (1 - average deviation / the chamber's limit), in every setting with a
+- 2026-12-30, even population in the tie-breaker: 0.1 x (1 - average deviation / the chamber's limit), in every setting with a
   tie-breaker (not Most compact or Fewest county splits). Same term in the searches (Rust), the picks and polish (Python, C) and the site.
   Every map was re-polished with border moves (pipeline/optimize/repolish.py), no new searches.
-- 2026-12-30 (user), terms of use: only gerrymandering in an actual redistricting process is banned (the Hub's definition, limited to plans for
+- 2026-12-30, terms of use: only gerrymandering in an actual redistricting process is banned (the Hub's definition, limited to plans for
   adoption), and maps may be submitted without asking, but not presented as official or endorsed (the Creative Commons clause).
 - 2026-12-27: `scheduler.py --bootstrap` left the gerrymander settings off for a new U.S. House set, so its rounds had nothing to
   search (found on Hawaii). It now turns them on after the base maps.
-- 2026-12-27 (user), findings, "How the Republican redraws did in 2026": NC, TX, FL, TN, LA, AL. 2026 House results by district from Call the
+- 2026-12-27, findings, "How the Republican redraws did in 2026": NC, TX, FL, TN, LA, AL. 2026 House results by district from Call the
   Map (races.csv, 2026-12-27). Swing per state: mean change in the Democratic two-party share against the 2024 presidential vote over
   districts with both parties (weighted by 2024 votes), added to every precinct; seats on the 1,000 random maps (median), on the map before
   the redraw and on the current one (37 by this method, as many as were won). With each precinct shifted by its own district's change instead, the random
-  medians are the same except Tennessee's (3, not 2) and Louisiana's (2, not 1). Section removed the same day at the user's request.
+  medians are the same except Tennessee's (3, not 2) and Louisiana's (2, not 1). Section removed the same day.
 - 2026-12-27: enacted districts in pieces repaired. 157 real borders wrongly barred on 2026-12-19 were given back (`restore_links.py`), and empty
   blocks between a district's parts were split off their precincts in 11 states (`finish_state.py`). Districts joined only across water stay as they
-  are (user). Random maps the changes had left in pieces were made whole (`repair_random.py`).
-- 2026-12-25 (user), population density colors: steps by density class (10, 1,000, 10,000 and 100,000 people per square
+  are. Random maps the changes had left in pieces were made whole (`repair_random.py`).
+- 2026-12-25, population density colors: steps by density class (10, 1,000, 10,000 and 100,000 people per square
   mile), so towns, suburbs and cities are told apart; one log scale before. Precinct lines fade out when zoomed out in
   every View-mode precinct map; the Draw tab keeps them.
 

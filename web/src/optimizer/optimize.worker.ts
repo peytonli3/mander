@@ -6,12 +6,12 @@
 //    limit is then evened out (balance.ts evenOut), and only if that fails by the staged search below.
 // 2. Clean up: the pipeline's hull polish (hullpolish.ts), with no separate search for seats. Every seat the drawing wins, and
 //    every one past the margin, is kept. First on shape alone (compactness, with a small term for detached pieces)
-//    until it is stuck, slows down (SLOW) or has had its share of the time; then from that map on the site's formula for the margin (user, 2026-12-28). Heavy
-//    (user, 2026-12-30) first merges and splits neighboring districts again (redraw.ts), and does so again whenever it is stuck. Medium
+//    until it is stuck, slows down (SLOW) or has had its share of the time; then from that map on the site's formula for the margin. Heavy
+//    first merges and splits neighboring districts again (redraw.ts), and does so again whenever it is stuck. Medium
 //    takes the bays and arms of the starting map only and keeps its districts recognizable (hullpolish.ts origin): no shake-ups,
 //    reshuffles, or redrawn districts for balance.
 // 3. Small county pieces, then the population is evened out further.
-// Light (user, 2026-12-30): instead of 2 and 3, single precincts across the borders while each one improves the map (borderMoves). It also
+// Light: instead of 2 and 3, single precincts across the borders while each one improves the map (borderMoves). It also
 //    balances that way (nudgeBalance), and only precincts on a border at the start ever move: borders shift by one precinct at most.
 
 export interface OptInput {
@@ -44,12 +44,12 @@ export interface OptInput {
   keepSeats?: boolean; // the drawing's seat count at the margin is a floor for the whole run (the site always sets it)
   /** (2026-12-09) unbiased: no party -- only population balance and compactness (no seat terms, no seat floor) */
   unbiased?: boolean;
-  /** (2026-12-09) county index per precinct (0..): county splits (each county's districts - 1, summed). They count only with splitCap (user, 2026-12-30) */
+  /** (2026-12-09) county index per precinct (0..): county splits (each county's districts - 1, summed). They count only with splitCap */
   county?: Int32Array;
-  /** Statehouses (user, 2026-12-30): the seats for a majority, a supermajority and blocking one. The party's statehouse score (shared/
+  /** Statehouses: the seats for a majority, a supermajority and blocking one. The party's statehouse score (shared/
    *  power.ts) never ends below the starting map's (or the first balanced map's), in place of its seats and the margin. */
   power?: number[];
-  /** Keep counties whole (user, 2026-12-30): most county splits allowed. Comes before the compactness level and the score, after
+  /** Keep counties whole: most county splits allowed. Comes before the compactness level and the score, after
    *  the population and the seats kept. */
   splitCap?: number;
   /** (2026-12-25) reps per district (index 1..seats), adding up to the state's; none: one each. `tol` is of one rep's
@@ -59,7 +59,7 @@ export interface OptInput {
 
 export type OptMessage =
   | { type: "progress"; phase: string; steps: number; wins: number; score: number; feasible: boolean; pp?: number /* compactness */; assign?: Int32Array }
-  | { type: "try"; assign: Int32Array } // (a map tried on the way, to show only; user, 2026-12-30)
+  | { type: "try"; assign: Int32Array } // (a map tried on the way, to show only)
   | { type: "done"; assign: Int32Array; steps: number; feasible: boolean; note: string; past?: number /* (balance not reached: what all the districts are past the limit) */ }
   | { type: "error"; message: string };
 
@@ -70,7 +70,7 @@ import { seatShare } from "../shared/members";
 import { powerScorer } from "../shared/power";
 import { CUSHION, safetyParts, seatSafety, seatValue } from "../shared/metrics";
 
-/** Shake-ups in a row without a better map before giving up on a requirement (user, 2026-12-30: none once all are met). */
+/** Shake-ups in a row without a better map before giving up on a requirement (none once all are met). */
 const KICKS = { light: 0, medium: 0, heavy: 1e9 }; // (light: no hull polish at all; heavy: to the end of its time)
 /** With every requirement met, a stage ends after so many changes kept, or tries in a row without one (hullpolish.ts Limit). */
 const POLISH: Limit = { changes: 10, fails: 25 }, SEARCH: Limit = { changes: 15, fails: 100 };
@@ -131,7 +131,7 @@ function run(I: OptInput) {
     }
   }
   // the party's share of each district it leads, as given (In reach: of each in reach): balance.ts and the shape stage give
-  // it up last, also under the margin (user, 2026-12-29)
+  // it up last, also under the margin
   const aim = new Float64Array(seats + 1);
   if (I.keepSeats && !I.unbiased) {
     const own = I.target === "dem" ? I.dem : I.rep, W = new Float64Array(seats + 1), V = new Float64Array(seats + 1);
@@ -151,7 +151,7 @@ function run(I: OptInput) {
   const units: Units = { n, start, nbr, elen, usable, land: landE, pop, county: I.county, xy: I.xy, mem };
   const filled = fillEmpty(units, a, seats, rand); // (districts not drawn yet)
   // unassigned -> the neighboring district with the least population (breadth-first from assigned land), a district the party
-  // leads counting as fuller by the precinct's margin for the other party, and emptier by one for its own (user, 2026-12-29)
+  // leads counting as fuller by the precinct's margin for the other party, and emptier by one for its own
   const fits = (i: number, d: number) => {
     const v = aim[d] ? I.dem[i] + I.rep[i] : 0;
     return dPop[d] / ideal - (v > 0 ? (2 * (I.target === "dem" ? I.dem[i] : I.rep[i])) / v - 1 : 0);
@@ -356,7 +356,7 @@ function run(I: OptInput) {
     if (excess > 0) return [shape - 1000 - 100 * excess, wins, false];
     const past = splits > cap ? 1e6 + 1000 * (splits - cap) : 0, ok = real && !(holdLevel && lowQ < I.ppFloor);
     if (!formula) return [shape - past, wins, ok];
-    if (pw) return [seats * odds + shape - past, wins, ok]; // (the site's statehouse ranking, the final word also where shapes lose by it; user, 2026-12-30)
+    if (pw) return [seats * odds + shape - past, wins, ok]; // (the site's statehouse ranking, the final word also where shapes lose by it)
     // metrics.ts gerryKey and compareKeys as one number: seats past the margin, seats won, then the tie-breaker (In reach: a sum)
     const [between, cushion] = safetyParts(ts, I.margin);
     const safety = I.margin !== 0 ? between + CUSHION * cushion : won ? ts.reduce((x, t) => x + (t > 0.5 ? seatSafety(t) : 0), 0) / won : 0;
@@ -546,7 +546,7 @@ function run(I: OptInput) {
       report(phase);
     }
   };
-  // off balance: population first, keeping every seat (user, 2026-12-07), for up to half the run; then everything
+  // off balance: population first, keeping every seat, for up to half the run; then everything
   // else at the real limit. If it can't be balanced without losing a seat in that time: stop, with the drawing as
   // balanced as it got.
   // Light: the precincts on a border now are the only ones that move
@@ -560,7 +560,7 @@ function run(I: OptInput) {
   } else if (dev0 > I.tol) {
     // the usual staged ReCom search (population limit loose, then tightening), scored on population alone -- excess
     // over the real limit, never below the seat count kept, no safety or other tie-breakers -- until a balanced plan
-    // proves it can be done. Time (user, 2026-12-09): half the run;
+    // proves it can be done. Time: half the run;
     // its first two thirds keep every seat, the last third may give up one (protecting a party); then an error.
     balanceFocus = true;
     tally(best);
@@ -612,7 +612,7 @@ function run(I: OptInput) {
     balWins = keepWins;
     rescoreBest();
     direct(keepWins, tAt + allot / 3);
-    const redraw = !hopeless && I.effort === "heavy"; // (only Heavy redraws districts; user, 2026-12-30)
+    const redraw = !hopeless && I.effort === "heavy"; // (only Heavy redraws districts)
     if (!bestOk && redraw) runStages(I.unbiased ? tAt + allot : tAt + (2 / 3) * allot);
     let lostOne = false;
     if (!bestOk && !I.unbiased && keepWins > 0 && !stopFlag) {
@@ -635,7 +635,7 @@ function run(I: OptInput) {
     popTarget = I.tol; lo = ideal * (1 - I.tol); hi = ideal * (1 + I.tol);
     rescoreBest();
     if (!okBal) {
-      // (the closest it got, never back to the drawing as it was; user, 2026-12-26)
+      // (the closest it got, never back to the drawing as it was)
       post({ type: "done", assign: Int32Array.from(best), steps, feasible: false, note: "closest:", past: Array.from({ length: seats }, (_, d) => Math.max(0, Math.abs(dPop[d + 1] / ideal - 1) - I.tol)).reduce((x, y) => x + y, 0) });
       return;
     }
@@ -704,7 +704,7 @@ function run(I: OptInput) {
   const search = (phase: string, tidy: OptInput["tidy"], until: number) => { if (redraw) { polish(phase, tidy, 0, until, false, HEAT); reached(); } };
   if (!reached()) search("shape", shapeOnly, tAt + 0.6 * span);
   if (!reached()) { polish("shape", shapeOnly, KICKS[effort], tAt + 0.9 * span); reached(); }
-  // (the compactness level still not reached: it ends on shape, never trading compactness for the formula; user, 2026-12-29)
+  // (the compactness level still not reached: it ends on shape, never trading compactness for the formula)
   formula = !I.unbiased && reached();
   rescoreBest();
   const tidyStart = bestScore, tidyStartMap = Int32Array.from(best); // (the result never ranks below the cleaned map)
@@ -713,7 +713,7 @@ function run(I: OptInput) {
   if (!stopFlag) {
     rescoreBest();
     reached();
-    if (I.splitCap !== undefined) countyCleanup(); // (counties count only with "Keep counties mostly whole"; user, 2026-12-30)
+    if (I.splitCap !== undefined) countyCleanup(); // (counties count only with "Keep counties mostly whole")
   }
   if (!stopFlag) {
     if (bestScore < tidyStart) { best = Int32Array.from(tidyStartMap); rescoreBest(); }
@@ -724,7 +724,7 @@ function run(I: OptInput) {
   post({ type: "done", assign: best, steps, feasible: bestOk, note: notes.join("; ") });
 
   // ---------------------------------------------------------------- polish (ported from pipeline/optimize/refine.py)
-  /** Light's balancing (user, 2026-12-30: border moves only, and it may fail): from each district outside the limit, people are passed
+  /** Light's balancing (border moves only, and it may fail): from each district outside the limit, people are passed
    *  along the shortest chain of neighbors to one with room, a border precinct per step, the last step first. No protected seat is
    *  lost. Changes `best`; returns what the districts are still past the limit, together (0: balanced). */
   function nudgeBalance(): number {
@@ -793,7 +793,7 @@ function run(I: OptInput) {
     rescoreBest();
     return left;
   }
-  /** Light (user, 2026-12-30: "only border changes"): one precinct at a time across a border it touches, only if the map's score
+  /** Light, border changes only: one precinct at a time across a border it touches, only if the map's score
    *  rises; every rule holds after each move. The moves that gain most go first, until no single one helps. */
   function borderMoves(phase: string) {
     const joinsBy = (m: Int32Array, u: number, e: number) => { for (let k = start[u]; k < start[u + 1]; k++) if (landE[k] && usable[k] && m[nbr[k]] === e) return true; return false; };
@@ -834,7 +834,7 @@ function run(I: OptInput) {
       report(phase);
     }
   }
-  /** County-split cleanup (user, 2026-12-09; conservative): a district's piece of a split county (each land-connected
+  /** County-split cleanup (conservative): a district's piece of a split county (each land-connected
    *  piece separately) with under 2% of a district's population moves whole to the neighboring district (over land)
    *  that already holds the most of that county -- smallest pieces first, repeated until nothing more is accepted. A
    *  move stands only if both districts stay within the population limit and in one piece (no new detached piece), no
@@ -920,8 +920,8 @@ function run(I: OptInput) {
   /** Population equalizing (refine.equalize): single-precinct border moves over land that lower the total deviation
    *  from the ideal, keeping the score within 0.002 of where it started (seats unchanged), up to 3,000 moves. */
   /** Population equalizing: single-precinct border moves that bring districts closer to the ideal population. Each
-   *  step weighs the 200 moves that even it out most and makes the one that costs the least score (user, 2026-12-22;
-   *  was the one that evened it out most); the score may fall by at most 0.002 in all, and never below `floor` (the
+   *  step weighs the 200 moves that even it out most and makes the one that costs the least score (before:
+   *  the one that evened it out most); the score may fall by at most 0.002 in all, and never below `floor` (the
    *  map the polish started from). Never loses a seat, nor adds a county split when counties are kept whole. */
   function equalize(floor = -Infinity) {
     const asg = Int32Array.from(best);

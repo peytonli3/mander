@@ -1,5 +1,5 @@
-"""The map with the fewest county splits for every chamber (user, 2026-12-17: "make a new fewest counties possible map for
-every chamber in every state").
+"""The map with the fewest county splits for every chamber
+in every state.
 
     MANDER_TRIAL=1 .venv/bin/python pipeline/optimize/fewest_splits.py --out DIR [--seconds 30] [--polish 60] [ST[:chamber] ...]
 

@@ -1,4 +1,4 @@
-// Short codes for share links (user, 2026-12-25). Precincts are visited in an order both sides know, either outward from a corner of the
+// Short codes for share links. Precincts are visited in an order both sides know, either outward from a corner of the
 // state or one district at a time (2027-01-01; whichever gives the shorter link); for each, a model guesses its district from the
 // neighbors already known (their shared borders, the neighbors' neighbors, the county, how full each district is, and, if it helps,
 // the enacted map), and an arithmetic coder stores only what the guess missed. Several guesses are blended with weights learned as it goes (as in the PAQ compressors), so nothing is sent about them.
@@ -253,7 +253,7 @@ function label(c: Coder, mix: Mixer, used: Uint8Array, target: number, enacted: 
   return list[i];
 }
 
-/** The second method (user, 2027-01-01): one district at a time. Districts are nearly always connected, so from its first precinct a
+/** The second method: one district at a time. Districts are nearly always connected, so from its first precinct a
  *  district is followed outward with one question per neighbor, "does it go on here?", the neighbor with most of its border known first;
  *  a "no" is never asked again for that district. The first precinct is the first one left in a sweep over the state, so only its
  *  district is stored. A district in several pieces, unassigned precincts (district 0) and islands just take more starts. */

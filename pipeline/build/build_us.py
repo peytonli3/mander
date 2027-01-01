@@ -125,7 +125,7 @@ def state_vap(code):
 
 
 def add_extra():
-    """(user, 2026-12-22) The extra views' statewide sums (each state's census_extra.json, one-element lists) for the
+    """The extra views' statewide sums (each state's census_extra.json, one-element lists) for the
     national screen's whole-state hovers and statewide fill: <WEB>/US/states_extra.json, {abbr: sums}. With
     MANDER_TRIAL=1, from the trial folders (the viewer reads it from data-trial/US in ?trial view)."""
     out = {}
@@ -162,7 +162,7 @@ def tiles(code):
 
 
 def state_outline(code):
-    """A state's outline from its own precinct shapes (user, 2026-12-14: so neighboring states line up with the open
+    """A state's outline from its own precinct shapes (so neighboring states line up with the open
     state's precincts), closed and simplified like the House districts."""
     g = gpd.read_file(tiles(code))
     u = g.geometry.make_valid().buffer(0).union_all()
@@ -172,7 +172,7 @@ def state_outline(code):
 def add_outlines():
     """Each built state's outline from its precincts (cached in data/build/state_outlines.geojson and made again when the
     state's precinct shapes change), served as map
-    tiles: data/US/states.pmtiles, layer "states", feature id = state FIPS, property abbr (user, 2026-12-14: tiles,
+    tiles: data/US/states.pmtiles, layer "states", feature id = state FIPS, property abbr (tiles,
     so the detail loads only where and when needed; one file of every outline was 16 MB). states.geojson keeps the
     Census shapes and every number; the map draws the states from the tiles."""
     import shutil

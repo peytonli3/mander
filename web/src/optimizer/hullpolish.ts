@@ -1,5 +1,5 @@
-// The pipeline's strongest polish (pipeline/optimize/hull_polish.py + hull_polish.c), for the browser (user, 2026-12-22;
-// at every effort, on shape alone, since 2026-12-28). The gaps between a district and its convex hull show where its bays and arms are. Over and over:
+// The pipeline's strongest polish (pipeline/optimize/hull_polish.py + hull_polish.c), for the browser,
+// at every effort and on shape alone. The gaps between a district and its convex hull show where its bays and arms are. Over and over:
 //  1. Candidates per district: each bay (the other districts' precincts inside its hull, the 6 largest by area) filled in
 //     slices from its deepest end (1/8, 1/4, 1/2, all of its people); the district's arms -- its part beyond a line
 //     through the bay's deepest point, in 12 directions -- given to each neighbor they touch; and its parts of the
@@ -9,8 +9,8 @@
 //     annealed single-precinct moves (populations evened out, seats kept, borders shortened; a district never gets
 //     more pieces).
 //  4. Kept only if the finished map meets every rule and ranks higher on the site's ranking (`key`).
-// A round: every candidate tried, then a whole-map reshuffle. DRY rounds in a row on the same map without any gain, however small
-// (user, 2026-12-28), and it is stuck: the best map is shaken up (a hot annealing; Heavy: districts merged and split again) and cleaned again, until `kicks` shake-ups in
+// A round: every candidate tried, then a whole-map reshuffle. DRY rounds in a row on the same map without any gain, however small,
+// and it is stuck: the best map is shaken up (a hot annealing; Heavy: districts merged and split again) and cleaned again, until `kicks` shake-ups in
 // a row gave nothing better, or at `until`.
 
 import { seatShare } from "../shared/members";
@@ -26,7 +26,7 @@ export interface HullInput {
   base: Float64Array; mem: Int32Array; // per district: what its reps past the first take off its population (<= 0); its reps
   floor: number; // compactness level (harmonic mean of the districts' PP; 0 = none)
   tidy: { safety: number; pp_mean: number; pp_cap: number; pp_zero?: number };
-  /** Statehouses (user, 2026-12-30): how much the statehouse score rises per unit of each district's share, how far it may fall,
+  /** Statehouses: how much the statehouse score rises per unit of each district's share, how far it may fall,
    *  and what a point of it is worth in the ranking (0 while shapes come first). */
   guard?: (asg: Int32Array) => { slope: Float64Array; room: number; worth: number };
   protect: boolean; // keep every seat the party wins now (false: Unbiased)
@@ -34,16 +34,16 @@ export interface HullInput {
   margin: number; // the setting's line above 50% (seats past it are kept past it too)
   rand: () => number;
   kicks: number; // shake-ups in a row without a better map before it ends (0: none)
-  /** Medium (user, 2026-12-30: the districts stay recognizable): the bays and arms of this map only, each precinct leaves its
+  /** Medium (the districts stay recognizable): the bays and arms of this map only, each precinct leaves its
    *  district in it at most once, repairs move the borders only, and nothing shakes or reshuffles the map. */
   origin?: Int32Array;
   /** Keep counties whole: most county splits allowed (each county's districts - 1, summed). Repairs may cross it on the way. */
   splitCap?: number;
-  /** Heavy (user, 2026-12-30): two or three neighboring districts merged and split again (null: no split found). Used by `redraws`,
+  /** Heavy: two or three neighboring districts merged and split again (null: no split found). Used by `redraws`,
    *  and in place of the shake-ups. */
   redraw?: (asg: Int32Array) => Int32Array | null;
   tried?: (asg: Int32Array) => void; // every map tried and not kept (the page shows one now and then)
-  /** When it ends (user, 2026-12-30): with every requirement met (`met`), after so many changes kept, or so many tries in a row that
+  /** When it ends: with every requirement met (`met`), after so many changes kept, or so many tries in a row that
    *  gave none. Not met: it goes on, shaking the map up when stuck, until the time given. */
   limit: Limit;
   met: () => boolean;
@@ -122,7 +122,7 @@ export function hullPolish(I: HullInput, a0: Int32Array, until: number, stop: ()
         const hi = 0.5 + Math.max(I.margin, 0), lo = 0.5 + Math.min(I.margin, 0); // (the highest line the seat is past)
         thr[d] = t > hi ? hi + 2e-5 : t > 0.5 ? 0.5 + 2e-5 : t > lo ? lo + 2e-5 : 0;
         if (thr[d]) thr[d] -= line[d];
-        if (I.hold && t > lo && t <= hi) thr[d] = Math.max(thr[d], Math.min(I.hold[d], s)); // (user, 2026-12-29)
+        if (I.hold && t > lo && t <= hi) thr[d] = Math.max(thr[d], Math.min(I.hold[d], s));
       }
     }
     // the ranking's safety term: margin / (margin + 10 points), averaged over won seats (summed here, weight / won);
@@ -321,7 +321,7 @@ export function hullPolish(I: HullInput, a0: Int32Array, until: number, stop: ()
     links.forEach((l, u) => { let e = st[u]; for (const [v, x] of l) { nb[e] = v; ln[e] = x[0]; us[e] = x[1]; la[e++] = x[2]; } });
     return { id, at, G: { n: m, start: st, nbr: nb, elen: ln, usable: us, land: la, pop: sum(pop), own: sum(own), tp: sum(tp), area: sum(area), outer: sum(outer), county: cty, ...reverse(m, st, nb) } };
   };
-  /** Whole counties at once (user, 2026-12-30: keep counties whole). First every county is whole (but those with more people than a
+  /** Whole counties at once (keep counties whole). First every county is whole (but those with more people than a
    *  district) and changes districts as a unit, with the population rule loose. Then a few counties on the borders open up, precinct
    *  by precinct, and the rule comes in in full. */
   const countyMoves = (asg0: Int32Array): Int32Array => {
@@ -537,7 +537,7 @@ export function hullPolish(I: HullInput, a0: Int32Array, until: number, stop: ()
 
   // ------------------------------------------------------------ the search
   let changes = 0, fails = 0;
-  // (Medium also when stuck short of a requirement, such as the county limit: more small changes seldom reach it; user, 2027-01-01)
+  // (Medium also when stuck short of a requirement, such as the county limit: more small changes seldom reach it)
   const enough = () => ((changes >= I.limit.changes || fails >= I.limit.fails) && I.met()) || (!!I.origin && fails >= I.limit.fails);
   const ended = () => stop() || enough() || performance.now() >= until;
   const take = (b: Int32Array) => {

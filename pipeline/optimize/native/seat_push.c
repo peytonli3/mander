@@ -3,7 +3,7 @@
 // reaches its vote floor; votes in given-up districts cost wl per share point of 1, votes over a wanted district's floor
 // cost ws (less), so votes flow from given-up to wanted districts and on to the ones still short.
 #include "hull_polish.c"
-// A compactness level to hold (seats.py add, user, 2026-12-28; 0: none): what the map is under it costs WLEV per point of 1.
+// A compactness level to hold (seats.py add; 0: none): what the map is under it costs WLEV per point of 1.
 static double LEV=0,WLEV=0;
 void set_level(double level,double w){LEV=level;WLEV=w;}
 static inline double f_lev(double c){return c<LEV?WLEV*(LEV-c):0;}

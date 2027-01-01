@@ -1,4 +1,4 @@
-// Import a plan from a CSV (user, 2026-12-26): a block assignment file (Dave's Redistricting, Districtr, the Census Bureau's) or the
+// Import a plan from a CSV: a block assignment file (Dave's Redistricting, Districtr, the Census Bureau's) or the
 // precinct CSV this page exports. Blocks are 2020 Census blocks; a precinct takes the district most of its people are in.
 // Files behind it: blocks.csv.gz (block -> precinct) and blockpop.bin.gz (each block's population, in the same order;
 // pipeline/build/unit_files.py blockpops).

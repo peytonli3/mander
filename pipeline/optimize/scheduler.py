@@ -394,7 +394,7 @@ def _splits(a, county, seats):
     return int(np.maximum(cc[1:].sum(axis=0) - 1, 0).sum())
 
 
-# ---------------------------------------------------------------- relay crack (2026-12-04, the user's design)
+# ---------------------------------------------------------------- relay crack (2026-12-04)
 
 def _relay_cut(R, nodes, ideal, tol, thr, rng, draws, touch):
     """Best balanced 2-way cut of `nodes` (one connected area: a parent district and one of its donors) along random
@@ -519,11 +519,11 @@ def relay_crack(R, nb, plan, seats, tol, margin, rng, draws=150, max_splits=-1, 
     return None
 
 
-# ---------------------------------------------------------------- extension kick (redesigned 2026-12-04, the user's design)
+# ---------------------------------------------------------------- extension kick (redesigned 2026-12-04)
 
-EXTEND_DONOR_MARGIN = 0.10  # donors: opponent-held districts won by more than 10 margin points (user, 2026-12-04)
-EXTEND_SEEDS = 4  # each donor's most favorable precincts as cluster seeds (user)
-EXTEND_CAP = 0.33  # path + cluster at most 33% of a district's population (user)
+EXTEND_DONOR_MARGIN = 0.10  # donors: opponent-held districts won by more than 10 margin points
+EXTEND_SEEDS = 4  # each donor's most favorable precincts as cluster seeds
+EXTEND_CAP = 0.33  # path + cluster at most 33% of a district's population
 
 
 def _pieces(b, d, land_nb, pop):
@@ -797,7 +797,7 @@ def _kill_engines(tmps):
 
 
 def _credit(meta, i):
-    """The user credited for served map i (author, or the map it was polished from), or None. Rolling rounds keep this,
+    """The person credited for served map i (author, or the map it was polished from), or None. Rolling rounds keep this,
     not the index: a later selection can shorten the plan list, and the index then points past its end (2026-12-06)."""
     if i is None:
         return None
@@ -847,7 +847,7 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
         w = ((1.0 + 4.0 * head) * (0.7 ** min(s["stale"], 6)) * (1.5 if s.get("last_gain", -9) >= S["round"] - 2 else 1)
              * (reach_boost if e["margin"] < 0 else 1.0) * (expected_boost if e["margin"] != 0 else 1.0))
         if UNIVERSAL:
-            # universal run (user, 2026-12-05): settings at the vote bound are skipped; 3x for the focus settings --
+            # universal run: settings at the vote bound are skipped; 3x for the focus settings --
             # no compactness level, In reach (re-weighted 90/7.5/2.5, never re-searched), a seat or more below the
             # bound, and the +5/+15 settings new for states of 4 seats or fewer
             if bound - e["wins"] <= 1e-9:
@@ -902,10 +902,10 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
     factor = int(meta.get("max_steps", 20_000)) / cfg["steps"][chamber]
     search = dict(max_steps=steps, chunk_steps=max(1, int(2_000 * factor)) if factor < 1 else 2_000, level_max_steps=steps,
                   min_improvement=1e-4,  # (gerrymanders: a flat 0.0001 -- a share of the score stopped tries early, 2026-12-05)
-                  min_gain_phase_rel=0.02,  # (and under 2% of the phase's gain so far: flat too -- user, 2026-12-05)
+                  min_gain_phase_rel=0.02,  # (and under 2% of the phase's gain so far: flat too)
                   patience=4 if factor < 1 else int(math.floor(4.5 * factor)))
     if start_plan is not None:
-        # submission follow-ups: stop after at most 3 flat chunks in a row (user, 2026-12-05)
+        # submission follow-ups: stop after at most 3 flat chunks in a row
         search["patience"] = min(search["patience"], 3)
     sw = cfg["seat_weights"]
     seat_weights = {"progress_weight": sw["progress"], "safety_weight": sw["safety"], "line_safety": 1, "packing_weight": sw["packing"],
@@ -1128,7 +1128,7 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
                     results, note = [], "failed"
                 count(jid, results, note)
             past = deadline is not None and time.time() > deadline
-            # past the time cap: stop at once, dropping the tries still running (user, 2026-12-06; it waited until under
+            # past the time cap: stop at once, dropping the tries still running (it waited until under
             # 10% of the workers were busy, and two slow tries held Washington ~20 minutes past its cap)
             if past:
                 cut = len(R_["inflight"])
@@ -1165,7 +1165,7 @@ def round_once(code, chamber, n_tries, rng, log, focus=None, start_plan=None, cr
                     jid, results, used, note = next(it)
                 count(jid, results, note)
                 # past the time limit (deadline: given from a run's second round on): the round ends here, keeping what
-                # the finished tries found (any tries still running are dropped; user, 2026-12-06)
+                # the finished tries found (any tries still running are dropped)
                 if deadline is not None and time.time() > deadline:
                     cut = len(jobs) - len(done_ids)
                     break
@@ -1423,8 +1423,8 @@ def followup(code, chamber, path, tries, rng, log):
     log(f"[{code} {chamber}] follow-up from {Path(path).name} ({target}): {len(keys)} settings")
     _, mine = round_once(code, chamber, tries, rng, log, focus=keys, start_plan=plan,
                          credit=j.get("author") or "a user", no_polish=True,
-                         soft_deadline=time.time() + 30,  # (30 seconds of search: user, 2026-12-10)
-                         hard_deadline=time.time() + 15 * 60)  # (backstop: at most 15 minutes, user 2026-12-05)
+                         soft_deadline=time.time() + 30,  # (30 seconds of search)
+                         hard_deadline=time.time() + 15 * 60)  # (backstop: at most 15 minutes)
     meta = json.loads((web / f"optimized_{chamber}.json").read_text())
     with gzip.open(web / f"optimized_{chamber}.bin.gz") as f:
         served = np.frombuffer(f.read(), dtype=np.uint8).reshape(len(meta["plans"]), p["n"])

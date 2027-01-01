@@ -1,4 +1,4 @@
-"""Keeping the saved optimized maps when precincts or limits change (user, 2026-12-24: port and nudge them, no full search).
+"""Keeping the saved optimized maps when precincts or limits change (port and nudge them, no full search).
 
     pipeline/limited.sh .venv/bin/python pipeline/optimize/rebuild.py COMMAND ...
 
@@ -42,7 +42,7 @@ ROOT = HERE.parents[1]
 
 # ---------------------------------------------------------------------- port
 
-PORT_HELP = """Carry every saved optimized map of a rebuilt state onto its new units (user, 2026-12-24: always, before any search).
+PORT_HELP = """Carry every saved optimized map of a rebuilt state onto its new units (always, before any search).
 
     python pipeline/optimize/rebuild.py port STATE OLD_FOLDER [--keep-current]
 
@@ -125,7 +125,7 @@ def port_main():
 
 # --------------------------------------------------------------------- nudge
 
-NUDGE_HELP = """Maps that fall just under a compactness level when the levels move (user, 2026-12-24 and 2026-12-28: nudge them back, never search anew).
+NUDGE_HELP = """Maps that fall just under a compactness level when the levels move (nudge them back, never search anew).
 
     pipeline/limited.sh .venv/bin/python pipeline/optimize/rebuild.py nudge GA house --new data/staging/ranking/GA --out DIR [--list]
 
@@ -212,7 +212,7 @@ def nudge_main():
 
 # ------------------------------------------------------------------ repolish
 
-REPOLISH_HELP = """One quick polish of every map in a set on its own setting's score (user, 2026-12-30: even population joined the tie-breaker).
+REPOLISH_HELP = """One quick polish of every map in a set on its own setting's score (even population joined the tie-breaker).
 
     pipeline/limited.sh .venv/bin/python pipeline/optimize/rebuild.py repolish GA house --src DIR --seconds 20 --out DIR [--limit N]
 
@@ -258,7 +258,7 @@ def repolish_one(job):
         return i, None, "breaks a rule as served; left alone"
     off = lambda: pop_off(P.a + 1, G["ctx"].pop, P.k, P.tol)  # noqa: E731
     o0, c0, k0, everyone = off(), P.compact(P.a), P.cur, np.ones(P.k, np.uint8)
-    if G["heavy"]:  # (user, 2026-12-31: akin to the site's Heavy)
+    if G["heavy"]:  # (akin to the site's Heavy)
         P.run(seconds, until_stall=True)
         P.stage()
         P.escape(seconds)
@@ -340,11 +340,11 @@ def repolish_main():
 
 # ---------------------------------------------------------------------- lost
 
-LOST_HELP = """Search again the settings that lost their map when a limit moved (user, 2026-12-24).
+LOST_HELP = """Search again the settings that lost their map when a limit moved.
 
 A compactness level is relative to the most compact map known and the county limit to the fewest splits known, so a better
 map of either kind can push another setting's map out. optimize.py lists those settings in data/build/<STATE>/
-lost_<chamber>.json (record_lost). This rescues them (user, 2026-12-24): for each, the best map ever served for it is nudged back
+lost_<chamber>.json (record_lost). This rescues them: for each, the best map ever served for it is nudged back
 under the limits, by one short search from that map (MANDER_FAIR_NEAR=only), then polished. A setting that never had a better
 map is skipped. Only a setting still worse than its best random map gets the full search. Old maps stay pooled, so a setting
 never gets worse. Each setting listed is handled once.

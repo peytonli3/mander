@@ -1,5 +1,5 @@
 """The last step after any change to a built state's shapes or maps: checks the finished folder, changes nothing
-(user, 2026-12-15: checks go last, after the gaps are filled and everything is rewritten).
+(checks go last, after the gaps are filled and everything is rewritten).
 
     .venv/bin/python pipeline/build/check_state.py NEW_DIR [--old OLD_DIR --old-archive DIR --archive DIR] [--json FILE]
 

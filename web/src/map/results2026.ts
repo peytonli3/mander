@@ -1,4 +1,4 @@
-// The November 2026 results by district (user, 2026-12-29), shown on the current maps only (pipeline/site/results_2026.py).
+// The November 2026 results by district, shown on the current maps only (pipeline/site/results_2026.py).
 // Colors: the margin where the two leading candidates are a Democrat and a Republican, else the winner's party in one flat color,
 // the deepest shade where only that party ran.
 import { DEM_BLUE, IND_GOLD, REP, RESULT_FLAT } from "../shared/colors";
@@ -136,7 +136,7 @@ export function tally(ds: Districts): Tally {
   return t;
 }
 
-const SHOWN_SHARE = 0.05; // (user, 2026-12-29: besides the two leading candidates and the winners, only those over 5%)
+const SHOWN_SHARE = 0.05; // (besides the two leading candidates and the winners, only those over 5%)
 /** Hover rows: the candidates with votes and share, the winners in bold. */
 export function contestRows(ks: Contest[] | undefined, esc: (s: string) => string): string {
   if (!ks?.length) return `<div class="muted tt-note">Not up in 2026</div>`;

@@ -1,4 +1,4 @@
-"""Files behind the Draw tab's Export menu (user, 2026-12-14), per state:
+"""Files behind the Draw tab's Export menu, per state:
 
     .venv/bin/python pipeline/build/export_files.py RI [CA ...]        (MANDER_TRIAL=1: the trial folders)
 

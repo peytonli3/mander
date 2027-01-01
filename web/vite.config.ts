@@ -48,7 +48,7 @@ function pageTags(): Plugin {
   };
 }
 
-/** The maps page asks for its first files at once, before its code is in (user, 2026-12-27). */
+/** The maps page asks for its first files at once, before its code is in. */
 function firstFiles(): Plugin {
   return {
     name: "mander-first-files",
@@ -87,7 +87,7 @@ function siteData(): Plugin {
   };
 }
 
-/** Localhost only (user, 2026-12-28; it was on the site until 2026-12-25): POST /__submit-plan saves a drawn map in
+/** Localhost only (it was on the site until 2026-12-25): POST /__submit-plan saves a drawn map in
  *  data/submissions/<STATE>/ and pools it with the chamber's maps (optimize.py --merge --add-plans), so it becomes the best map
  *  wherever it ranks first. Then a short search from it, where it is close (scheduler.py --submission). One at a time. A map
  *  that leads to nothing isn't kept. */
@@ -121,7 +121,7 @@ function submitPlan(): Plugin {
             if (!(j?.format === "mander-plan" && /^[A-Z]{2}$/.test(j.state) && /^[a-z]+$/.test(j.chamber) && Array.isArray(j.assignment) &&
               j.assignment.length === j.n_precincts && j.assignment.every((x: unknown) => Number.isInteger(x) && (x as number) >= 1 && (x as number) <= j.seats)))
               return reply(400, { error: "every precinct needs a district" });
-            delete j.author; // (names aren't kept; user, 2026-12-29)
+            delete j.author; // (names aren't kept)
             const id = `${j.chamber}-${new Date().toISOString().replace(/[-:]/g, "").replace(/\..*/, "").replace("T", "-")}`;
             const file = resolve(ROOT, "data/submissions", j.state, `${id}.json`), served = resolve(DATA, j.state, "submissions", `${id}.json`);
             for (const f of [file, served]) { mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, JSON.stringify(j)); }

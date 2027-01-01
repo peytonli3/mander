@@ -80,7 +80,7 @@ export interface StateData {
 declare const __DATA_V__: Record<string, string> | null;
 export const BUILT = __DATA_V__ !== null;
 
-/** Files the first view can do without: they give way to the map (user, 2026-12-27). */
+/** Files the first view can do without: they give way to the map. */
 const LATER = /\/(demographics|census_extra|states_extra|order|optimized_\w+|ensemble_\w+)\./;
 
 /** A file's bytes, unpacked if gzipped (some hosts have the browser unpack .gz already); null if it isn't there. */
@@ -124,7 +124,7 @@ export async function getPlans(code: string, file: string, dtype: string, n: num
   return out;
 }
 
-// "?trial" (user, 2026-12-26): features not on the main site -- custom maps of any size, national maps to draw, multi-member
+// "?trial": features not on the main site -- custom maps of any size, national maps to draw, multi-member
 // districts -- on the site's own data. "?trial=data" also loads a trial build of the data from data-trial/ (web/public/data-trial,
 // a link to data/trial made only for local trial work; the build leaves it out).
 const trialKey = new URLSearchParams(location.search).get("trial");

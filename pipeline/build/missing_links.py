@@ -5,7 +5,7 @@
 The build adds water links, bridges and ferries, then finish_state.py gives a unit's separate pieces to their neighbors or
 makes them units. Two units that touched only through such a piece no longer do, and the build never looked for a bridge
 there because they touched (Mustang Island, Texas). So the links are looked for again on the final shapes, with the build's
-own rules (`find`; user, 2026-12-15: "make bridge/ferries the last step of the build process" -- finish_state.py calls it
+own rules (`find`; finish_state.py calls it
 last, before the checks): water links (up to water_contiguity_m between landmasses, both ends populated), bridges
 (water_crossings), ferries (add_ferries); then a link over another unit goes to the first unit it crosses, and an empty
 island keeps one connection. Run by itself, this only reports: each finding says whether the two units were connected

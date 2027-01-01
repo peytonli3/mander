@@ -79,19 +79,19 @@ def seed_plan(g, seats, ideal, tol, rng, label):
     from gerrychain import Graph
     from gerrychain.partition import recursive_tree_part
     graph = Graph.from_networkx(g)
-    for attempt in range(10):  # (user, 2026-12-14: 10 tries; no chain that ever succeeded needed more than 7)
+    for attempt in range(10):  # (10 tries; no chain that ever succeeded needed more than 7)
         try:
             return recursive_tree_part(graph, range(1, seats + 1), ideal, "pop", tol, rng=rng)
         except RuntimeError:
             print(f"[{label}] seed attempt {attempt} failed; retrying", flush=True)
-    return None  # the chain is dropped; the run keeps the chains that started (user, 2026-12-14)
+    return None  # the chain is dropped; the run keeps the chains that started
 
 
 START = {}  # {"plan": districts of every unit}: --start-enacted, the map every chain begins from (else its own random seed plan)
 
 
 def enacted_start(p, g, district, seats, tol, seed=0):
-    """The enacted map as a starting map (user, 2026-12-16: chambers whose units are too coarse for random seed plans), with
+    """The enacted map as a starting map (chambers whose units are too coarse for random seed plans), with
     cut-off parts rejoined and every district brought inside the population limit (optimize.repair_plan)."""
     from pipeline.optimize.optimize import repair_plan
     pop, a = np.array(p["pop"], float), np.array(district, dtype=np.int64)
@@ -413,7 +413,7 @@ def minority_gaps(P, seats, vap, g):
 
 
 def minority_stats(code):
-    """Racial representation gap of every random plan (user, 2026-12-22): the minority setting's squared loss (per group, seats
+    """Racial representation gap of every random plan: the minority setting's squared loss (per group, seats
     credited - fair share, squared, summed), added to ensemble_<chamber>_stats.json as "minority_gap" for the metrics table."""
     from pipeline.optimize.optimize import GROUP_COLS
     web = WEB_ROOT / code

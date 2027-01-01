@@ -1,11 +1,11 @@
-"""More 2026 U.S. Senate and governor results (user, 2026-12-27), for the states without a Redistricting Data Hub block file.
+"""More 2026 U.S. Senate and governor results, for the states without a Redistricting Data Hub block file.
 Data views only, like every race built by elections.py.
 
 Sources, each checked against the state's official county totals (Call the Map's counties.csv, read from the election offices):
   callthemap    Call the Map, precinct returns (CC BY 4.0), data/raw/US/callthemap2026/p_<RACE>-<ST>.csv
   openelections OpenElections, data/raw/<ST>/2026/openelections/*.csv
                 (Texas: Dallas and Tarrant from OpenData, county election sites, data/raw/TX/2026/opendata/*.csv)
-  tennessee     Tennessee Secretary of State, results by precinct, data/raw/manual2026/TN/20261103ResultsbyPrecinct.xlsx (saved by the user)
+  tennessee     Tennessee Secretary of State, results by precinct, data/raw/manual2026/TN/20261103ResultsbyPrecinct.xlsx (downloaded by hand)
   rdh           Redistricting Data Hub, 2026 precinct results and boundaries (Georgia)
   idaho         Idaho Secretary of State, results export, data/raw/ID/2026/export-nov2026.json
   wisconsin     Wisconsin Elections Commission, certified ward-by-ward report, data/raw/manual2026/WI/wi_2026_ward_by_ward.xlsx
@@ -46,7 +46,7 @@ SOURCE_OF = {**{s: "callthemap" for s in ("AZ", "MN", "VA", "MA", "CT", "NH", "R
              **{s: "openelections" for s in ("AL", "KS", "OK", "SD", "PA", "KY", "SC", "TX")}, "GA": "rdh", "ID": "idaho", "WI": "wisconsin", "TN": "tennessee"}
 MAX_UNPLACED = 0.05  # most of a state's votes that may be in precincts not found, besides those reported countywide (Call the Map's own rule: 95% of votes placed)
 
-APPROXIMATE = {"TX", "SD"}  # marked approximate on the page (user, 2026-12-27): TX, over that limit, 87 counties have no precinct
+APPROXIMATE = {"TX", "SD"}  # marked approximate on the page: TX, over that limit, 87 counties have no precinct
                              # results yet; SD, about a fifth of the votes are reported countywide or in precincts not found
 
 

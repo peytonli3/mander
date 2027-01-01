@@ -23,19 +23,19 @@ export interface NatSetting {
 }
 /** A state's part of the visitor's national map: its number of districts, and the drawing if there is one. */
 export type OwnPart = { seats: number; assign: ArrayLike<number> | null; reps?: number[] }; // (reps: each district's, where they have several)
-export const DEFAULT_NAT: NatSetting = { plan: "enacted", kind: "gerrymander", target: "rep", margin: 0, county: false, level: 1 }; // (≥ 40% compact by default, user 2026-12-19)
+export const DEFAULT_NAT: NatSetting = { plan: "enacted", kind: "gerrymander", target: "rep", margin: 0, county: false, level: 1 }; // (≥ 40% compact by default)
 
 export type NatView = "house" | "precincts" | "counties";
 /** One House seat of the shown maps: its state, district number (0: at large) and two-party Democratic share. */
 export interface SeatRow { abbr: string; d: number; share: number }
-/** The presidential results the national view shows (user, 2026-12-10): 2024 (precincts.json, what every map is
+/** The presidential results the national view shows: 2024 (precincts.json, what every map is
  *  scored on) or 2020 (each state's election_pres2020.json, display only). */
 export type NatYear = 2024 | 2020;
 let year: NatYear = 2024;
 let group: Group | null = null; // a group's share of the voting-age population colors the map (as inside a state)
-// the 2020 -> 2024 swing map (user, 2026-12-12): colored by each area's shift in margin; votes and seats stay 2024
+// the 2020 -> 2024 swing map: colored by each area's shift in margin; votes and seats stay 2024
 let swingMap = false;
-let swingRev = false; // (user, 2026-12-22: 2024 -> 2020 too; its shifts flip sign)
+let swingRev = false; // (2024 -> 2020 too; its shifts flip sign)
 /** 2026 results by district: the map value of a state's district (house view), or null. */
 let results: ((abbr: string, d: number, dem: number, rep: number) => number) | null = null; // (dem, rep: the district's votes in the year shown)
 let resultsShift = false; // (the values are shifts, not shares)
@@ -177,7 +177,7 @@ export function pick(st: Pick<StateNat, "enacted" | "before" | "random" | "opt">
   return { assign: null, note: "no map for this party" };
 }
 
-/** Precinct lines by zoom: only close up on the maps to look at (user, 2026-12-25: they washed out areas of many small
+/** Precinct lines by zoom: only close up on the maps to look at (they washed out areas of many small
  *  precincts); from farther out in draw mode, where precincts are painted. */
 export const precinctLineOpacity = (closeUp: boolean) =>
   closeUp ? ["interpolate", ["linear"], ["zoom"], 10, 0, 13, 0.6] : ["interpolate", ["linear"], ["zoom"], 6, 0, 9, 0.6];

@@ -41,7 +41,7 @@ from pipeline.core.paths import ARCHIVE_ROOT, BUILD_ROOT, SUBMISSIONS_ROOT, WEB_
 
 def split_limit(min_splits, cfg, seats):
     """County-mode split limit: the fewest splits found plus 25% (rounded up) or 2 extra splits, whichever is more
-    (user, 2026-12-22: states with few splits had no room -- 0 splits left a limit of 0; each extra split frees a whole
+    (states with few splits had no room -- 0 splits left a limit of 0; each extra split frees a whole
     boundary, so a fixed minimum rather than one growing with the number of districts). `seats` is unused."""
     return min_splits + max(math.ceil(min_splits * cfg["county_split_slack"] - 1e-9), cfg["county_split_min_extra"])
 
@@ -549,7 +549,7 @@ def plan_key(plan):
 
 def add_existing(cands, folder, chamber, n, prov=None):
     """Add the plans in an existing optimized_<chamber> output to the candidate pools. prov (optional dict):
-    plan -> name of the user whose submitted map it was drawn from (kept across merges)."""
+    plan -> name of the person whose submitted map it was drawn from (kept across merges)."""
     meta = json.loads((folder / f"optimized_{chamber}.json").read_text())
     with gzip.open(folder / f"optimized_{chamber}.bin.gz") as f:
         plans = np.frombuffer(f.read(), dtype=np.uint8).reshape(len(meta["plans"]), n)
@@ -563,20 +563,20 @@ def add_existing(cands, folder, chamber, n, prov=None):
     return meta
 
 
-# (the Average random map, kind "typical", was dropped on 2026-12-12 (user): it matched the Symmetric random map's seats in
+# (the Average random map, kind "typical", was dropped on 2026-12-12: it matched the Symmetric random map's seats in
 # 36 of 44 states; its target is still computed, the Symmetric target is built from it, and its maps stay in the pools)
 FAIR_KINDS = ("competitive", "competitive_county", "proportional", "proportional_county", "symmetric", "symmetric_county",
               "minority", "minority_county")
 
-# Proportional minority representation (user, 2026-12-21; statehouses too since 2026-12-25; states with "minority": True in states.py): minus
+# Proportional minority representation (statehouses too since 2026-12-25; states with "minority": True in states.py): minus
 # the sum over groups of |the group's credit - its share of the state's adults x seats|; a district's credit per group is
 # its share of the voting-age population cubed, over the sum of the cubes across groups (each district adds up to 1;
 # 51-49 and 49-47-4 score alike, a 70% district counts 0.93). (Before, same day: majority districts on a curve 0.2
 # points wide around 50%, rounded targets -- no credit short of 50%, and districts with no majority at all.)
 GROUP_COLS = ("hisp", "black", "asian", "native", "pacific", "white")
 GROUP_POWER = 3.0
-GROUP_SQUARED = os.environ.get("MANDER_GROUP_LOSS") != "plain"  # (user, 2026-12-21: squared gaps to the targets)
-MINORITY_START_DIFF = 0.15  # (user, 2026-12-22) minority search starts: at least 15% of residents different from each other
+GROUP_SQUARED = os.environ.get("MANDER_GROUP_LOSS") != "plain"  # (squared gaps to the targets)
+MINORITY_START_DIFF = 0.15  # minority search starts: at least 15% of residents different from each other
 _MINORITY = {}
 
 
@@ -623,7 +623,7 @@ def profile_base(kind):
 def typical_target(code, chamber, seats, ctx, n_max=2000):
     """The "Typical" map's target (2026-12-05): the random maps' mean sorted district Dem shares, and the per-state
     weight w = 1 / (the random maps' average squared distance to it), so an average random map scores -1 and a perfect
-    match 0 (user's choice). None if the chamber has no random maps."""
+    match 0. None if the chamber has no random maps."""
     key = (code, chamber)
     if key in _TYPICAL:
         return _TYPICAL[key]
@@ -638,7 +638,7 @@ def typical_target(code, chamber, seats, ctx, n_max=2000):
     mu = S.mean(0)
     d2 = float(((S - mu) ** 2).sum(1).mean())
     _TYPICAL[key] = {"target": [round(float(x), 6) for x in mu], "weight": round(1.0 / max(d2, 1e-12), 4)}
-    # Symmetric random map (internally "symmetric"; 2026-12-11, user's choice; replaced the Vote-matched random map of
+    # Symmetric random map (internally "symmetric"; 2026-12-11; replaced the Vote-matched random map of
     # 2026-12-10): the random maps' shape made symmetric between the parties, t_k = (mu_k + 2m - mu_{n+1-k}) / 2
     # (m = their average district share, which no map can change), so both parties get the same winner's bonus
     # (partisan symmetry: King & Browning 1987, Gelman & King 1994); clipped to the hard bounds (share_bounds)
@@ -654,10 +654,10 @@ def typical_target(code, chamber, seats, ctx, n_max=2000):
     lo_s, hi_s = share_bounds(code, seats, ctx)
     tb = np.clip(t, lo_s, hi_s)
     d2s = float(((S - tb) ** 2).sum(1).mean())
-    # seat term (user, 2026-12-10): minus c x |map's expected seats - the target's|, c = 1 (a 1-seat gap costs as much
+    # seat term: minus c x |map's expected seats - the target's|, c = 1 (a 1-seat gap costs as much
     # as a typical random map's whole-profile distance): the profile distance alone can't tell a district at 49% from
     # one at 51% (Tennessee: the map matched the shape but won 1 seat for the target's 3)
-    # since 2026-12-15 (user) the term is the mean of two gaps, SYMMETRIC_SEAT_WEIGHT each: over swings, and at the 2024
+    # since 2026-12-15 the term is the mean of two gaps, SYMMETRIC_SEAT_WEIGHT each: over swings, and at the 2024
     # vote itself (PA House met the swing average exactly, 99.7 seats, but won 105 for the target's 100 at the 2024 vote)
     _SYMMETRIC[key] = {"target": [round(float(x), 6) for x in tb], "weight": round(1.0 / max(d2s, 1e-12), 4),
                        "seat_target": round(exp_seats(tb), 4), "seat_weight": SYMMETRIC_SEAT_WEIGHT, "seat_sigma": sigma,
@@ -765,9 +765,9 @@ def fair_fraction(pc, kind):
     return pc["pp_fraction"] if kind.startswith(("proportional", "minority")) else pc.get("competitive_pp_fraction", pc["pp_fraction"])
 
 
-COMPETITIVE_FLAT = 0.005  # (user, 2026-12-12) full credit under a 1-point margin: the search doesn't chase exact ties
-SYMMETRIC_SEAT_WEIGHT = 0.5  # (user, 2026-12-15) each of the two seat gaps, over swings and at the 2024 vote: one seat off on both costs 1
-COMPETITIVE_SEAT_WEIGHT = 1.0  # (user, 2026-12-12: 0.5, then 2, then 1) a seat off the target costs one whole competitive district
+COMPETITIVE_FLAT = 0.005  # full credit under a 1-point margin: the search doesn't chase exact ties
+SYMMETRIC_SEAT_WEIGHT = 0.5  # each of the two seat gaps, over swings and at the 2024 vote: one seat off on both costs 1
+COMPETITIVE_SEAT_WEIGHT = 1.0  # (0.5, then 2, then 1) a seat off the target costs one whole competitive district
 
 
 def competitive_value(s, sym=None):
@@ -788,7 +788,7 @@ def competitive_value(s, sym=None):
 
 
 def competitive_seat_target(sym):
-    """Seats the competitive maps aim for (2026-12-12, user: "everything is optimized based on 2024"): the Symmetric
+    """Seats the competitive maps aim for (since 2026-12-12): the Symmetric
     random map's target district shares counted at the 2024 vote, with the site's seat curve (EXPECTED_SPREAD, 0.2
     points; the engine's Student-t curve, as the score here). Was the Symmetric map's seat target over its swing range."""
     return float(sum(1 - _t4_cdf((0.5 - x) / EXPECTED_SPREAD) for x in sym["target"]))
@@ -850,7 +850,7 @@ def _t4_partial(x):
 
 def weighted_seat_gap(s, statewide, sigma):
     """E over swings S = sigma x T, T ~ Student's t with 4 degrees of freedom, of |seats(S) - k * clip(statewide + S, 0, 1)|
-    (see proportional_value). The t replaced a normal of the same scale on 2026-12-05 (user's choice, following
+    (see proportional_value). The t replaced a normal of the same scale on 2026-12-05 (following
     election-forecasting practice: fatter tails for big swings)."""
     k = len(s)
     flips = sorted(0.5 - x for x in s)
@@ -1108,7 +1108,7 @@ def assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov=None
     m = plan_metrics(every, seats, ctx)
     chosen["compact"] = choose(every, list(m["pp_mean"]),
                                lambda k, b: k >= b * (1 - base_slack["compact"]))
-    # (user, 2026-12-18) two county maps: the fewest county splits (then most compact), which sets the split limit; and the
+    # two county maps: the fewest county splits (then most compact), which sets the split limit; and the
     # most compact map within that limit (until then "most compact, counties" was the fewest-splits map)
     chosen["fewest_splits"] = choose(every, list(zip(-m["county_splits"], m["pp_mean"])),
                                      lambda k, b: k[0] == b[0] and k[1] >= b[1] * (1 - base_slack["compact"]))
@@ -1138,7 +1138,7 @@ def assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov=None
     fair_floor = {}
     profs = profile_targets(code, chamber, seats, ctx)
     typ = profs["typical"]
-    # every fair setting selects from every valid map found (user, 2026-12-10; was: its own searches' maps only), as
+    # every fair setting selects from every valid map found (was: its own searches' maps only), as
     # the most compact maps do: a gerrymander or another fair map can score better for a fair setting
     every_u, seen_e = [], set()
     for pl in every:
@@ -1170,10 +1170,10 @@ def assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov=None
             tie = tie_every[j]
             bad = mk["pp_mean"][j] + 1e-9 < fair_floor[kind] or (county and mk["county_splits"][j] > split_cap)
             keys.append(core + tie - (1000 if bad else 0))
-        # up to alternatives "max" (5) maps per fair setting with no closeness limit on the fair score (user,
-        # 2026-12-09): the best clearly different maps (>= min_difference of residents moved, >= min_pp_ratio as
+        # up to alternatives "max" (5) maps per fair setting with no closeness limit on the fair score
+        # (2026-12-09): the best clearly different maps (>= min_difference of residents moved, >= min_pp_ratio as
         # compact), each at the setting's compactness level and county-split cap
-        # fair alternatives within a score gap of #1 (user, 2026-12-10): competitive 0.5, proportional 0.1 (the
+        # fair alternatives within a score gap of #1: competitive 0.5, proportional 0.1 (the
         # limits before 2026-12-09), average and symmetric random map 0.25 (average random map scores about -1)
         gap = base_slack.get(kind.removesuffix("_county"), 0.0)
         chosen[kind] = choose(pool_k, keys, lambda k, b, g=gap: k > -500 and k >= b - g, list(mk["pp_mean"]))
@@ -1204,11 +1204,11 @@ def assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov=None
                 extra["pp_floor"] = fair_floor[kind]
             add(kind, plan, **({k: v for k, v in prop_info.items() if k != "pp_floor"} if kind.startswith("proportional") else {}),
                 **extra)
-    # (2026-12-15, user: "yes"): a chamber whose gerrymanders were never searched (a fair-only run, e.g. the trial
+    # (2026-12-15) a chamber whose gerrymanders were never searched (a fair-only run, e.g. the trial
     # statehouses) serves no gerrymander settings, rather than the most lopsided random maps on file; the flag turns on
     # with the first gerrymander search and stays on (files from before the flag: on)
     gerry_on = meta_extra.get("gerrymanders", True)
-    # (user, 2026-12-20) statehouses get power gerrymanders only: the seat-count gerrymander settings are U.S. House only
+    # statehouses get power gerrymanders only: the seat-count gerrymander settings are U.S. House only
     for target in (("rep", "dem") if gerry_on and chamber == "congress" else ()):
         for margin in margins_for(cfg, seats):
             for county in (False, True):
@@ -1225,10 +1225,10 @@ def assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov=None
                     best_k = max(keys, key=keys.get)
                     best_key = keys[best_k]
                     # near-optimal alternatives: at least as many districts past the setting's line ("Any": seats won) and a
-                    # score within the slack, clearly different from every map already kept. One rule for every setting (user,
-                    # 2026-12-25; the others had to match the best score exactly, so they had almost none)
+                    # score within the slack, clearly different from every map already kept. One rule for every setting
+                    # (since 2026-12-25; the others had to match the best score exactly, so they had almost none)
                     past = {k: hard_wins(share_all[k], target, margin) for k in keys}
-                    # ("Any" and +5..+20: the same seats and a near tie-breaker (user, 2026-12-28); In reach: one sum)
+                    # ("Any" and +5..+20: the same seats and a near tie-breaker; In reach: one sum)
                     level = 2 if margin >= 0 else 0
                     near = sorted((k for k, key in keys.items() if k != best_k and past[k] >= past[best_k]
                                    and (margin < 0 or key[:2] == best_key[:2])
@@ -1279,7 +1279,7 @@ def assemble_unlocked(code, chamber, cands, prop, out_dir, meta_extra, prov=None
                         add("gerrymander", pool[k], target=target, margin=margin, county=county,
                             pp_floor=floor, wins=shown_wins(share_all[k], target, margin), **extra)
     # power gerrymanders (trial; chambers with a "supermajority" in states.py): per party, county setting and compactness
-    # level, ranked like +5..+20 (user, 2026-12-14): the power score in seat units (power.py) plus the tie-breakers every
+    # level, ranked like +5..+20: the power score in seat units (power.py) plus the tie-breakers every
     # setting shares, one straight sum, among every map found; alternatives by the same rule as the seat settings
     sup = ch.get("supermajority") if gerry_on else None
     if sup:
@@ -1418,7 +1418,7 @@ def record_fallen(code, chamber, out_dir, levels, ctx, seats):
 
 
 def record_lost(code, chamber, out_dir, entries, plans, ctx, seats, profs, pc, split_cap, levels, fair_floor):
-    """(user, 2026-12-24) A limit moved (a compactness level rose, or the county-split limit fell): every fair map and power
+    """A limit moved (a compactness level rose, or the county-split limit fell): every fair map and power
     gerrymander whose best map no longer meets its setting's limit, and whose replacement scores lower, is listed in
     data/build/<STATE>/lost_<chamber>.json; pipeline/optimize/rebuild.py lost searches just those settings again. (U.S. House seat
     gerrymanders: record_fallen, the scheduler and refine.)"""
@@ -1518,7 +1518,7 @@ def merge(code, chamber, folders, out_dir, plan_files=()):
 
 
 def attribute(code, chamber, entries, plans, pop, seats, prov, close=0.05):
-    """No map carries the name of who drew it (user, 2026-12-29): takes out any it came with."""
+    """No map carries the name of who drew it: takes out any it came with."""
     for e in entries:
         e.pop("author", None)
         e.pop("based_on", None)
@@ -1592,10 +1592,10 @@ def tidy_up(code, chamber, folder, out_dir, steps, tmp=None, margins=None, compa
     tie-breaker (safety of won seats, mean PP, PP of the least compact district; seats can't drop),
     pool the results with the folder's plans, select again and write to out_dir. compact=True: re-polish the most
     compact maps (plain and county-following) instead, e.g. after a change to the compactness measure; the
-    gerrymanders' compactness levels are set from them at the merge. seconds: a quick search instead (user, 2026-12-24: 10 s per
+    gerrymanders' compactness levels are set from them at the merge. seconds: a quick search instead (10 s per
     map after porting a rebuilt state's maps): each setting's own map, that long, with the regular search's weights. only: just these
-    settings, "target|margin|county 0/1", without a compactness level (user, 2026-12-24: the settings trade_check.py flags).
-    unchanged: served_key of the maps to leave alone (user, 2026-12-24: county-limit reruns touch up only what changed)."""
+    settings, "target|margin|county 0/1", without a compactness level (the settings trade_check.py flags).
+    unchanged: served_key of the maps to leave alone (county-limit reruns touch up only what changed)."""
     st = STATES[code]
     cfg = st["optimize"]
     tol = st["chambers"][chamber]["pop_tolerance"]
@@ -1929,7 +1929,7 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
         return [0.0] + [round(base_pp + fr * (top - base_pp), 4) for fr in cfg["pp_floor_fractions"]]
 
     levels = {False: floors(max_pp), True: floors(max_pp_county)}
-    # county mode starts from the best county-following gerrymander on file for the same party and margin (user, 2026-12-24;
+    # county mode starts from the best county-following gerrymander on file for the same party and margin (since 2026-12-24;
     # before: the party-neutral most compact county-following map, now only without one, and for further restarts)
     county_start = {}
     mf = web / f"optimized_{chamber}.json"
@@ -1943,7 +1943,7 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
                 if e["kind"] == "gerrymander" and e["county"] and not e.get("rank") and e["pp_floor"] == 0:
                     county_start[(e["target"], e["margin"])] = arr[i].astype(np.int64)
         print(f"[{chamber}] county mode: {len(county_start)} searches start from the saved county-following gerrymanders", flush=True)
-    # county-limit reruns (--reuse-base --county-modes 1; user, 2026-12-24): a setting whose saved maps already win the most
+    # county-limit reruns (--reuse-base --county-modes 1): a setting whose saved maps already win the most
     # seats the votes allow (vote_bound) at every compactness level is not searched, and the final tidy-up below
     # re-polishes only the maps this run changed
     limit_rerun = reuse_base and keep_existing and not power_only and not only_base and not only_submissions \
@@ -2004,7 +2004,7 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
         meta_on = json.loads((web / f"optimized_{chamber}.json").read_text())
         with gzip.open(web / f"optimized_{chamber}.bin.gz") as fh:
             plans_on = np.frombuffer(fh.read(), dtype=np.uint8).reshape(len(meta_on["plans"]), p["n"])
-        # MANDER_POWER_LEVELS="rep|0|3,dem|1|2" (user, 2026-12-26: search only the levels that lost their map): party|county|level;
+        # MANDER_POWER_LEVELS="rep|0|3,dem|1|2" (search only the levels that lost their map): party|county|level;
         # each is searched at that compactness level alone, from the maps ever served closest under it that no other
         # beats on both chance of power and compactness
         only_lv = [x.split("|") for x in os.environ.get("MANDER_POWER_LEVELS", "").split(",") if x]
@@ -2105,10 +2105,10 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
         return [pls[j] for _, j in scored[:k]]
 
     def near_miss(kind, tgt):
-        """MANDER_FAIR_NEAR=1 (user, 2026-12-24: fair maps lost when a compactness minimum or county limit moved): the best
+        """MANDER_FAIR_NEAR=1 (fair maps lost when a compactness minimum or county limit moved): the best
         map ever served for `kind`, at any compactness; county version: each split over the limit costs one point.
         The search starts there and climbs back to the limits (soft_floor). "only": a rescue, that one start and no other
-        (user, 2026-12-24: rescue old maps, don't search anew)."""
+        (rescue old maps, don't search anew)."""
         if os.environ.get("MANDER_FAIR_NEAR") not in ("1", "only") or kind.startswith("minority"):
             return []
         if "ever" not in _on_file:
@@ -2127,11 +2127,11 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
         return [] if best_pl is None else [np.asarray(best_pl, dtype=np.int64)]
 
     def minority_starts(kind, tgt, floor, county, rand_vals):
-        """Starts for the minority searches (user, 2026-12-22; the default since 2026-12-24): one pool -- the maps
+        """Starts for the minority searches (the default since 2026-12-24): one pool -- the maps
         on file (any kind; at the setting's compactness level, county version within the split cap), the enacted map
         and the random maps -- ranked by the minority score, best first, each start at least MINORITY_START_DIFF of
         residents different from the starts already taken. Plain version: the best county-respecting map on file
-        (within the split cap; at any compactness, the search climbs to the level -- user, 2026-12-24) is one of the
+        (within the split cap; at any compactness, the search climbs to the level) is one of the
         starts, never the only one."""
         on_file_closest(kind, tgt, floor, None, 0)  # (reads the output file once)
         pls, mf = _on_file.get("plans", []), _on_file.get("metrics")
@@ -2168,7 +2168,7 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
         return [np.asarray(taken[r % len(taken)][2], dtype=np.int64) for r in range(base_restarts)]
     only_fair = [k for k in os.environ.get("MANDER_FAIR_ONLY", "").split(",") if k]  # (tests: only these fair kinds)
     for kf, kind in enumerate(FAIR_KINDS):
-        if reuse_base and not only_fair:  # (MANDER_FAIR_ONLY with --reuse-base: only those fair searches, user 2026-12-21)
+        if reuse_base and not only_fair:  # (MANDER_FAIR_ONLY with --reuse-base: only those fair searches)
             break
         if only_fair and kind not in only_fair:
             continue
@@ -2197,7 +2197,7 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
                 vals.append(fair_value(kind, s_, dem_share, pc, typ_run, plan=pl))
             ranked = [ens[int(i)] for i in np.argsort(-np.asarray(vals))]
             if profile_base(kind) == "symmetric":
-                # Symmetric random map (user, 2026-12-10): the 1-2 maps on file closest to the target (its own score, at the
+                # Symmetric random map: the 1-2 maps on file closest to the target (its own score, at the
                 # setting's compactness level and, county version, within the split cap) plus the random maps best
                 # for its score -- maps of other kinds may already hold the minority's seats the target asks for
                 # (Massachusetts: Republican gerrymanders), which a search from random maps rarely finds
@@ -2206,12 +2206,12 @@ def optimize(code, chamber, quick=False, out_dir=None, keep_existing=True, reuse
                 fstarts = near + ranked[: base_restarts - len(near)]
                 print(f"[{chamber}] {kind}: {len(near)} start(s) from maps on file", flush=True)
             else:
-                # every fair kind (user, 2026-12-10): also the 1-2 maps on file best for its score
+                # every fair kind: also the 1-2 maps on file best for its score
                 near = on_file_closest(kind, typ_run, floor, split_cap if county else None, 2)
                 near = (near_miss(kind, typ_run) + near)[: max(1, base_restarts - 1)]
                 n_c = min((base_restarts + 1) // 2 if county else min(2, base_restarts), base_restarts - len(near))
                 cstart = best["compact_county"] if county else compact_start
-                # minority, plain (user, 2026-12-21): also the enacted map, which often holds majority districts already
+                # minority, plain: also the enacted map, which often holds majority districts already
                 own = [enacted_start] if kind == "minority" and base_restarts - n_c - len(near) > 1 else []
                 fstarts = [cstart] * n_c + near + own + ranked[: base_restarts - n_c - len(near) - len(own)]
                 print(f"[{chamber}] {kind}: {len(near)} start(s) from maps on file", flush=True)

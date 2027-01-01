@@ -6,9 +6,9 @@ docs/pages/*.md against it.
 
     .venv/bin/python pipeline/site/pages.py findings
 
-Totals cover all 435 seats (user, 2026-12-25): the six one-district states count the same on every map. "Best" = the best map the site has, not a proven maximum.
+Totals cover all 435 seats: the six one-district states count the same on every map. "Best" = the best map the site has, not a proven maximum.
 
-home: The main page's drawings (user, 2026-12-25): web/src/pages/home-maps.json, small enough to ship with the page.
+home: The main page's drawings: web/src/pages/home-maps.json, small enough to ship with the page.
 
     MANDER_TRIAL=1 .venv/bin/python pipeline/site/pages.py home
 
@@ -20,7 +20,7 @@ Run it again after a state or an enacted plan is added or changed.
 
     .venv/bin/python pipeline/site/pages.py sources
 
-art: The faint line drawings behind the text pages' banners (user, 2026-12-29): web/public/art/<page>.svg, white lines on nothing.
+art: The faint line drawings behind the text pages' banners: web/public/art/<page>.svg, white lines on nothing.
 
     .venv/bin/python pipeline/site/pages.py art [home findings ...]
 

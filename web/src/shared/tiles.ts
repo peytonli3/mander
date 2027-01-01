@@ -1,5 +1,5 @@
 // Map tiles (.pmtiles) in the built site are cut into parts of a fixed size (scripts/site-data.ts), so the site runs on hosts
-// that can't serve a piece of a file or limit file sizes (user, 2026-12-27: free hosting). The dev server has the whole files.
+// that can't serve a piece of a file or limit file sizes (free hosting). The dev server has the whole files.
 import { addProtocol } from "maplibre-gl";
 import { PMTiles, Protocol, type RangeResponse, type Source } from "pmtiles";
 import { BUILT, dataUrl } from "./data";
@@ -59,7 +59,7 @@ class PartSource implements Source {
 }
 
 const added = new Set<string>();
-/** The map source of a tile file. Nothing is downloaded until one of its tiles is in view (user, 2026-12-27: the national map
+/** The map source of a tile file. Nothing is downloaded until one of its tiles is in view (the national map
  *  read the start of every state's file). bounds: west, south, east, north. */
 export function tileSource(code: string, file: string, bounds?: [number, number, number, number]) {
   const url = dataUrl(code, file);

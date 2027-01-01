@@ -1,5 +1,5 @@
 """Per-block age, urban/rural and land area from the Census 2020 Demographic and Housing Characteristics file (DHC),
-for display only (user, 2026-12-21: age and urban/rural map views).
+for display only (age and urban/rural map views).
 
     .venv/bin/python pipeline/sources/dhc_extract.py GA data/raw/_dhc2020/ga2020.dhc.zip
 
@@ -7,7 +7,7 @@ Reads the state's DHC zip (geographic header + segment 6, which holds table P12,
 data/raw/<STATE>/dhc_blocks.csv.gz: per block (summary level 100) its GEOID20, urban/rural flag (U/R), land area (m2),
 total population, the adults (18+) in four age bins as in exit polls (18-29, 30-44, 45-64, 65+) and the sum of
 adults' ages (bin middles; 85+ as 90) for their average age. The blocks must add
-up to the state row exactly. The zip itself can be deleted afterwards (15 GB for all states; user asked).
+up to the state row exactly. The zip itself can be deleted afterwards (15 GB for all states).
 """
 import io
 import sys
@@ -30,7 +30,7 @@ def p12(k):
 # 60-61, 62-64, 65-66, 67-69, 70-74, 75-79, 80-84, 85+
 MALE = {"a18_29": range(7, 12), "a30_44": range(12, 15), "a45_64": range(15, 20), "a65": range(20, 26)}
 BINS = {b: [p12(k) for k in ks] + [p12(k + 24) for k in ks] for b, ks in MALE.items()}
-# average adult age (user, 2026-12-21): each cell's mean age taken as its middle (ages in whole years: 22-24 -> 23.5),
+# average adult age: each cell's mean age taken as its middle (ages in whole years: 22-24 -> 23.5),
 # 85+ as 90
 MIDS = dict(zip(range(7, 26), [19, 20.5, 21.5, 23.5, 27.5, 32.5, 37.5, 42.5, 47.5, 52.5, 57.5, 61, 63.5, 66, 68.5, 72.5,
                                 77.5, 82.5, 90]))

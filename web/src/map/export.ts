@@ -1,4 +1,4 @@
-// Export a drawn plan (user, 2026-12-14): block assignment CSV, precinct CSV, GeoJSON, shapefile, KML.
+// Export a drawn plan: block assignment CSV, precinct CSV, GeoJSON, shapefile, KML.
 // Files behind it (pipeline/build/export_files.py): blocks.csv.gz (every 2020 block -> unit) and shapes.topo.json.gz (unit
 // shapes, about 10 m), both loaded only when someone exports. Districts are merged from the unit shapes along their
 // shared borders (topojson-client), so their outlines are clean. Votes are the 2024 presidential results.
@@ -8,7 +8,7 @@ import { dataUrl, getBytes, type Precincts } from "../shared/data";
 import type { ExportFormat } from "./exportformats";
 import sizes from "./exportsizes.json";
 
-/** Carried in every file that has room for it (user, 2026-12-17). Block and precinct CSVs have none: a note line would
+/** Carried in every file that has room for it. Block and precinct CSVs have none: a note line would
  *  break imports into other programs, so the export dialog shows the terms instead. */
 export function termsNote(): string {
   return "For noncommercial use only, and in a manner which will not involve any gerrymandering in an actual redistricting process: " +

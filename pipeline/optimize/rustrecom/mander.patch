@@ -162,7 +162,7 @@ index 0000000..a8019d5
 +    /// w_super P(supermajority) + w_block P(opponent kept below a supermajority), over statewide swings (the
 +    /// power_swings points, equally likely) and an independent per-district shift (normal, power_sd)
 +    Power,
-+    /// (2026-12-21, user) representation: minus the sum over groups of |soft count of districts where the group is a
++    /// representation: minus the sum over groups of |soft count of districts where the group is a
 +    /// majority of the voting-age population - the group's proportional target|; each district counts on a normal curve
 +    /// group_spread wide around 50%
 +    Minority,
@@ -274,8 +274,8 @@ index 0000000..a8019d5
 +    /// district populations and the ideal (kept only with pop_target_tol > 0)
 +    pop: Vec<f64>,
 +    ideal: f64,
-+    /// power goal: per swing point, the sum over districts of the hold chance q and of q (1 - q) (user, 2026-12-21:
-+    /// a step changes two districts, so only their terms are redone); refreshed in full every POWER_REFRESH steps
++    /// power goal: per swing point, the sum over districts of the hold chance q and of q (1 - q)
++    /// (a step changes two districts, so only their terms are redone); refreshed in full every POWER_REFRESH steps
 +    pw_mu: Vec<f64>,
 +    pw_var: Vec<f64>,
 +    pw_steps: u32,
@@ -942,7 +942,7 @@ index 0000000..a8019d5
 +                if t > 0.5 {
 +                    // safety: every seat won, by its overall margin over 50% (capped at margin + safety_cap)
 +                    won_any += 1.0;
-+                    safety_sum += seat_safety(t); // (user, 2026-12-21; was the square root of the margin)
++                    safety_sum += seat_safety(t); // (was the square root of the margin)
 +                }
 +                if t > thr {
 +                    wins += 1.0;
@@ -955,10 +955,10 @@ index 0000000..a8019d5
 +            }
 +            // safety: the mean over won seats, or (safety_per_seat, the tie-break) the sum, so each won seat counts
 +            // the same whatever the number of seats
-+            // In reach (margin < 0; user, 2026-12-24): counted from its own line and averaged over all districts, so one more
++            // In reach (margin < 0): counted from its own line and averaged over all districts, so one more
 +            // seat in reach never lowers it (reach_safety; without the flag no safety term, as before)
 +            let safety = if p.margin != 0.0 && p.line_safety {
-+                // (user, 2026-12-24) one more win never costs anything: metrics.line_safety
++                // one more win never costs anything: metrics.line_safety
 +                let (lo, hi) = (0.5 + p.margin.min(0.0), 0.5 + p.margin.max(0.0));
 +                let at = seat_safety(hi - lo + 0.5);
 +                let (mut between, mut beyond, mut past) = (0.0, 0.0, 0.0);
@@ -1005,7 +1005,7 @@ index 0000000..a8019d5
 +                    + 0.075 * any
 +                    + 0.025 * won_any
 +            } else if p.margin > 0.0 {
-+                // (user, 2026-12-21) 95% seats past the line + 5% won today; safety is in the tie-breaker, as in "Any"
++                // 95% seats past the line + 5% won today; safety is in the tie-breaker, as in "Any"
 +                0.95 * shares.iter().map(|&s| norm_cdf(((if p.target_rep { 1.0 - s } else { s }) - thr) / SEAT_SPREAD)).sum::<f64>()
 +                    + 0.05 * won_any
 +            } else {
@@ -1457,7 +1457,7 @@ index 0000000..a8019d5
 +    if p.target_first == 0 || st.adj.is_empty() {
 +        return None;
 +    }
-+    // which steps of a burst are targeted: the 1st, 6th and 10th (last) of the 10, for every kind (user, 2026-12-05)
++    // which steps of a burst are targeted: the 1st, 6th and 10th (last) of the 10, for every kind
 +    let targeted = pos == 0 || pos == 5 || pos == 9;
 +    if !targeted {
 +        return None;
@@ -1539,7 +1539,7 @@ index 0000000..a8019d5
 +            }
 +            if pairs.is_empty() {
 +                // none: the farthest-apart neighboring pair held by the same party whose combined votes clear the line
-+                // (e.g. an R+0.1 and an R+20 district for an R+5 gerrymander; user, 2026-12-05)
++                // (e.g. an R+0.1 and an R+20 district for an R+5 gerrymander)
 +                for a in 0..k {
 +                    for b in nbrs(a) {
 +                        if b > a && (t[a] > 0.5) == (t[b] > 0.5) && clears(a, b) {

@@ -1,4 +1,4 @@
-// Districts in order (user, 2026-12-15; replaced the winning-margin histogram on state pages): the shown map's districts
+// Districts in order (replaced the winning-margin histogram on state pages): the shown map's districts
 // from most Republican to most Democratic, over the middle 90% of the random maps at each rank. After the ordered
 // box plots of Herschlag et al., "Quantifying Gerrymandering in North Carolina" (arXiv 1801.03783).
 import { DEM, DEM_LETTER, DEM_WORD, REP, TIED, shareColor } from "../shared/colors";
@@ -23,11 +23,11 @@ function sortedShares(ens: Ensemble, seats: number, shares: Float64Array, tp: Fl
   return out;
 }
 
-/** Puts the random maps in order for the percentile slider (user, 2026-12-15): Democratic seats, then the Democratic seat
+/** Puts the random maps in order for the percentile slider: Democratic seats, then the Democratic seat
  *  score, then the sum of the districts' Democratic shares. The seat score adds up the districts, each the square root of
  *  its winning margin over 20 points, at most 1 (the gerrymanders' safety curve), minus for a Republican district: safer
  *  Democratic seats and closer Republican ones raise it. shares, tp: the votes of the election shown (setGerry: the 2024
- *  votes, which also set the gerrymander score's baseline; user, 2026-12-23: the order follows the election shown; a swing
+ *  votes, which also set the gerrymander score's baseline; the order follows the election shown; a swing
  *  map, its second election).
  *  pipeline/ensembles/representative.py picks the 50th percentile by the same rule. */
 export function orderPlans(ens: Ensemble, seats: number, shares: Float64Array, tp: Float64Array, setGerry = true): void {
@@ -37,7 +37,7 @@ export function orderPlans(ens: Ensemble, seats: number, shares: Float64Array, t
     for (let i = 0; i < tp.length; i++) if (tp[i] > 0) { dv += shares[i] * tp[i]; tv += tp[i]; }
     ens.gerry = gerryBase(all, seats, dv / tv);
   }
-  // Democratic seats in these votes (user, 2026-12-23: the slider follows the election shown)
+  // Democratic seats in these votes (the slider follows the election shown)
   const ds = new Int32Array(N);
   const score = new Float64Array(N), sum = new Float64Array(N);
   for (let k = 0; k < N; k++) {

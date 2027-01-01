@@ -1,4 +1,4 @@
-// Drawing mode: a user-edited plan with undo/redo, per-district tallies, contiguity, district colors,
+// Drawing mode: a plan being edited with undo/redo, per-district tallies, contiguity, district colors,
 // and save/load (URL and JSON). Pure logic, no map code.
 import type { StateData } from "../shared/data";
 
@@ -179,7 +179,7 @@ export class Drawing {
     const changed: number[] = [];
     members.forEach((m, id) => {
       if (m.length > maxSize || largest.get(dist[id]) === id) return;
-      // a piece holding a precinct just painted into this district is the user's own doing (e.g. starting a new
+      // a piece holding a precinct just painted into this district is the visitor's own doing (e.g. starting a new
       // piece away from the district): leave it; only clean up leftovers the stroke cut off from their district
       if (this.stroke && m.some((u) => this.stroke!.has(u) && this.assign[u] === dist[id])) return;
       const touch = new Map<number, number>();

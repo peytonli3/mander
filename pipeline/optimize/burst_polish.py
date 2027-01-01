@@ -1,4 +1,4 @@
-"""hull_polish.Polish plus two ways out of a stall (user, 2026-12-17: "yes" to both):
+"""hull_polish.Polish plus two ways out of a stall:
 
  - Redraws: two neighboring districts (sometimes a chain of three, pair by pair) are drawn from scratch (recut.c), then
    repaired and smoothed with their neighbors like any other candidate.

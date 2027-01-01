@@ -1,5 +1,5 @@
-"""Age, urban/rural, education and income per precinct, for display only -- never used by the optimizer (user,
-2026-12-21: map views like the exit polls' breakdowns).
+"""Age, urban/rural, education and income per precinct, for display only -- never used by the optimizer
+(map views like the exit polls' breakdowns).
 
     .venv/bin/python pipeline/sources/census_extra.py GA        # needs data/raw/GA/dhc_blocks.csv.gz (pipeline/sources/dhc_extract.py)
                                                         # and data/raw/_acs2023/acsdt5y2023-b15003.dat, -b19001.dat
@@ -9,7 +9,7 @@ Writes <data root>/<STATE>/census_extra.json, per precinct (precincts.json order
     adults, a18_29, a30_44, a45_64, a65    adults (18+) and by age (2020 Census DHC, table P12)
     age_sum                   the sum of adults' ages (bin middles, 85+ as 90): age_sum / adults = average adult age
     ed25, bach                adults 25+ and those with a bachelor's degree or more (ACS 2019-2023, table B15003)
-    ed_nohs, ed_hs, ed_some, ed_ba, ed_grad   adults 25+ by schooling (user, 2026-12-22: the hover's breakdown): no high
+    ed_nohs, ed_hs, ed_some, ed_ba, ed_grad   adults 25+ by schooling (the hover's breakdown): no high
                               school diploma (B15003 cells 2-16), high school or GED (17-18), some college or an
                               associate's degree (19-21), bachelor's (22), graduate or professional degree (23-25)
     hh, inc                   households, and households in each of the 16 income brackets (ACS 2019-2023, B19001)

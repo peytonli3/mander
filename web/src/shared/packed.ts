@@ -1,4 +1,4 @@
-// The built site's compact form of large data files (written by scripts/pack.ts; user, 2026-12-27: smaller downloads). Long lists
+// The built site's compact form of large data files (written by scripts/pack.ts; smaller downloads). Long lists
 // are taken out of the JSON and stored by column: whole numbers byte by byte (all low bytes, then all next bytes...), as they are
 // or as steps from the one before; texts without the start they share with the one before. gzip then does better on them.
 // Layout: "MPK1", the length of the JSON (4 bytes), the JSON with { "$p": k } for list k, then the lists' bytes.

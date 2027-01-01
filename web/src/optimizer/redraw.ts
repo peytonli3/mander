@@ -1,4 +1,4 @@
-// Heavy's redraws (user, 2026-12-30): two or three neighboring districts are merged and split again, as in the searches behind the
+// Heavy's redraws: two or three neighboring districts are merged and split again, as in the searches behind the
 // site's maps. hullpolish.ts repairs and smooths the result and decides whether to go on from it.
 // A split puts the merged precincts in an order and cuts it where the population is right:
 //  - along a line in a random direction (straight cuts), or by the distance from a random precinct on the area's edge (round ones);

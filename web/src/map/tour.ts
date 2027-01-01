@@ -1,5 +1,5 @@
-// The tour for first-time visitors (user, 2026-12-27): eight cards, each pointing at one part of the page, the rest dimmed.
-// The parts pointed at stay usable, the dimmed ones take no clicks (user, 2026-12-27). The tour follows what the visitor does.
+// The tour for first-time visitors: eight cards, each pointing at one part of the page, the rest dimmed.
+// The parts pointed at stay usable, the dimmed ones take no clicks. The tour follows what the visitor does.
 
 import { unfold } from "./folds";
 
@@ -90,7 +90,7 @@ export function startTour(page: TourPage) {
   const popup = () => !!document.querySelector("#notice:not([hidden]), #eval-dialog:not([hidden])");
   const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !popup() && !page.circles()) end(); };
   document.addEventListener("keydown", onKey, true);
-  // choosing one of the plans goes on to the next step (user, 2026-12-27)
+  // choosing one of the plans goes on to the next step
   let own = false; // (the tour's own click on Enacted)
   const onPlan = (e: Event) => { if (step === PLANS && !own && (e.target as Element).closest("#plan-buttons button, #plan-buttons-opt button")) step = EDIT; };
   document.addEventListener("click", onPlan);

@@ -7,8 +7,8 @@ STATES = {
         "fips": "37",
         # NAD83 / North Carolina (meters) -- used for all lengths and areas.
         "crs": "EPSG:32119",
-        # the precinct file's own shapes, sounds and all, minus the open Atlantic in front of the coast (user,
-        # 2026-12-03: the original map is clean; Census-block water rules would break enacted districts)
+        # the precinct file's own shapes, sounds and all, minus the open Atlantic in front of the coast
+        # (the original map is clean; Census-block water rules would break enacted districts)
         "clip_ocean": True,
         "census_total_pop": 10_439_388,  # 2020 Census apportionment-independent resident total (P1)
         "election": "pres2024",
@@ -74,21 +74,21 @@ STATES = {
             # compactness counts with smoothly diminishing returns, m (1 - e^(-c/m)), m = pp_cap_fraction (50% since
             # 2026-11-30, after a comparison of maps at 30% and 50%) x the most
             # compact map (was: in full up to that bar, a tenth of it above -- maps piled up at the bar)
-            # "Any" ranks safety : compactness : detached pieces 8 : 1 : 1 (user, 2026-12-21). Safety is the won seats'
+            # "Any" ranks safety : compactness : detached pieces 8 : 1 : 1. Safety is the won seats'
             # average margin / (margin + 10 points) (was 0.1 x the sum of a square root of the margin, capped at R+20). Compactness 0-100% is worth pp_worth = 0.2, so
             # safety is 1.6 and pieces 0.2; every other setting keeps 0.2 and 0.2, in seats
             # (pp_min, pp_all, pp_cap_slope, reach and "relative" were deleted 2026-12-22: all 0 or unused)
             "tidy_weights": {"safety": 1.6, "pp_mean": 3.0, "pp_cap_fraction": 0.5,
                              "water": 0.2, "water_cap": 2.0, "water_cap_min": 30,
-                             "pop": 0.1},  # (even population: metrics.pop_off; user, 2026-12-30)
+                             "pop": 0.1},  # (even population: metrics.pop_off)
             # near-optimal alternatives kept per gerrymander setting (the viewer's "1 of N" arrows): same seats,
             # tidy value within value_slack of the best (0.25 for the fixed weights above), and at least min_difference
             # of residents in a different district from every map already kept; at most `max` maps including the best
             # base_slack: how close the most compact maps' alternatives must be to their best -- mean PP within 2%
             # (county-following: same number of splits too). Fair maps (competitive, proportional, average and
-            # symmetric random map): up to `max` clearly different maps within this gap of the best's score (user,
-            # 2026-12-10; no limit 2026-12-09 to 12-10)
-            # quick run after a user submission: settings within these thresholds of the site's best (see
+            # symmetric random map): up to `max` clearly different maps within this gap of the best's score
+            # (no limit 2026-12-09 to 12-10)
+            # quick run after a submitted map: settings within these thresholds of the site's best (see
             # optimize.closest_settings): at most `seats` margin seats short, or tied with a tie-breaker gap <= `value`
             "submission_followup": {"seats": 1, "value": 0.05},
             # min_pp_ratio: an alternative's mean PP over all districts must be at least this fraction of the best map's
@@ -106,7 +106,7 @@ STATES = {
             # search effort: seats / 14 x sqrt(precincts (or merged units) per district / 190), within 0.15..4
             "scale": {"reference_seats": 14, "reference_units": 190, "min_factor": 0.15, "max_factor": 4.0},
             # county-mode gerrymander sweeps all start from the same county-following map, so U.S. House maps run
-            # one search per setting (user, 2026-12-23: speed over the last seat; was 2, which found the most seats in
+            # one search per setting (speed over the last seat; was 2, which found the most seats in
             # 87% of NC U.S. House settings); legislatures, whose searches run faster, keep up to 4
             "county_restarts": {"congress": 1},
             "gerry_restarts": 4,  # sweeps per gerrymander setting (partisan random starts; see optimize.py)
@@ -124,14 +124,14 @@ STATES = {
             "pp_floor_fractions": [0.4, 0.6, 0.8],  # compactness levels: 0 = the mean random map, 1 = the most compact
             "county_region_weight": 1.0,  # region-aware ReCom surcharge for county lines
             "county_split_slack": 0.25,  # county-mode gerrymanders: splits <= (1 + slack) x fewest found
-            "county_split_min_extra": 2,  # ... or this many extra splits, if more (user, 2026-12-22)
+            "county_split_min_extra": 2,  # ... or this many extra splits, if more
             # "match seats to the vote": minimize the mean gap between Dem seats and the proportional
             # number across uniform swings of +-swing_range, with mean Polsby-Popper at least
             # pp_fraction x the most compact map found (plus a small compactness bonus)
             # proportional: swing_step 0 = the weighted exact area (2026-12-04): every uniform swing, weighted by a
             # normal density with sigma = swing_range (5 points of two-party share = 10 margin points), no window edge
             # pp_fraction: "divided according to votes" and competitive maps at 40% on the compactness scale (both
-            # lowered from 60%, user, 2026-12-05; existing states' maps keep 60% until the universal optimizer run)
+            # lowered from 60%; existing states' maps keep 60% until the universal optimizer run)
             "proportional": {"swing_range": 0.05, "swing_step": 0.0, "pp_fraction": 0.4, "competitive_pp_fraction": 0.4, "typical_pp_fraction": 0.4,
                              "pp_weight": 0.5},
         },
@@ -316,7 +316,7 @@ STATES["ME"] = _state("Maine", "23", "ME", "EPSG:26919", 1_362_359, {
     # NYT's Maine data is by town (493 units), and legislative districts split cities such as Portland and
     # Lewiston: towns the enacted plans divide are split along district lines (Census blocks), with their votes
     # estimated by population share (marked in the viewer). Units are named after Census county subdivisions.
-    # (user, 2026-12-24) 2020 block groups instead of towns: 44 towns or parts held over 90% of a House district each.
+    # 2020 block groups instead of towns: 44 towns or parts held over 90% of a House district each.
     split_by_plans=True, block_groups=True, estimated_all=True, estimate_note={
         "subtitle": "Votes estimated by precinct",
         "info": "The precincts shown here are not the ones Maine reports results by. Each reported precinct's votes are shared "
@@ -555,7 +555,7 @@ _MORE = [
     ("IA", "Iowa", "19", "EPSG:26915", 3_190_369, 4, "cd119", "strict", {}),
     ("KS", "Kansas", "20", "EPSG:26914", 2_937_880, 4, "cd119", "strict", {}),
     ("KY", "Kentucky", "21", "EPSG:26916", 4_505_836, 6, "cd119", "strict", {}),
-    ("LA", "Louisiana", "22", "EPSG:26915", 4_657_757, 6, None, "strict", {"own_all_water": True}),  # bayous: all water but the open Gulf divided (user, 2026-12-03)          # 2026 plan (SB 121): file to find
+    ("LA", "Louisiana", "22", "EPSG:26915", 4_657_757, 6, None, "strict", {"own_all_water": True}),  # bayous: all water but the open Gulf divided          # 2026 plan (SB 121): file to find
     ("MD", "Maryland", "24", "EPSG:26918", 6_177_224, 8, "cd119", "strict", {}),
     ("MN", "Minnesota", "27", "EPSG:26915", 5_706_494, 8, "cd119", "strict", {}),
     ("MS", "Mississippi", "28", "EPSG:26916", 2_961_279, 4, "cd119", "strict", {"official_tolerance": 0.02}),
@@ -579,7 +579,7 @@ _MORE = [
     ("VA", "Virginia", "51", "EPSG:26917", 8_631_393, 11, "cd119", "lenient", {}),
     ("WV", "West Virginia", "54", "EPSG:26917", 1_793_716, 2, "cd119", "strict", {}),
     ("WY", "Wyoming", "56", "EPSG:26913", 576_851, 1, None, "strict", {"split_by_plans": True, "block_groups": True, "estimated_all": True, "estimate_note": {"subtitle": "Votes estimated by precinct", "info": "The precincts shown here are not the ones Wyoming reports results by. Each reported precinct's votes are shared among them by adult population (Redistricting Data Hub).", "tooltip": "Votes estimated: shared out from the precincts Wyoming reports results by."}}),  # at large (2026-12-23: block groups, were precincts; rebuild queued: data/trial/_logs/bg_rebuild_more.sh)
-    # D.C.: no voting House seat -- precincts and votes only, no plans or other options (user, 2026-12-04)
+    # D.C.: no voting House seat -- precincts and votes only, no plans or other options
     ("DC", "District of Columbia", "11", "EPSG:26918", 689_545, 0, None, "strict", {}),
 ]
 for _i, (_ab, _nm, _fp, _crs, _pop, _seats, _plan, _water, _extra) in enumerate(_MORE):
@@ -597,7 +597,7 @@ for _i, (_ab, _nm, _fp, _crs, _pop, _seats, _plan, _water, _extra) in enumerate(
         STATES[_ab]["sources"]["cousub"] = f"https://www2.census.gov/geo/tiger/TIGER2020/COUSUB/tl_2020_{_fp}_cousub.zip"
 
 # Texas: the 2025 congressional plan (PLANC2333) is a manual download from data.capitol.texas.gov; until it's in
-# data/raw/TX, Texas builds with its legislative chambers only (the user's decision, 2026-12-01)
+# data/raw/TX, Texas builds with its legislative chambers only
 # U.S. House plans from the Redistricting Data Hub (used with permission, 2026-12-03): standard block files made by
 # pipeline/sources/block_files.py rdh from RDH's downloads (the plan's own block file, or its district shapes by block interior point)
 _RDH = "Redistricting Data Hub, "
@@ -620,7 +620,7 @@ for _ab, (_pl, _dt, _src) in _RDH_PLANS.items():
         STATES[_ab]["chambers"]["congress"].update(baf=None, plan=None, enacted=None, source=None)  # (no enacted map)
 
 # ---------------------------------------------------------------- maps before the mid-decade redraws
-# 2026-12-15 (user): the U.S. House map used in the 2024 election, for each state whose 2026 map is a different one
+# 2026-12-15: the U.S. House map used in the 2024 election, for each state whose 2026 map is a different one
 # (NCSL's list of mid-decade redraws, without Missouri: its voters rejected the new map, so the 2024 map is in force).
 # Stored inside the chamber's entry in enacted.json ("before"); added by `pipeline/build/finish_state.py <ST> --before congress`,
 # which splits precincts along the old lines too. Block files: the Census Bureau's 119th Congress file.
@@ -638,7 +638,7 @@ BEFORE_REDRAW = {ab: {"plan": plan, "enacted": year, "source": _B119, "baf": f"d
     ("UT", "2021 congressional plan", "2021"))}
 
 # ---------------------------------------------------------------- the decade's other U.S. House maps
-# 2026-12-23/25 (user): maps used in 2022 only, and maps adopted but never used. Stored in the chamber's entry in enacted.json
+# 2026-12-23/25: maps used in 2022 only, and maps adopted but never used. Stored in the chamber's entry in enacted.json
 # ("others", a list; id: the name in this table), added by `pipeline/build/finish_state.py <ST> --other ID`. label: the menu's words;
 # note: after the plan's name. Sources and checks: docs/records/data-sources.md.
 _B118 = "Census Bureau block equivalency file, 118th Congress (plans as submitted by the state)"
@@ -676,8 +676,8 @@ def earlier_maps(code, chamber, entry):
     return out + [(f"other {chamber} {o['id']}", o, known.get(o["id"], {})) for o in entry.get("others") or []]
 
 # ---------------------------------------------------------------- statehouses for the remaining states (trial only)
-# 2026-12-12 (user: "setup enacted maps too in all states with not weird state legislatures"; "skip the coarse ones
-# for now"): each remaining state gets its legislative chambers from the Census Bureau's
+# 2026-12-12 (chambers whose precincts are too coarse are skipped
+# for now): each remaining state gets its legislative chambers from the Census Bureau's
 # national block equivalency files (2024 file where the state is in it, else 2022), added to the built state by
 # pipeline/build/finish_state.py --plan (precincts split along the lines, no rebuild). Chambers of two-member districts that share one
 # map (Arizona, Idaho, New Jersey: each Senate district also elects two House members) are one "legislature" chamber,
@@ -708,7 +708,7 @@ _LEG_TRIAL = {
     "WY": [("senate", 31), ("house", 62)],
 }
 # (on trial until 2026-12-25; the site's since then)
-# (user, 2026-12-17; trial first) going from 0% to 100% compact is worth the same in every state (0.2 seats)
+# (trial first) going from 0% to 100% compact is worth the same in every state (0.2 seats)
 for _st in STATES.values():
     if "optimize" in _st:
         _st["optimize"] = {**_st["optimize"], "tidy_weights": {**_st["optimize"]["tidy_weights"], "pp_worth": 0.2}}
@@ -730,14 +730,14 @@ for _ab, _chs in _LEG_TRIAL.items():
                                          _BEF24 if _y24 else _BEF22, _file, _member, 0.05)
         _st["ensemble"][_key] = _ens_leg[_key]
         _st["optimize"]["steps"][_key] = 200_000
-# (user, 2026-12-25) Mississippi redrew both chambers in a special session, for the 2027 elections
+# Mississippi redrew both chambers in a special session, for the 2027 elections
 for _key, _res in (("house", "JR 1"), ("senate", "JR 201")):
     STATES["MS"]["chambers"][_key].update(plan=f"2026 {_key.title()} plan ({_res})", enacted="2026-12-11", baf_member=None,
                                           baf=f"local:data/raw/MS/baf_{_key}_dec2026.txt",
                                           source="Mississippi Automated Resource Information System (MARIS), official block equivalency files (adopted plans)")
 
-# Veto override (power gerrymanders, trial; user, 2026-12-20): the share of a chamber needed to override the governor, from
-# NCSL's table of state constitutions (pasted by the user; ncsl.org refuses automated access). Counted as a share of seats
+# Veto override (power gerrymanders, trial): the share of a chamber needed to override the governor, from
+# NCSL's table of state constitutions (copied by hand; ncsl.org refuses automated access). Counted as a share of seats
 # (members present or elected alike). 1/2: an override by majority, so the "supermajority" is the majority itself
 # (power.thresholds). Alaska overrides in joint session (2/3; 3/4 for revenue and appropriations): 2/3 per chamber here.
 VETO_OVERRIDE = {
@@ -753,7 +753,7 @@ for _ab, _st in STATES.items():
         if _key != "congress" and _ab in VETO_OVERRIDE:
             _ch.setdefault("supermajority", VETO_OVERRIDE[_ab])
 
-# (user, 2026-12-21; every state since 2026-12-24) Proportional minority representation (optimize.py minority kinds), U.S. House;
-# since 2026-12-25 (user) every statehouse chamber too
+# (every state since 2026-12-24) Proportional minority representation (optimize.py minority kinds), U.S. House;
+# since 2026-12-25 every statehouse chamber too
 for _st in STATES.values():
     _st["minority"] = True

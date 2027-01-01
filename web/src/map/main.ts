@@ -95,7 +95,7 @@ type View = "precincts" | "counties" | string; // "precincts", "counties" or a c
 const isRaw = (v: View) => v === "precincts" || v === "counties";
 type PlanMode = "enacted" | "ensemble" | "optimized" | "mine"; // mine: the visitor's own drawing or saved map
 
-/** Per chamber: which of the decade's other maps is shown in the enacted plan's place (user, 2026-12-25): "" the current
+/** Per chamber: which of the decade's other maps is shown in the enacted plan's place: "" the current
  *  one, "before" the one before the state's mid-decade redraw (2026-12-15), else the id of one of `others`. */
 const earlierPick: Record<string, string> = {};
 interface EarlierMap { id: string; label: string; note: string; plan: string; enacted: string; source: string; district: number[] }
@@ -106,14 +106,14 @@ const earlierMaps = (v: View): EarlierMap[] => {
 };
 const earlierShown = (v: View): EarlierMap | null =>
   (earlierPick[v] && planMode[v] === "enacted" && earlierMaps(v).find((x) => x.id === earlierPick[v])) || null;
-/** Who won each current U.S. House district in November 2026 (user, 2026-12-29; pipeline/site/results_2026.py), by state. */
+/** Who won each current U.S. House district in November 2026 (pipeline/site/results_2026.py), by state. */
 let houseWinners: Record<string, [string, string][]> = {};
 void import("./house2026.json").then((m) => { houseWinners = m.default as unknown as typeof houseWinners; });
 const winnerRow = (state: string, d: number) => {
   const w = houseWinners[state]?.[d - 1];
   return w ? `<span>Elected in 2026</span><span>${esc(w[0])} (${w[1]})</span>` : "";
 };
-/** The November 2026 results by district (user, 2026-12-29), only on a chamber's current enacted map: offered in Shown while
+/** The November 2026 results by district, only on a chamber's current enacted map: offered in Shown while
  *  that map is on screen; any other map goes back to the votes before. results: the state's, by chamber ("legislature:house" where
  *  both chambers use one map); resultsKey: the one shown. */
 const RESULTS = "results:";
@@ -158,7 +158,7 @@ function putResults(k: string | null) {
   showSlider(!(mode === "us" ? usSwing || usShift : swingFrom));
 }
 
-/** Swing maps with a 2026 result on one side (user, 2026-12-29): the pair's two sides that are results. */
+/** Swing maps with a 2026 result on one side: the pair's two sides that are results. */
 const pairResults = () => [swingPair.from, swingPair.to].filter((x) => x.startsWith(RESULTS));
 /** The pair without results: President 2024 in their place; false if that leaves the same election on both sides. */
 function pairWithout(): boolean {
@@ -259,7 +259,7 @@ const earlierName = (e: EarlierMap) => {
   const [y, why] = e.label.split(", ");
   return `${y} map${why ? ` (${why})` : ""}`;
 };
-/** The earlier map's years (user, 2026-12-15): "2023–2025", from the year it was adopted to the year the state redrew it. */
+/** The earlier map's years: "2023–2025", from the year it was adopted to the year the state redrew it. */
 const beforeYears = (v: View) => {
   const c = data.enacted[v];
   return `${String(c?.before?.enacted ?? "").slice(0, 4)}–${String(c?.enacted ?? "").slice(0, 4)}`;
@@ -281,13 +281,13 @@ let electionList: ElectionMeta[] = [];
 // racial data (display only): the state's voting-age population by group, and the group coloring the map (null: votes)
 let demo: Demographics | null = null;
 let colorGroup: Group | null = null;
-// the 2020 -> 2024 swing map (user, 2026-12-12): its "Shown" choice, and inside a state the 2020 votes it compares
+// the 2020 -> 2024 swing map: its "Shown" choice, and inside a state the 2020 votes it compares
 // with (votes, seats and metrics stay 2024); usSwing: the national screen's
 const SWING_ID = "swing:pres2020";
 let swingFrom: { dem: number[]; rep: number[] } | null = null;
 let swingTo: { dem: number[]; rep: number[] } | null = null; // the To side's votes where it is a 2026 result (else vp)
 let usSwing = false;
-// (user, 2026-12-22) the swing map compares any two elections, From -> To; votes, seats and hovers follow To
+// the swing map compares any two elections, From -> To; votes, seats and hovers follow To
 let swingPair = { from: "pres2020", to: BASE_ELECTION };
 /** The elections the From / To menus offer, in the Shown menu's order: [id, label]. */
 let swingRaces: [string, string][] = [];
@@ -352,7 +352,7 @@ let pendingPlan: { state: string; chamber: string; code: string; old: boolean; s
 // target: whose seats to protect ("none" = Unbiased: population and compactness only); margin: which seats count, as the
 // site's settings (buttons removed 2026-12-09, back 2026-12-23: drawing a map for +5..+20 or In reach needs them)
 const optSettings = { target: "none" as "dem" | "rep" | "none", margin: 0, floor: 0, county: false, effort: "light" as Effort }; // floor: index into the site's levels
-// (user, 2026-12-22) effort levels in place of run times: each stops when it stalls, at the latest at its ceiling
+// effort levels in place of run times: each stops when it stalls, at the latest at its ceiling
 type Effort = "balance" | "light" | "medium" | "heavy"; // (balance: population only, 2026-12-25)
 const EFFORT_CEILING: Record<Effort, number> = { balance: 60, light: 60, medium: 30, heavy: 120 }; // (medium 2 min and heavy 10 min until 2027-01-01)
 /** Precinct centroids for the Heavy polish (x scaled by cos of the mean latitude; a missing one takes its neighbors'
@@ -421,9 +421,9 @@ let usStates: FC<UsState>;
 let mode: "us" | "state" = "us";
 type UsView = "house" | "statewide" | "precincts" | "counties";
 let usView: UsView = "house";
-let usYear: NatYear = 2024; // the national screen's presidential results (user, 2026-12-10)
+let usYear: NatYear = 2024; // the national screen's presidential results
 // Display settings carry between the national screen and states, every way (national -> state, state -> state,
-// state -> national; user, 2026-12-10/11): the election shown, the group the map is colored by, and the map view.
+// state -> national): the election shown, the group the map is colored by, and the map view.
 // Updated when leaving the national screen or a state with precinct data; a state without precinct data leaves it as
 // it was. Where the next screen lacks one (an election, a chamber), that part falls back as usual.
 let keepShown: { election: string; group: Group | null; view: View | null; results?: boolean } = { election: BASE_ELECTION, group: null, view: null };
@@ -440,7 +440,7 @@ let enterToken = 0; // bumps on every navigation, so stale async loads are dropp
 let usLit: number | null = null; // the hovered state (feature id)
 let nat: National; // national view: each built state's own precincts, by one universal setting
 let natSetting: NatSetting = { ...DEFAULT_NAT };
-// Statewide totals, one map type at a time (user, 2026-12-29): each state by the parties' shares of its seats, or by its map's grade
+// Statewide totals, one map type at a time: each state by the parties' shares of its seats, or by its map's grade
 let usScores = false; // picked in the view's menu (false: the presidential vote)
 let scoresShown = false; // on the map now
 let scoresBy: "seats" | "grade" = "seats"; // what colors the states
@@ -462,7 +462,7 @@ function paintScores(on = mode === "us" && usView === "statewide" && usScores &&
 let natTip = false; // the tooltip shows a national-view district
 let carryNat = false; // the state being opened takes the national view's setting
 // the state being opened takes the previous state's setting (plan type and optimized setting), and a carried setting
-// the new state doesn't have falls back: victory margin first, then compactness (user, 2026-12-05)
+// the new state doesn't have falls back: victory margin first, then compactness
 let carryState: { mode: PlanMode; choice: OptChoice } | null = null;
 let carryFallback = false;
 let focus: DistrictFocus; // a clicked district's precincts as circles
@@ -475,7 +475,7 @@ let early: { code: string; data: Promise<StateData> } | null = null;
 async function main() {
   const want0 = new URLSearchParams(location.search).get("state")?.toUpperCase();
   if (want0 && /^[A-Z]{2}$/.test(want0) && want0 !== "US") { early = { code: want0, data: loadState(want0) }; early.data.catch(() => {}); }
-  // offline (user, 2026-12-23: the local page without wifi): no basemap, a plain background; everything else is local
+  // offline (the local page without wifi): no basemap, a plain background; everything else is local
   const blank = { version: 8 as const, sources: {}, layers: [{ id: "background", type: "background" as const, paint: { "background-color": "#f2f3f0" } }] };
   const basemap = fetch(BASEMAP, { signal: AbortSignal.timeout(4000) }).then((r) => (r.ok ? r.json() : blank)).catch(() => blank);
   let usExtra: Record<string, ExtraData> | null;
@@ -503,7 +503,7 @@ async function main() {
   if (qs && sq?.length === 2 && sq[0] && sq[1] && sq[0] !== sq[1]) { swingPair = { from: sq[0], to: sq[1] }; linkSwing = true; }
   if (m && qs) pendingPlan = { state: qs, chamber: m[2], code: m[6], v: m[7], old: m[1] === "plan", seats: Number(m[3] ?? 0), tol: Number(m[4] ?? 0) / 1e4, reps: Number(m[5] ?? 0) };
   $("back").addEventListener("click", () => showUS());
-  const homeUrl = TRIAL ? `./?${DATA_QS.slice(0, -1)}` : "./"; // (user, 2026-12-25: an easy way back to the main page)
+  const homeUrl = TRIAL ? `./?${DATA_QS.slice(0, -1)}` : "./"; // (an easy way back to the main page)
   $("brand").innerHTML = `<a href="${homeUrl}">${LOGO}${SITE}</a><span class="go"><button type="button" id="tour">Tutorial</button><a href="${homeUrl}">Home</a></span>`;
   $("tour").addEventListener("click", () => startTour(tourPage));
   map = new MLMap({ container: "map", style: await basemap, bounds: US_BOUNDS, fitBoundsOptions: { padding: 24 } });
@@ -513,7 +513,7 @@ async function main() {
     () => ({ abbr: mode === "state" && current ? current.abbr : null, lon: map.getCenter().lng, lat: map.getCenter().lat }), (f) => void goToPlace(f), clearPin);
   foldCredits();
   map.once("style.load", () => { // (not "load", which waits for the basemap's tiles)
-    // about half as many place names zoomed in (user, 2026-12-25): wider empty space around each, bigger places first
+    // about half as many place names zoomed in: wider empty space around each, bigger places first
     for (const l of ["label_other", "label_village", "label_town", "label_city", "label_city_capital"]) {
       if (map.getLayer(l)) map.setLayoutProperty(l, "text-padding", ["interpolate", ["linear"], ["zoom"], 8, 2, 10, 20, 11, 20, 12, 60, 14, 130]);
     }
@@ -526,7 +526,7 @@ async function main() {
   });
 }
 
-// ---- the search box's pin (user, 2026-12-29): its district on whichever map is shown is pointed at
+// ---- the search box's pin: its district on whichever map is shown is pointed at
 let search: SearchBox | null = null;
 let pin: { found: Found; marker: Marker; unit: number | null } | null = null;
 function clearPin() {
@@ -578,7 +578,7 @@ function followPin() {
 let pinTimer = 0;
 const followPinSoon = () => { if (pin) { clearTimeout(pinTimer); pinTimer = window.setTimeout(followPin, 150); } };
 
-/** Phones: the map's credits start folded behind their button (user, 2026-12-27). */
+/** Phones: the map's credits start folded behind their button. */
 function foldCredits() {
   const box = document.querySelector<HTMLElement>(".maplibregl-ctrl-attrib");
   if (!box || !onPhone()) return;
@@ -627,8 +627,8 @@ function applyUsYear() {
   }
 }
 
-/** The national screen's population views: the largest group and the extra views (age, education, income, density) (user, 2026-12-22). */
-const US_GROUPS: Group[] = [...SELECTABLE, ...EXTRAS]; // (user, 2026-12-22: the extra views too)
+/** The national screen's population views: the largest group and the extra views (age, education, income, density). */
+const US_GROUPS: Group[] = [...SELECTABLE, ...EXTRAS]; // (the extra views too)
 
 /** The national screen's "Shown" choices, in the floating box as in every state: President 2024 or 2020. */
 function usElectionList() {
@@ -648,7 +648,7 @@ function usElectionList() {
   const g = keepShown.group && US_GROUPS.includes(keepShown.group) ? keepShown.group : null;
   if (year !== usYear) { usYear = year; nat.setYear(year); applyUsYear(); }
   candNames = usCandidates();
-  setOpponent(false); // (a state's race with an independent: back to blue, user 2026-12-18)
+  setOpponent(false); // (a state's race with an independent: back to blue)
   setUsGroup(g);
   if (!g && !usSwing && map) if (map.getLayer("us-fill")) map.setPaintProperty("us-fill", "fill-color", presShareColorExpression("v") as never);
   swingFrom = swingTo = null; // (a state's swing map: the state is closed)
@@ -724,11 +724,11 @@ const presSwingRows = (d20: number, r20: number, d24: number, r24: number) =>
 
 /** Hover row (two-column grid) for the swing map: the shift in margin from 2020 to 2024 (2024 shows above it). */
 function swingRowsHtml(d20: number, r20: number, d24: number, r24: number): string {
-  // (user, 2026-12-22) any pair: the From result, then the shift (the To result shows above)
+  // any pair: the From result, then the shift (the To result shows above)
   const dm = marginShift(d20, r20, d24, r24), from = raceLabel(swingPair.from);
   const was = d20 + r20 > 0 ? (d20 - r20) / (d20 + r20) * 100 : NaN;
   const pts = (m: number) => `<span style="color:${m >= 0 ? DEM : REP};font-weight:600">${partyPts(m)}</span>`;
-  // the From result in its own race's terms: an independent (user, 2026-12-23: "display 2026 as I"), else a Democrat
+  // the From result in its own race's terms: an independent, else a Democrat
   const fi = electionList.find((e) => e.id === swingPair.from)?.dem_party === "I";
   const ptsFrom = (m: number) => `<span style="color:${m >= 0 ? (fi ? IND_GOLD : DEM_BLUE) : REP};font-weight:600">${m >= 0 ? (fi ? "I" : "D") : "R"}+${ptsAbs(m)}</span>`;
   const shift = Number.isNaN(dm) ? `no ${esc(from)} votes` : dm === 0 ? "none" : pts(dm);
@@ -749,7 +749,7 @@ function swingRows(ids: Iterable<number>): string {
 /** The national screen's candidates: the shown year's presidential race. */
 const usCandidates = () => ({ dem: usYear === 2020 ? "Biden" : "Harris", rep: "Trump" });
 
-/** The other states' presidential vote while inside a state (user, 2026-12-23): 2020 with the 2020 race shown (a swing
+/** The other states' presidential vote while inside a state: 2020 with the 2020 race shown (a swing
  *  map: its second election), else 2024 -- whatever race the state shows. The national view: the year shown. */
 function usPres(p: UsState): { dem: number; rep: number; total: number; ev: number; year: number } {
   if (mode !== "state") return { dem: p.dem, rep: p.rep, total: p.total, ev: p.ev, year: usYear };
@@ -789,7 +789,7 @@ function bboxOf(abbr: string): [number, number, number, number] {
 
 const NO_STATE = ["in", ["get", "abbr"], ["literal", []]] as never;
 function addUsLayers() {
-  // state shapes: outlines merged from each state's precincts, as map tiles (user, 2026-12-14: neighbors line up with
+  // state shapes: outlines merged from each state's precincts, as map tiles (neighbors line up with
   // the open state's precincts); the numbers stay in states.geojson (usStates), joined by feature id (FIPS)
   map.addSource("us", { ...tileSource("US", "states.pmtiles"),
     attribution: "States: U.S. Census Bureau · Statewide results: FEC" });
@@ -800,7 +800,7 @@ function addUsLayers() {
     // (a layout of its own, so MapLibre doesn't bucket it with us-fill: with the state tiles, changing the two layers'
     // filters while tiles reloaded crashed in updatePaintArrays)
     { id: "us-wash", type: "fill", source: "us", "source-layer": "states", layout: { "fill-sort-key": 1 }, paint: { "fill-color": "#ffffff", "fill-opacity": ["case", lit, 0.3, 0] as never } },
-    // (states of the visitor's national map not drawn yet: one flat gray shape; user, 2026-12-26)
+    // (states of the visitor's national map not drawn yet: one flat gray shape)
     { id: "us-empty", type: "fill", source: "us", "source-layer": "states", layout: { "fill-sort-key": 2 }, filter: NO_STATE, paint: { "fill-color": NO_DATA, "fill-opacity": ["case", lit, 0.5, 0.82] as never } },
     { id: "us-lines", type: "line", source: "us", "source-layer": "states",
       paint: { "line-color": "#1f1f1f", "line-width": ["case", lit, 2.2, 0.7] as never, "line-opacity": ["case", lit, 1, 0.6] as never } },
@@ -887,7 +887,7 @@ function addUsLayers() {
   map.on("mousemove", "us-fill", onUsHover);
   map.on("mouseleave", "us-fill", clearUsHover);
   const open = (abbr: unknown) => { if (typeof abbr === "string" && !(mode === "us" && byTouch())) enterState(abbr); };
-  // touch, national view: a tap shows the popup; its button, or holding the state, opens it (user, 2026-12-30)
+  // touch, national view: a tap shows the popup; its button, or holding the state, opens it
   wireHold((point) => {
     if (mode !== "us") return false;
     const at = map.queryRenderedFeatures([point.x, point.y], { layers: [...nat.fillLayers(), "us-fill", "us-empty"].filter((l) => map.getLayer(l)) })[0];
@@ -947,7 +947,7 @@ function onUsHover(e: MapLayerMouseEvent) {
   setUsLit(f.id);
   // (the state tiles carry only abbr: the numbers come from states.geojson)
   const p = (stateByAbbr(String(f.properties.abbr)) ?? {}) as Record<string, number | string>;
-  // (Statewide totals with a map type: the votes, then the state's seats and grade on that map in place of its number of districts; user, 2026-12-29)
+  // (Statewide totals with a map type: the votes, then the state's seats and grade on that map in place of its number of districts)
   const x = mode === "us" && usView === "statewide" && usScores ? stateScore(String(p.abbr)) : null, g = x?.score, party = g && gerryParty(g);
   const seatRows = x ? `<div class="tt-grid"><span>Seats</span><span>` +
     `<span style="color:${DEM_BLUE};font-weight:600">D ${x.dem}</span> · <span style="color:${REP};font-weight:600">R ${x.seats - x.dem - x.tied}</span>${x.tied ? ` · ${x.tied} tied` : ""}</span>` +
@@ -961,7 +961,7 @@ function onUsHover(e: MapLayerMouseEvent) {
   // one House seat (electoral votes - 2 = 1; not D.C.): in the House view, the state is its district
   const atLarge = usView === "house" && houseSeats(stateByAbbr(String(p.abbr))!) === 1 && p.abbr !== "DC";
   const name = atLarge ? `${p.name} At Large` : String(p.name);
-  // (user, 2026-12-29: districts, not electoral votes; none for D.C. or a state that is its own district)
+  // (districts, not electoral votes; none for D.C. or a state that is its own district)
   const n = p.abbr && p.abbr !== "DC" ? houseSeats(stateByAbbr(String(p.abbr))!) : 0;
   const districts = n && !atLarge ? `<div class="tt-grid"><span>U.S. House districts</span><span>${n}</span></div>` : "";
 
@@ -1047,7 +1047,7 @@ function natKindSelect(s: NatSetting, wide: boolean): string {
       ${opt("compact", "Most compact", kindVal === "compact")}
       ${opt("fewest_splits", "Fewest county splits", kindVal === "fewest_splits")}
       </optgroup>
-      ${s.plan === "mine" ? `<optgroup label="My maps">${opt(`mine:${s.mine}`, esc(natMap(s.mine)?.name ?? "My map"), true)}</optgroup>` : "" /* (only the one shown: the rest are in My maps; user, 2026-12-26) */}
+      ${s.plan === "mine" ? `<optgroup label="My maps">${opt(`mine:${s.mine}`, esc(natMap(s.mine)?.name ?? "My map"), true)}</optgroup>` : "" /* (only the one shown: the rest are in My maps) */}
     </select>`;
 }
 
@@ -1124,10 +1124,10 @@ function wireNatControls() {
   });
 }
 
-/** National House view (user, 2026-12-12): the closest seats of the maps shown -- up to 10 a side with a two-party share
+/** National House view: the closest seats of the maps shown -- up to 10 a side with a two-party share
  *  within 5 points of 50% (45-55%), ordered from the Democrats' safest of them to the Republicans' safest, shaded by
  *  the map's colors; the seat that gives a party its majority (the tipping point) is marked. A row opens its state. */
-/** A closest-races row (user, 2026-12-22): light blue or red, palest at an even race and a little deeper toward a
+/** A closest-races row: light blue or red, palest at an even race and a little deeper toward a
  *  5-point margin, no gray. */
 function closeRowColor(share: number): string {
   if (isTied(share)) return "#efefef";
@@ -1494,7 +1494,7 @@ function setupState(d: StateData) {
     planMode[k] = k === CUSTOM ? "mine" : data.enacted[k].district ? "enacted" : "optimized"; // (no enacted plan on file: the site's maps)
     planPct[k] = 50;
     earlierPick[k] = "";
-    optChoice[k] = { kind: "gerrymander", target: "rep", margin: 0, county: false, floorIndex: 1, alt: 0 }; // (≥ 40% compact by default, user 2026-12-19)
+    optChoice[k] = { kind: "gerrymander", target: "rep", margin: 0, county: false, floorIndex: 1, alt: 0 }; // (≥ 40% compact by default)
   }
   // opened from the national House view: the same setting (the controls fall back as usual where it isn't available)
   if (carryNat && data.enacted.congress) {
@@ -1552,7 +1552,7 @@ async function loadElectionList(code: string) {
   demo = dm;
   if (!electionList.length && !demo) return;
   const groups: Group[] = [...SELECTABLE, ...EXTRAS];
-  // (user, 2026-12-18) in order of year; within a year President, Senate, Governor
+  // in order of year; within a year President, Senate, Governor
   const races = [{ id: BASE_ELECTION, label: "President 2024", dem_name: "Harris", rep_name: "Trump" }, ...electionList];
   const year = (l: string) => Number(l.match(/\d{4}/)?.[0] ?? 0), rank = (l: string) => ["President", "Senate", "Governor"].findIndex((w) => l.includes(w));
   races.sort((x, y) => year(x.label) - year(y.label) || rank(x.label) - rank(y.label));
@@ -1596,7 +1596,7 @@ async function setElection(id: string) {
     return;
   }
   if (id === SWING_ID) {
-    // the swing map (user, 2026-12-22: any two elections): the To election's votes for everything else, the From
+    // the swing map (any two elections): the To election's votes for everything else, the From
     // election's to compare with
     if (pairResults().some((x) => !resultKeys().includes(x.slice(RESULTS.length))) && !pairWithout()) { await setElection(BASE_ELECTION); return; }
     const { from, to } = swingPair, toResults = to.startsWith(RESULTS);
@@ -1675,13 +1675,13 @@ async function setElection(id: string) {
   renderElectionNote();
   applyDrawStyle(); // (the colors may have changed sides)
   $<HTMLSelectElement>("election").value = id;
-  // a random map stays on the map; its place in this election's order moves the slider (user, 2026-12-23)
+  // a random map stays on the map; its place in this election's order moves the slider
   if (ensemble && !isRaw(view) && planMode[view] === "ensemble" && !drawing) refreshPlan(); else recompute();
   paintOtherStates();
   if (!swingPending) refocus();
 }
 
-/** Inside a state: the other states show the same view statewide (user, 2026-12-22) -- a population view's statewide
+/** Inside a state: the other states show the same view statewide -- a population view's statewide
  *  value, the 2020 -> 2024 swing, else the presidential vote. */
 function paintOtherStates() {
   if (mode !== "state") return;
@@ -1690,7 +1690,7 @@ function paintOtherStates() {
   recomputeUS();
 }
 
-/** Inside a state: the swing pair kept from before, fitted to this state's elections (user, 2026-12-22): a missing To
+/** Inside a state: the swing pair kept from before, fitted to this state's elections: a missing To
  *  becomes President 2024, a missing From the nearest year's election. False: no pair possible. */
 function fitSwingPair(): boolean {
   const has = (id: string) => swingRaces.some(([x]) => x === id);
@@ -1720,7 +1720,7 @@ function renderSwingPair() {
   renderElectionNote();
 }
 
-/** Under Shown: an election whose votes are partly estimated from county totals (user, 2026-12-27: Texas 2026). */
+/** Under Shown: an election whose votes are partly estimated from county totals (Texas 2026). */
 function renderElectionNote() {
   const ids = mode !== "state" ? [] : swingFrom ? [swingPair.from, swingPair.to] : [electionId];
   const pct = Math.max(0, ...electionList.filter((e) => ids.includes(e.id)).map((e) => e.approx ?? 0));
@@ -1759,7 +1759,7 @@ function onSwing() {
   if (mode === "state" && STATE) {
     recompute();
     if (focus?.district && resultsKey === "congress") focus.update(...focusVotes(), () => ({ votes: 0, color: "" }));
-    else if (focus?.district && !swingFrom) { const v = swungVotes(); focus.update(v.dem, v.rep, precinctMargin(v)); } // (user, 2026-12-27: the circles follow the swing)
+    else if (focus?.district && !swingFrom) { const v = swungVotes(); focus.update(v.dem, v.rep, precinctMargin(v)); } // (the circles follow the swing)
   }
   else renderUsPanel();
 }
@@ -1829,7 +1829,7 @@ function wireControls() {
     $("float-toggle").setAttribute("aria-expanded", String(open));
     $("float-body").hidden = !open;
   });
-  if (onPhone()) $("float-toggle").click(); // (user, 2026-12-27: it covers much of a phone's map)
+  if (onPhone()) $("float-toggle").click(); // (it covers much of a phone's map)
   const slider = $<HTMLInputElement>("swing");
   const swingSoon = oncePerFrame(onSwing);
   slider.addEventListener("input", () => {
@@ -1922,7 +1922,7 @@ function wireControls() {
     c.alt = Math.max(0, Math.min(n - 1, c.alt + Number(b.dataset.step)));
     refreshPlan();
   });
-  $("county-box").addEventListener("change", (e) => {  // (a checkbox, as in the national view: user, 2026-12-21)
+  $("county-box").addEventListener("change", (e) => {  // (a checkbox, as in the national view)
     const c = optChoice[view];
     c.county = (e.target as HTMLInputElement).checked;
     c.alt = 0;
@@ -2063,7 +2063,7 @@ function addLayers() {
     map.on("mouseout", () => { hoverPoint = null; overUnit = false; if (mode === "state") clearHover(); });
     map.on("moveend", () => { if (hoverPoint && !$("tooltip").hidden) hoverSoon(); }); // (zoomed or moved under a resting mouse)
     // View mode: clicking a district shows its precincts as circles (net votes), the rest washed out; again or Esc
-    // closes it. On a touch screen a tap shows the popup, and holding opens the circles (user, 2026-12-29)
+    // closes it. On a touch screen a tap shows the popup, and holding opens the circles
     const toggleCircles = (pid: number) => {
       const assign = focusAssignment();
       if (!assign || Number.isNaN(pid)) return;
@@ -2119,12 +2119,12 @@ function wireHold(held: (point: { x: number; y: number }) => boolean) {
 }
 
 /** The districts the circles view opens: the map's; in the county view the whole state as one, so a click anywhere shows
- *  every county's circle (user, 2026-12-23), in the precinct view every precinct's (user, 2026-12-25). */
+ *  every county's circle, in the precinct view every precinct's. */
 function focusAssignment(): ArrayLike<number> | null {
   return view === "counties" || view === "precincts" ? new Uint8Array(data.precincts.n).fill(1) : currentAssignment();
 }
 
-/** Open district d's circles view (user, 2026-12-22): the swing's arrows on a swing map, else the vote circles (the
+/** Open district d's circles view: the swing's arrows on a swing map, else the vote circles (the
  *  population views too, after a short try of population circles). */
 function focusShow(assign: ArrayLike<number>, d: number) {
   if (swingFrom && pairResults().length) return focusShift(assign, d);
@@ -2144,7 +2144,7 @@ function resultPlaces(): { county: string[]; names: Record<string, string> } {
   const p = data.precincts, hd = STATE === "AK" ? data.enacted.house?.district : null, id = (x: number) => `029${String(x).padStart(2, "0")}`;
   return hd ? { county: hd.map(id), names: Object.fromEntries(hd.map((x) => [id(x), `State House district ${x}`])) } : { county: p.county, names: p.county_names };
 }
-/** A district's swing arrows with the 2026 House on one side (user, 2026-12-29); state legislatures have no votes by county. */
+/** A district's swing arrows with the 2026 House on one side; state legislatures have no votes by county. */
 let shiftFocus: { from: { dem: ArrayLike<number>; rep: ArrayLike<number> }; to: { dem: ArrayLike<number>; rep: ArrayLike<number> } } | null = null;
 async function focusShift(assign: ArrayLike<number>, d: number) {
   if (pairResults()[0] !== `${RESULTS}congress`) return false;
@@ -2172,7 +2172,7 @@ function shiftPartRows(c: CountyPart): string {
     (v[0] + v[1] > 0 && v[2] + v[3] > 0 ? `<div class="tt-grid">${swingRowsHtml(...v)}</div>` : "");
 }
 
-/** The district's 2026 race by county (user, 2026-12-29); Alaska counts by state house district. */
+/** The district's 2026 race by county; Alaska counts by state house district. */
 let focusRace: CountyRace | null = null;
 let focusVotes: () => [Float64Array, Float64Array] = () => [new Float64Array(0), new Float64Array(0)];
 async function focusResults(assign: ArrayLike<number>, d: number) {
@@ -2270,7 +2270,7 @@ function setView(v: View) {
 }
 
 /** A custom map with as many districts as one of the state's chambers is measured against that chamber's optimized maps:
- *  compactness on its scale and its levels in the polisher, and Evaluate (user, 2026-12-25). */
+ *  compactness on its scale and its levels in the polisher, and Evaluate. */
 let matched: View | "" = "";
 function matchChamber() {
   if (view !== CUSTOM) return;
@@ -2310,10 +2310,10 @@ function currentAssignment(): ArrayLike<number> | null {
   return enactedShown(view);  // (null when there is no enacted plan: no districts shown)
 }
 
-/** The random maps in slider order for the election shown (user, 2026-12-23; a swing map: its second election, whose
+/** The random maps in slider order for the election shown (a swing map: its second election, whose
  *  votes the page uses; a population view: the election shown before it). */
 let ensembleOrderFor: { ens: Ensemble; key: string } | null = null;
-/** The random maps themselves, loaded when something needs them (user, 2026-12-27): Random plans, or another election's votes. */
+/** The random maps themselves, loaded when something needs them: Random plans, or another election's votes. */
 let plansWait: Ensemble | null = null; // (asked for already)
 function needPlans(then?: () => void) {
   const e = ensemble, v = view, code = STATE;
@@ -2335,7 +2335,7 @@ function orderEnsemble() {
   if (!ensemble?.plans) return;
   const key = `${STATE}|${view}|${electionId}`;
   if (ensembleOrderFor?.ens === ensemble && ensembleOrderFor.key === key) return;
-  const kept = planAtPercentile(ensemble, planPct[view]); // (the same random map stays; the slider moves: user, 2026-12-23)
+  const kept = planAtPercentile(ensemble, planPct[view]); // (the same random map stays; the slider moves)
   const n = vp.n, tp = new Float64Array(n);
   for (let i = 0; i < n; i++) tp[i] = vp.dem[i] + vp.rep[i];
   orderPlans(ensemble, data.enacted[view].seats, electionId === BASE_ELECTION ? shares0 : sharesView0, tp, false);
@@ -2392,7 +2392,7 @@ function refreshPlan(forceIndex?: number) {
   followPinSoon();
 }
 
-/** The state view's subtitle: the race shown (user, 2026-12-13: it said 2024 for every race). */
+/** The state view's subtitle: the race shown. */
 function raceSubtitle(): string {
   if (swingFrom) return `Shift, ${raceLabel(swingPair.from)} → ${raceLabel(swingPair.to)}`;
   if (resultsKey) return resultsLabel(resultsKey).replace(/^(.*) 2026$/, "2026 $1 results");
@@ -2475,7 +2475,7 @@ function recompute() {
   if (!drawing) renderDistrictList(assign);
 }
 
-/** State view (user, 2026-12-13): every district of the map shown, in numerical order, with its two-party margin at
+/** State view: every district of the map shown, in numerical order, with its two-party margin at
  *  the race and swing shown (the swing map: its 2020 -> 2024 shift), shaded like the map. Hovering a row lights the
  *  district on the map. Districts without votes yet (drawing) show a dash. */
 function renderDistrictList(assign: ArrayLike<number> | null) {
@@ -2506,7 +2506,7 @@ function renderDistrictList(assign: ArrayLike<number> | null) {
       rows.push(`<div class="dist-row" data-d="${d}"><span>${d}</span><span><span style="color:${DEM_BLUE};font-weight:600">D+${ptsAbs(((t3[d] - top) / (t3[d] + top)) * 100)}</span></span></div>`);
       continue;
     }
-    // black on white; the margin in party blue or red, darker for safer seats (user, 2026-12-15); a shift in one shade
+    // black on white; the margin in party blue or red, darker for safer seats; a shift in one shade
     const m = shift ? shift[d] : result.votes[d] > 0 ? (2 * result.share[d] - 1) * 100 : NaN;
     const txt = Number.isNaN(m) ? "—" : shift && m === 0 ? "none"
       : shift ? `<span style="color:${m >= 0 ? DEM : REP};font-weight:600">${partyPts(m)}</span>`
@@ -2582,7 +2582,7 @@ function renderGroupLegend() {
     $("swing-pair").insertAdjacentHTML("afterend", '<div id="group-legend" class="muted" hidden></div>');
     el = $("group-legend");
   }
-  // (user, 2026-12-22: no swing color bar or scale; no income / density scale; a single group, degree: no legend)
+  // (no swing color bar or scale; no income / density scale; a single group, degree: no legend)
   el.hidden = !(colorGroup === "largest" || colorGroup === "density") || (mode === "us" ? usSwing : swingFrom !== null);
   if (el.hidden) return;
   if (colorGroup === "largest") {
@@ -2682,7 +2682,7 @@ const signedPts = (x: number) => `${x >= 0 ? "+" : "−"}${Math.abs(x * 100).toF
 const METRICS: MetricRow[] = [
   { label: "Democratic seats", stat: "dem_seats", value: (r) => r.demSeats, fmt: (x) => `${Math.round(x)}`, hint: "Districts Harris won.", rel: "percentile", party: true },
   { label: "Efficiency gap", stat: "eg", value: (r) => r.eg, fmt: signedPct, hint: "Wasted Republican votes minus wasted Democratic votes, as a share of all votes. Above 0 favors Democrats.", rel: "percentile", party: true },
-  { label: "Mean–median", stat: "mean_median", value: (r) => r.meanMedian, fmt: (x) => `${signedPts(x)} pts`, hint: "The median district's Harris share minus the average district's. Above 0 favors Democrats.", rel: "percentile" },  // (no party color: user, 2026-12-15; its sign misleads in lopsided states)
+  { label: "Mean–median", stat: "mean_median", value: (r) => r.meanMedian, fmt: (x) => `${signedPts(x)} pts`, hint: "The median district's Harris share minus the average district's. Above 0 favors Democrats.", rel: "percentile" },  // (no party color: its sign misleads in lopsided states)
   { label: "Competitive districts", stat: "competitive", value: (r) => r.competitive, fmt: (x) => `${Math.round(x)}`, hint: "Districts where each party has 45–55% of the vote.", rel: "percentile" },
   { label: "Compactness", stat: "pp_mean", value: (r) => r.ppMean, fmt: (x) => x.toFixed(3), hint: "Polsby–Popper score. 1 means every district is a circle.", rel: "best" },
   { label: "County splits", stat: "county_splits", value: (r) => r.countySplits, fmt: (x) => `${Math.round(x)}`, hint: "A county divided among 3 districts counts as 2.", rel: "none" },
@@ -2732,7 +2732,7 @@ function renderPlanSection() {
   if (optimized && mode === "optimized" && optIndex >= 0) {
     const a = optAssignment(optimized, optIndex);
     const shown = evaluatePlan(ctx, a, ch.seats, shares0);
-    const lab = choiceLabel(optChoice[view]); // (table header: the setting alone, e.g. "R gerrymander" -- user, 2026-12-14)
+    const lab = choiceLabel(optChoice[view]); // (table header: the setting alone, e.g. "R gerrymander")
     plans.push([lab.charAt(0).toUpperCase() + lab.slice(1), shown, a]);
     if (import.meta.env.DEV) {
       const e = optimized.meta.plans[optIndex];
@@ -2759,9 +2759,9 @@ function renderPlanSection() {
     return;
   }
   $("ensemble-box").hidden = false;
-  placeHistogram(false);  // (always in the Plan section now: user, 2026-12-06; was at the panel's bottom for optimized maps)
+  placeHistogram(false);  // (always in the Plan section)
   $("ens-count").textContent = `${int(st.n_plans)} random maps${resultsKey ? ", 2024 president" : ""}`;
-  // (the race shown: "Independent" where one stands in the Democrat's place; user, 2026-12-25)
+  // (the race shown: "Independent" where one stands in the Democrat's place)
   $("hist-party").textContent = DEM_WORD;
   $("pct-few").textContent = `fewest ${DEM_LETTER} seats`;
   $("pct-most").textContent = `most ${DEM_LETTER} seats`;
@@ -2786,7 +2786,7 @@ function renderPlanSection() {
 /** A metrics-table column: name, metrics, and the plan itself. */
 type PlanRow = [string, PlanResult, ArrayLike<number>?];
 
-/** A partisan row's percentile (user, 2026-12-14): gray at the 50th, darkening to blue toward the 100th (more
+/** A partisan row's percentile: gray at the 50th, darkening to blue toward the 100th (more
  *  Democratic than the random maps) and to red toward the 0th. */
 function pctileColor(q: number): string {
   const t = Math.min(1, Math.abs(q - 50) / 50), to = q >= 50 ? "#0e3d7e" : "#7c1616", from = "#9a9a9a";
@@ -2794,7 +2794,7 @@ function pctileColor(q: number): string {
   return `#${[0, 1, 2].map((k) => Math.round(h(from, k) + t * (h(to, k) - h(from, k))).toString(16).padStart(2, "0")).join("")}`;
 }
 
-/** The shown map's gerrymander grade, large at the top of the metrics (user, 2026-12-17), with the enacted map's beside it;
+/** The shown map's gerrymander grade, large at the top of the metrics, with the enacted map's beside it;
  *  what it means and what it compares are in its bubble. plans: the table's columns, the shown map last. */
 function renderGerryScore(plans: PlanRow[]) {
   const el = $("gerry-hero"), b = ensemble?.gerry;
@@ -2808,13 +2808,13 @@ function renderGerryScore(plans: PlanRow[]) {
     `<br><b>Typical random map:</b> ${+b.random.toFixed(1)} ${DEM_WORD} seat${b.random === 1 ? "" : "s"}, ${mid} competitive.`;
   const grade = (x: GerryScore) => `<span class="gs-num"${gerryParty(x) ? ` style="color:${x.lean > 0 ? DEM : REP}"` : ""}>${gerryGrade(x)}</span>`;
   const last = s[s.length - 1];
-  const party = DEM_LETTER === "I" && last.lean > 0 ? "independents" : gerryParty(last); // (user, 2026-12-18: NE and SD Senate)
+  const party = DEM_LETTER === "I" && last.lean > 0 ? "independents" : gerryParty(last); // (NE and SD Senate)
   el.innerHTML = `<span class="gs-lbl">Gerrymander grade ${info(tip, "About the gerrymander grade")}</span>` +
     (plans.length > 1 ? `<span class="gs-ref">${esc(plans[0][0])}: ${grade(s[0])}</span>` : "") + grade(last) +
     (party ? `<span class="gs-of">favors<br>${party}</span>` : last.points >= 6.5 ? `<span class="gs-of gs-few">few<br>competitive<br>districts</span>` : "");
 }
 
-/** Racial representation (user, 2026-12-22): the minority setting's squared loss for each map, with its percentile
+/** Racial representation: the minority setting's squared loss for each map, with its percentile
  *  among the random plans and their median (pipeline/ensembles/ensemble.py --minority-gaps) when the stats have it. */
 function representationRow(plans: PlanRow[], randomCol: boolean): string {
   if (!demo || repsTotal()) return ""; // (one winner per district)
@@ -2833,7 +2833,7 @@ function renderMetricsTable(plans: PlanRow[]) {
   renderGerryScore(plans);
   const st = ensemble?.stats ?? null;
   const bestPP = optimized ? Math.max(optimized.meta.max_pp, optimized.meta.max_pp_county) : null;
-  // a county-following map's compactness is a share of the most compact county-following map's (user, 2026-12-24)
+  // a county-following map's compactness is a share of the most compact county-following map's
   const e = !drawing && planMode[view] === "optimized" && optimized && optIndex >= 0 ? optimized.meta.plans[optIndex] : null;
   const shownCounty = !!e && (!!e.county || e.kind.endsWith("_county") || e.kind === "fewest_splits");
   const pctile = (x: number) => (x < 1 ? "&lt;1st" : x > 99 ? "&gt;99th" : ordinal(x));
@@ -2847,7 +2847,7 @@ function renderMetricsTable(plans: PlanRow[]) {
       const q = vals ? percentileOf(v, vals) : 50;
       const p = m.rel === "percentile" && vals ? `<span class="pctile"${m.party ? ` style="color:${pctileColor(q)}"` : ""}>${pctile(q)}</span>`
         : m.rel === "best" && bestPP ? `<span class="pctile" title="0%: least compact random maps. 100%: most compact map found">${compactPct(v, cty)}% compact</span>` : "";
-      // (partisan rows: the value in its percentile's shade too -- user, 2026-12-14)
+      // (partisan rows: the value in its percentile's shade too)
       const vs = m.party && m.rel === "percentile" && vals ? ` style="color:${pctileColor(q)}"` : "";
       return `<td><span${vs}>${m.fmt(v)}</span>${p}</td>`;
     }).join("");
@@ -3021,7 +3021,7 @@ function renderOptimizedControls(show: boolean) {
   $("pp-floor-max").textContent = `${compactPct(levels[levels.length - 1], c.county)}% compact`;
   const margins = new Set(meta.plans.filter((e) => e.kind === "gerrymander").map((e) => e.margin ?? 0));
   if (meta.plans.some((e) => e.kind === "power")) margins.add(POWER_MARGIN); // (trial: power gerrymanders)
-  $("margin-section").hidden = margins.size === 1 && margins.has(POWER_MARGIN); // (statehouses: power maps only, nothing to choose; user, 2026-12-21)
+  $("margin-section").hidden = margins.size === 1 && margins.has(POWER_MARGIN); // (statehouses: power maps only, nothing to choose)
   // margins at which no map wins this party a single seat at the current compactness floor and county setting
   // (e.g. R +20 in Maine, or D +20 at the strictest floor): greyed out
   // In reach is never greyed out while it has a map: with no seat winnable at all (e.g. Democrats in West Virginia)
@@ -3058,9 +3058,9 @@ function renderOptimizedControls(show: boolean) {
     const party = c.target === "rep" ? "R" : "D";
     const today = c.target === "rep" ? meta.seats - e.dem_seats : e.dem_seats;
     const [nMaj, nSup] = e.power_seats ?? [0, 0, 0];
-    // (user, 2026-12-15: no chances on screen -- they make no sense out of context; the seats and the thresholds only)
+    // (no chances on screen -- they make no sense out of context; the seats and the thresholds only)
     line = `${today} ${party} seats in 2024 (majority ${nMaj} of ${meta.seats}, supermajority ${nSup})`;
-  }  // (gerrymanders: no seats / upper-limit line, user 2026-12-21)
+  }  // (gerrymanders: no seats / upper-limit line)
   const alts = findPlans(optimized, c);
   let step = "";
   if (alts.length > 1) {
@@ -3082,7 +3082,7 @@ function voteRowsStatewide(state: number): string {
   return voteRows(state * tp, (1 - state) * tp, total, false, false, undefined, third ? third.reduce((a, b) => a + b, 0) : 0);
 }
 
-/** The statewide vote (floating box). The per-chamber seat bars that sat under it were removed (user, 2026-12-06):
+/** The statewide vote (floating box). The per-chamber seat bars that sat under it were removed:
  *  the metrics' seat count above already shows the seats. */
 function renderSummary() {
   const state = statewideShare(vp, shares);
@@ -3123,7 +3123,7 @@ function electionSeats(sE0: Float64Array): number[] {
 }
 
 /** The random-plan histogram: at the bottom of the panel while an optimized map is shown, at the top (under the
- *  plan buttons) for enacted and random plans (user, 2026-12-06). */
+ *  plan buttons) for enacted and random plans. */
 let histHome: { parent: Node; next: Node | null } | null = null;
 function placeHistogram(bottom: boolean) {
   const box = $("ensemble-box"), slot = $("hist-bottom");
@@ -3310,7 +3310,7 @@ function hideTooltip() {
   $("tooltip").hidden = true;
 }
 
-/** The district hovered on the map (or in the chart) marked in the ordered chart (user, 2026-12-21). */
+/** The district hovered on the map (or in the chart) marked in the ordered chart. */
 function markOrder(d: number | null) {
   for (const el of $("seat-hero").querySelectorAll(".do .on")) el.classList.remove("on");
   if (d === null) return;
@@ -3445,7 +3445,7 @@ function districtPieces(assign: ArrayLike<number>, d: number): Int32Array {
   return lab;
 }
 
-// ---- viewing and editing (user, 2026-12-26: one page in place of the View and Draw tabs). Viewing shows any map, the visitor's own
+// ---- viewing and editing (one page in place of the View and Draw tabs). Viewing shows any map, the visitor's own
 // included, with everything known about it. Edit opens a copy with only the tools around it, and leaving asks once whether to save it.
 // A map in My maps is edited itself and saved as it is drawn on. `drawings` holds the map being edited, and each chamber's unsaved
 // one (left by a page closed while editing)
@@ -3487,12 +3487,12 @@ function shownMap(): ShownMap | null {
 
 /** The Explore and Draw tabs, and Edit and Save under the map's name. */
 function renderMapActions() {
-  $("map-actions").hidden = drawing || mode !== "state" || !STATE || isRaw(view); // (user, 2026-12-27: not on precincts and counties)
+  $("map-actions").hidden = drawing || mode !== "state" || !STATE || isRaw(view); // (not on precincts and counties)
   const m = drawing ? null : shownMap();
   $("mode-tabs").hidden = mode !== "state" || !STATE || !newKinds().length;
   $("tab-explore").setAttribute("aria-selected", String(!drawing));
   $("tab-draw").setAttribute("aria-selected", String(drawing));
-  // the unsaved map of this chamber (or a custom one), when another is shown (user, 2026-12-26: not in the My maps list)
+  // the unsaved map of this chamber (or a custom one), when another is shown (not in the My maps list)
   const own = [hostView(), ...(TRIAL ? [CUSTOM] : [])].filter((ch, i, all) => !isRaw(ch as View) && all.indexOf(ch) === i && drawings.has(ch) && !(ch === CUSTOM && customNat) && !(minePick === `draw:${ch}` && planMode[view] === "mine"));
   $("unsaved-note").hidden = drawing || mode !== "state" || !own.length;
   $("unsaved-note").innerHTML = own.map((ch) => `<button type="button" class="linkish" data-ch="${ch}">Open your unsaved ${ch === CUSTOM ? "custom " : ""}map</button>`).join("<br>");
@@ -3548,7 +3548,7 @@ async function startEdit(s: EditStart) {
 
 const onPhone = () => matchMedia("(max-width: 760px), (max-height: 500px)").matches; // (or on its side)
 
-/** Editing another map takes the place of the unsaved one left by a closed page (user, 2026-12-26: a warning): true to go on. */
+/** Editing another map takes the place of the unsaved one left by a closed page (a warning): true to go on. */
 function askReplace(ch: View): Promise<boolean> {
   $("notice-title").textContent = "You have an unsaved map";
   $("notice-body").innerHTML = `<p class="planline">Editing another map will delete it.</p>`;
@@ -3596,7 +3596,7 @@ function putEditing(on: boolean) {
   pieceFocus = null;
   focus?.hide();
   if (on) { clearPin(); search?.clear(); }
-  $("search").hidden = on; // (user, 2026-12-29)
+  $("search").hidden = on;
   $("panel").classList.toggle("drawing", on);
   $("draw-section").hidden = !on;
   syncShownVisible();
@@ -3673,7 +3673,7 @@ async function doneEdit() {
   stopOptimizing?.();
   if (needsSave() && !(await askSave())) return;
   if (code !== STATE || edit !== e) return;
-  // back to the map last shown in Explore; to the saved one only right after a save (user, 2026-12-29)
+  // back to the map last shown in Explore; to the saved one only right after a save
   const saved = e.saved && !edited() ? e.saved : "", kept = await storeEdit(), pick = saved || (e.nat || kept.startsWith("draw:") ? kept : "");
   if (code !== STATE || edit !== e) return;
   const nat = e.nat;
@@ -3682,7 +3682,7 @@ async function doneEdit() {
   void showAfterEdit(e.before, e.chamber, pick);
 }
 
-// ---- the Draw tab (user, 2026-12-29): the first time in a state it asks what to start from, later it opens the latest map.
+// ---- the Draw tab: the first time in a state it asks what to start from, later it opens the latest map.
 // The Start from menu switches to another one, asking to save a new map first, as leaving does
 
 /** The map on the screen, unless it is the visitor's own (those are listed by name). */
@@ -3826,7 +3826,7 @@ async function cancelEdit() {
   void showAfterEdit(e.before, ch, "");
 }
 
-/** Delete the saved map being drawn, then draw on from the chamber's enacted map (user, 2026-12-29). */
+/** Delete the saved map being drawn, then draw on from the chamber's enacted map. */
 async function deleteEdited() {
   const code = STATE, e = edit, x = e && !e.nat ? myMaps().find((y) => y.id === copies.get(e.chamber)?.link) : undefined;
   if (!e || !x || !(await askSure(`Delete "${x.name}"?`, "Delete", "Cancel"))) return;
@@ -3861,7 +3861,7 @@ function needsSave(): boolean {
   return dr.count[0] < dr.assign.length && !(link && myMaps().some((x) => x.id === link));
 }
 
-/** Leaving a new map (user, 2026-12-26: asked on the way out): true once it was saved or given up, false to go on editing. */
+/** Leaving a new map (asked on the way out): true once it was saved or given up, false to go on editing. */
 function askSave(): Promise<boolean> {
   stopOptimizing?.(); // (its map so far is kept)
   const e = edit!, ch = e.chamber, given = copies.get(ch)?.name, mine = new Set(myMaps().filter((x) => x.state === STATE).map((x) => x.name));
@@ -3979,7 +3979,7 @@ function showShare() {
   });
   body.querySelector('[data-act="file"]')!.addEventListener("click", () => { const now = shownMap(); if (now) { saveFile(now); say("Saved the map file."); } });
   const planOf = (now: ShownMap) => ({ state: STATE, chamber: now.chamber, label: now.chamber === CUSTOM ? "Custom" : data.enacted[now.chamber].label, seats: now.seats, assign: now.assign, precincts: data.precincts });
-  // about how large each file is, filled in once known (user, 2026-12-29)
+  // about how large each file is, filled in once known
   const shown = shownMap()!, sizeOf = (b: number) => (b < 999.5e3 ? `${int(Math.max(1, Number((b / 1e3).toPrecision(2))))} KB` : `${(b / 1e6).toFixed(b < 9.95e6 ? 1 : 0)} MB`);
   void import("./export").then(({ fileSizes }) => fileSizes(planOf(shown), data.graph)).then((s) => {
     if (s) for (const b of body.querySelectorAll<HTMLElement>(".export-menu button")) b.append(` (${sizeOf(s[b.dataset.format as ExportFormat])})`);
@@ -4008,7 +4008,7 @@ function resetShown() {
   if (electionId !== BASE_ELECTION || colorGroup || swingFrom) void setElection(BASE_ELECTION);
 }
 
-/** "Shown" is offered everywhere but in the Districts coloring of a map being edited (user, 2026-12-10). */
+/** "Shown" is offered everywhere but in the Districts coloring of a map being edited. */
 function syncShownVisible() {
   if (!STATE) return;
   const any = electionList.length > 0 || demo !== null;
@@ -4054,7 +4054,7 @@ function applyDrawStyle() {
 }
 
 /** The focused district's pieces, each in its own color (piece-fill), or the usual colors back. As the district view's
- *  layers (focus.ts, 2026-12-22; user, 2026-12-24): only that district's precincts get a state, and the layers switch
+ *  layers (focus.ts, 2026-12-22): only that district's precincts get a state, and the layers switch
  *  with plain opacities, instead of a new color on every precinct in the state. */
 function applyPieceFocus() {
   if (!map?.getLayer("piece-fill")) return;
@@ -4082,7 +4082,7 @@ function markSelected(on = true) {
   }
 }
 let pulsing = 0;
-/** The tour's step 5 (user, 2026-12-27: only there): the selected district pulses until the visitor paints. */
+/** The tour's step 5 (only there): the selected district pulses until the visitor paints. */
 function pulseSelected(on: boolean) {
   clearInterval(pulsing);
   let up = false;
@@ -4179,7 +4179,7 @@ function renderDrawPanel() {
   void ch;
 }
 
-/** Districts in more than one piece (user, 2026-12-26: a warning), as words; a click while editing shows the first one's pieces. */
+/** Districts in more than one piece (a warning), as words; a click while editing shows the first one's pieces. */
 function pieceWarnings(assign: ArrayLike<number>, seats: number): string[] {
   const parts = usablePieces(assign, seats, true), split: number[] = [];
   for (let d = 1; d <= seats; d++) if (parts[d] > 1) split.push(d);
@@ -4262,7 +4262,7 @@ function renderDrawChip() {
     (switchedBefore() ? "" : `<span class="muted keys">right-click: select · [ ]: cycle</span>`);
 }
 
-/** The hint above goes once the visitor has switched districts that way (user, 2026-12-29); the bubbles by the tools still say how. */
+/** The hint above goes once the visitor has switched districts that way; the bubbles by the tools still say how. */
 const SWITCHED = "mander:switched-district";
 let switched: boolean | null = null;
 function switchedBefore(): boolean {
@@ -4309,7 +4309,7 @@ function scheduleSave() {
         const entry: MyMap = { ...mine, id: old?.id ?? newId(), name: nm.name, state: code, chamber: CUSTOM, nat };
         if (writeMyMaps([...list.filter((x) => x !== old), entry])) void keepHistory(entry.id, { plan, ...dr.history });
         else $("draw-status").textContent = "Browser storage is full, so this drawing isn't saved. Delete a saved map, or download this one with Share.";
-      } else if (link && myMaps().some((x) => x.id === link)) { // (a map in My maps: saved as it is drawn on; user, 2026-12-26)
+      } else if (link && myMaps().some((x) => x.id === link)) { // (a map in My maps: saved as it is drawn on)
         const list = myMaps(), old = list.find((x) => x.id === link)!;
         if (writeMyMaps([...list.filter((x) => x !== old), { ...old, ...mine }])) {
           minePlans.set(link, { saved: mine.saved, plan: Uint16Array.from(dr.assign) });
@@ -4485,7 +4485,7 @@ function shareUrl(m: ShownMap): string {
   return `${location.origin}${location.pathname}?${DATA_QS}state=${STATE}#m=${m.chamber}.${size}${code}.v${stampOf(data)}`;
 }
 
-// ---- Custom maps (user, 2026-12-25): any number of districts with a population limit of the visitor's own. They are a
+// ---- Custom maps: any number of districts with a population limit of the visitor's own. They are a
 // chamber of their own (CUSTOM) in every state, without enacted, random or optimized maps.
 let customTol = 0.05; // the population limit of the custom map open now
 let shownTol = 0.05; // of the custom map shown in View
@@ -4596,7 +4596,7 @@ function wireCustomBox() {
   $("custom-nat").addEventListener("click", (e) => { if ((e.target as HTMLElement).closest("button")) showUS(); }); // (back to the national map)
 }
 
-// ---- the visitor's own maps while viewing (user, 2026-12-26: any of them, from the My maps popup). A map with as many districts as
+// ---- the visitor's own maps while viewing (any of them, from the My maps popup). A map with as many districts as
 // the chamber is shown as one of its plans; any other through the custom chamber, with the chamber's button still marked
 let minePick = ""; // a saved map's id, "draw:<chamber>" for an unsaved one, or "shared" (from a link or a file)
 let mineHost: View | "" = ""; // the chamber whose button is marked meanwhile
@@ -4653,7 +4653,7 @@ function mineAssignment(): ArrayLike<number> | null {
   return null;
 }
 
-// ---- national maps (user, 2026-12-25): one custom map per state
+// ---- national maps: one custom map per state
 /** A state's part of the national map shown (national.ts). */
 async function ownPart(s: NatSetting, abbr: string, n: number): Promise<{ seats: number; assign: ArrayLike<number> | null; reps?: number[] } | null> {
   await flushSave();
@@ -4743,7 +4743,7 @@ function loadNatFile(f: NatFile) {
   showNatMap(m.id);
 }
 
-// ---- My maps (user, 2026-12-25): named maps kept in this browser, one list for every state; no account and no server
+// ---- My maps: named maps kept in this browser, one list for every state; no account and no server
 /** What to open once the state's data is in. */
 interface Pending { map?: MyMap; nat?: string; look?: boolean; shared?: SharedMap; csv?: { file: DistrictCsv; name: string } } // (nat: the state's part of a national map, edited unless `look`)
 let pendingOpen: Pending | null = null;
@@ -4799,7 +4799,7 @@ function notice(title: string, text: string) {
 }
 
 let everyState = false; // My maps lists every state's maps, not only the open state's
-/** The open state's saved maps, or with All states every state's in alphabetical order (user, 2026-12-29); all of them on the national map. */
+/** The open state's saved maps, or with All states every state's in alphabetical order; all of them on the national map. */
 function showMyMaps(message = "", every = everyState) {
   if (drawing) return;
   closeNotice();
@@ -4833,7 +4833,7 @@ function showMyMaps(message = "", every = everyState) {
 /** The chambers a new map can be of. */
 const newKinds = () => Object.entries(data.enacted).filter(([k, c]) => (k === CUSTOM ? TRIAL : c.seats > 1));
 
-/** Load from file: the kinds of file accepted, each opening the file chooser (user, 2026-12-26). */
+/** Load from file: the kinds of file accepted, each opening the file chooser. */
 let fileToDraw = false; // the file is opened in Draw (asked for there), not in Explore
 function showLoadFile(toDraw = false) {
   closeNotice();
@@ -4917,7 +4917,7 @@ function closeNotice() {
   f?.();
 }
 
-/** Localhost only (user, 2026-12-28): a Submit button while editing. The drawn map competes with the chamber's best maps
+/** Localhost only: a Submit button while editing. The drawn map competes with the chamber's best maps
  *  (vite.config.ts submitPlan), then a list of the settings it won or came close in. */
 function addSubmit() {
   const b = document.createElement("button");
@@ -4930,7 +4930,7 @@ function addSubmit() {
     const dr = drawings.get(view), code = STATE, chamber = view;
     if (!dr || chamber === CUSTOM) { notice("Can't submit this map", "Only maps of the state's own chambers can be submitted."); return; }
     if (dr.count[0] > 0) { notice("Can't submit this map yet", "Every precinct needs a district first."); return; }
-    localStorage.removeItem("mander:author"); // (names are no longer kept; user, 2026-12-29)
+    localStorage.removeItem("mander:author"); // (names are no longer kept)
     const file: PlanFile = { format: "mander-plan", version: 1, state: code, chamber, election: data.precincts.election, seats: dr.seats,
       n_precincts: dr.assign.length, data: stampOf(data), assignment: Array.from(dr.assign) };
     b.disabled = true; b.textContent = "Submitting…";
@@ -5134,7 +5134,7 @@ function wireDraw() {
   renderOptControls();
 }
 
-/** Statehouses (user, 2026-12-30): the seats for a majority, a supermajority and blocking one, whose chances the polisher protects in
+/** Statehouses: the seats for a majority, a supermajority and blocking one, whose chances the polisher protects in
  *  place of seats at a margin; undefined elsewhere. */
 const powerSeats = (): number[] | undefined => optimized?.meta.plans.find((e) => e.kind === "power")?.power_seats;
 
@@ -5149,8 +5149,8 @@ function renderOptControls() {
   const odds = powerSeats();
   $("opt-margin").hidden = optSettings.target === "none" || Boolean(odds); // (Unbiased counts no seats)
   for (const [t, x] of [["dem", "D"], ["rep", "R"]]) document.querySelector(`#opt-target [data-target="${t}"]`)!.textContent = `Protect ${x} ${odds ? "odds" : "seats"}`;
-  // compactness: the site's levels (keeping counties whole: the county ones, a share of the most compact county-following map;
-  // user, 2026-12-30); without optimized maps only "no limit", and no county limit
+  // compactness: the site's levels (keeping counties whole: the county ones, a share of the most compact county-following map);
+  // without optimized maps only "no limit", and no county limit
   const levels = optimized ? floorLevels(optimized, optSettings.county) : [0];
   $("opt-county-row").hidden = !optimized;
   $<HTMLInputElement>("opt-county").checked = optSettings.county;
@@ -5283,11 +5283,11 @@ function standings(assign: ArrayLike<number>, seats: number): Standing[] {
   return out;
 }
 
-// ---- Evaluate (user, 2026-12-22; on localhost only, beside Submit, since 2027-01-01): a drawn map against one of the site's options, beside the site's best and the
+// ---- Evaluate (on localhost only, beside Submit, since 2027-01-01): a drawn map against one of the site's options, beside the site's best and the
 // enacted map. Gerrymanders: the highest compactness level the map meets, counties kept when it is within the split
 // limit; fair maps: their own level (the score ported in fairscore.ts, the same tie-breaker added).
 const EVAL_MARGINS: [number, string][] = [[-0.05, "In reach"], [0, "Any margin"], [0.025, "+5"], [0.05, "+10"], [0.075, "+15"], [0.1, "+20"]];
-const evalSel = { option: "compact", margin: 0 }; // (nothing partisan until chosen; user, 2026-12-30)
+const evalSel = { option: "compact", margin: 0 }; // (nothing partisan until chosen)
 
 /** The options the chamber has maps for: [id, label]; gerrymanders "gerry_dem" / "gerry_rep", fair maps by kind. */
 function evalOptions(): [string, string][] {
@@ -5379,7 +5379,7 @@ function evalGerry(target: "dem" | "rep", margin: number, mine: ArrayLike<number
   let rows: EvalRow[];
   if (margin === 0) {
     rows = [{ label: `${party} seats won`, weight: "ranked first", cells: won.map(String), nums: won, better: 1 }, ...tie];
-  } else if (margin > 0) { // seats past the line, then seats won, then the tie-breaker (user, 2026-12-28)
+  } else if (margin > 0) { // seats past the line, then seats won, then the tie-breaker
     const past = keys.map((k) => k.winsCount);
     rows = [{ label: `${party} seats won by ${Math.round(margin * 200)}+ points`, weight: "ranked first", cells: past.map(String), nums: past, better: 1 },
       { label: `${party} seats won`, weight: "ranked second", cells: won.map(String), nums: won, better: 1 }, ...tie];
@@ -5633,7 +5633,7 @@ function toggleOptimize(random = false) {
     usable, land: landE,
     // the water term (fewer detached pieces): the pipeline's search weight, the site's ranking weight in the tidy phase
     water: { search: 0.25, tidy: tw.water, cap: Math.max(1, Math.round(tw.water_cap * K), tw.water_cap_min) },
-    keepSeats: !unbiased, // (protecting a party: never gives one of its seats away -- user, 2026-12-09)
+    keepSeats: !unbiased, // (protecting a party: never gives one of its seats away)
     unbiased,
     county: ctyIdx, splitCap: county ? splitCap : undefined, power,
   };
@@ -5706,7 +5706,7 @@ function toggleOptimize(random = false) {
     const ranked = results.filter((r) => r.feasible).map((r) => ({ r, k: keyOf(r.assign) }))
       .filter((x) => meets(x.r.assign, x.k)).sort((x, y) => better(x.k, y.k));
     if (!ranked.length) {
-      // the limits weren't all met: the best it got is kept, whatever it misses, never the drawing as it was (user, 2026-12-26)
+      // the limits weren't all met: the best it got is kept, whatever it misses, never the drawing as it was
       const got: { assign: ArrayLike<number>; past?: number }[] = results.length ? results : snapshots.filter((s) => s !== null);
       const top = got.map((r) => ({ r, k: keyOf(r.assign) }))
         .sort((x, y) => Number(whole(y.r.assign)) - Number(whole(x.r.assign)) || (x.r.past ?? 0) - (y.r.past ?? 0) || Math.max(x.k.maxDev, tol + 1e-9) - Math.max(y.k.maxDev, tol + 1e-9) || (county ? Math.max(splitsOf(x.r.assign), splitCap) - Math.max(splitsOf(y.r.assign), splitCap) : 0) || Math.min(y.k.ppMean, ppFloor) - Math.min(x.k.ppMean, ppFloor) || better(x.k, y.k))[0]; // (then the closest to the compactness level)
@@ -5738,7 +5738,7 @@ function toggleOptimize(random = false) {
       const m = e.data;
       if (!optWorkers) return;
       if (m.type === "try") {
-        // nothing better for a second: a map being tried shows for 0.4 s, then the best one again (user, 2026-12-30)
+        // nothing better for a second: a map being tried shows for 0.4 s, then the best one again
         const now = performance.now();
         if (now - lastPreview < 1000) return;
         lastPreview = now;
@@ -5764,7 +5764,7 @@ function toggleOptimize(random = false) {
         w.terminate();
         done[wi] = true;
         if (++finished === nW) finalize();
-        // one map has every requirement: the other searches get as long again, then the best map so far counts (user, 2026-12-30)
+        // one map has every requirement: the other searches get as long again, then the best map so far counts
         else if (m.type === "done" && m.feasible && !endTimer && meets(m.assign, keyOf(m.assign))) {
           endTimer = window.setTimeout(() => {
             if (!optWorkers || finished === nW) return;

@@ -1,4 +1,4 @@
-"""Repair broken best maps with as few changes as possible (2026-12-15, user's design).
+"""Repair broken best maps with as few changes as possible (2026-12-15).
 
     MANDER_TRIAL=1 .venv/bin/python pipeline/optimize/repair_maps.py AL congress --src data/trial_stage/AL --out DIR [--seconds 30]
     MANDER_TRIAL=1 .venv/bin/python pipeline/optimize/repair_maps.py AL congress --harder --src DIR --out DIR2

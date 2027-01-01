@@ -1,4 +1,4 @@
-// The map's search box (user, 2026-12-29): cities and ZIP codes from a list built into the site (pipeline/site/places.py), street
+// The map's search box: cities and ZIP codes from a list built into the site (pipeline/site/places.py), street
 // addresses from the Census Bureau's geocoder, asked when what is typed starts like an address. The visitor always picks from the list:
 // a street without its city fits many places.
 import { dataUrl, tryJSON } from "../shared/data";

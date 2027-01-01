@@ -17,7 +17,7 @@ const DEM_STOPS: [number, string][] = [
   [0.8, "#0e3d7e"],
 ];
 
-// An independent in the Democrat's place (user, 2026-12-18: Nebraska's and South Dakota's 2026 Senate races, an
+// An independent in the Democrat's place (Nebraska's and South Dakota's 2026 Senate races, an
 // independent against a Republican): the blue arm becomes a yellow one at the same lightness steps.
 const IND_STOPS: [number, string][] = [
   ...DEM_STOPS.filter(([s]) => s <= 0.5),
@@ -56,7 +56,7 @@ export function shareColorExpression(stateKey: string, stops: [number, string][]
   ];
 }
 
-/** The map value of a place where the third candidate came first (user, 2026-12-25): 2 + its share of the votes of the top two;
+/** The map value of a place where the third candidate came first: 2 + its share of the votes of the top two;
  *  else the two main candidates' share v itself. tp: the two main candidates' votes. */
 export function thirdValue(v: number, tp: number, third: number): number {
   const top = tp > 0 ? Math.max(v, 1 - v) * tp : 0;
@@ -64,11 +64,11 @@ export function thirdValue(v: number, tp: number, third: number): number {
 }
 
 /** Always Democratic blue against Republican red (the other states' presidential vote while a state shows a race with an
- *  independent; user, 2026-12-23). */
+ *  independent). */
 export const presShareColorExpression = (stateKey: string): unknown => shareColorExpression(stateKey, DEM_STOPS);
 
 /** 2026 results by district: the margin's color, or a party's flat color for a race without a Democrat against a
- *  Republican: the scale's deepest shade where only that party ran (user, 2026-12-29). */
+ *  Republican: the scale's deepest shade where only that party ran. */
 export const RESULT_FLAT = { D: 10, R: 11, I: 12, onlyD: 13, onlyR: 14 };
 export function resultColorExpression(stateKey: string): unknown {
   const v = ["coalesce", ["feature-state", stateKey], -1];
@@ -77,7 +77,7 @@ export function resultColorExpression(stateKey: string): unknown {
 }
 
 /** Gerrymander grades by state (statescores.ts scoreValue): the favored party's color; no party: white for an A+, then light grays for
- *  A, A− and B+ or lower; one-seat states: a darker gray (user, 2026-12-29). */
+ *  A, A− and B+ or lower; one-seat states: a darker gray. */
 export function gradeColorExpression(stateKey: string): unknown {
   const v = ["coalesce", ["feature-state", stateKey], -1];
   return ["case", ["<", v, 0], "#a8a8a8", [">=", v, 10], ["step", v, "#f7f7f7", 14, "#e6e6e6", 17, "#dcdcdc", 20, "#d0d0d0"],
@@ -115,17 +115,17 @@ function colorAt(v: number, stops: [number, string][]): string {
   return stops[stops.length - 1][1];
 }
 
-/** Swing maps (user, 2026-12-12): the shift in two-party margin from 2020 to 2024, in points; the scale's full red
- *  and blue at ±30 points (user, 2026-12-22; was 15), gray at no shift. Stored as a feature-state in 0..1 (0.5 = no shift;
+/** Swing maps: the shift in two-party margin from 2020 to 2024, in points; the scale's full red
+ *  and blue at ±30 points (was 15), gray at no shift. Stored as a feature-state in 0..1 (0.5 = no shift;
  *  negative = no data). */
-export const SWING_MAX = 30; // (user, 2026-12-22: was 15, saturated easily)
+export const SWING_MAX = 30; // (was 15, saturated easily)
 export const SWING_STOPS: [number, string][] = [
   [0, "#7c1616"], [0.1, "#b8302d"], [0.2, "#e65a52"], [0.3, "#f6a097"], [0.4, "#fdd3cf"],
   [0.5, "#efefef"],
   [0.6, "#cce3fd"], [0.7, "#84b9f3"], [0.8, "#338ced"], [0.9, "#1b64be"], [1, "#0e3d7e"],
 ];
 
-/** The same, gold toward an independent (a swing to a race with an independent; user, 2026-12-23). */
+/** The same, gold toward an independent (a swing to a race with an independent). */
 const SWING_IND_STOPS: [number, string][] = [
   ...SWING_STOPS.filter(([s]) => s <= 0.5),
   [0.6, "#fbeeb8"], [0.7, "#f4d66c"], [0.8, "#e0b52a"], [0.9, "#b38a12"], [1, "#73570a"],

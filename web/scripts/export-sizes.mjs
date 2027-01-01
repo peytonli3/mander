@@ -1,4 +1,4 @@
-// How large the exported files are (user, 2026-12-29): every format written for some of each state's maps, to fit the estimates
+// How large the exported files are: every format written for some of each state's maps, to fit the estimates
 // in src/map/exportsizes.json. Run again after a state's shapes or blocks change: node scripts/export-sizes.mjs [ST ...]
 // A shape file's size is about base + slope x the length of the lines between districts (km), the state's outline being in base.
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";

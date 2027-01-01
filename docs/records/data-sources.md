@@ -33,7 +33,7 @@ All retrieved 2026-11-27 unless noted. Raw files are cached in `data/raw/<STATE>
 
 | what | URL | notes |
 |---|---|---|
-| precincts + 2024 votes | https://int.nyt.com/newsgraphics/elections/map-data/2024/national/NC-precincts-with-results.geojson.gz | NYT per-state file (same data as the national file, already filtered to NC). README: NC ✅, "official boundaries", no state-specific caveats. |
+| precincts + 2024 votes | https://int.nyt.com/newsgraphics/elections/map-data/2024/national/NC-precincts-with-results.geojson.gz | NYT per-state file (same data as the national file, already filtered to NC). Its README lists NC as done with "official boundaries" and no caveats. |
 | blocks | https://www2.census.gov/geo/tiger/TIGER2020/TABBLOCK20/tl_2020_37_tabblock20.zip | 236,638 blocks, POP20 total 10,439,388 |
 | county names | https://www2.census.gov/geo/docs/reference/codes2020/cou/st37_nc_cou2020.txt | |
 | official statewide totals (validation only) | https://s3.amazonaws.com/dl.ncsbe.gov/ENRS/2024_11_05/results_pct_20241105.zip | NC State Board of Elections certified results. Public record; no license stated. Harris 2,715,375 / Trump 2,898,423. |
@@ -197,7 +197,7 @@ Configured in `pipeline/core/states.py`; each gets a full section here once buil
   downloads short). Until `data/raw/TX/baf_congress.zip` exists, Texas builds its legislature only (`states.py`).
 - **Connecticut:** results by town; counties replaced by the nine planning regions (Census 2022 county
   equivalents) for county-split counts; towns split by enacted plans as in Maine.
-- **Connecticut and Hawaii, rebuilt from block groups (2026-12-22, user):** towns (CT, 488 units) and NYT
+- **Connecticut and Hawaii, rebuilt from block groups (2026-12-22):** towns (CT, 488 units) and NYT
   precincts (HI, 250) were too coarse for the legislative chambers: even the enacted maps were 22-103% off their
   population limits on them, and no random maps could be drawn. Units are now the 2020 Census block groups (TIGER/Line
   `tl_2020_<fips>_bg.zip`; `pipeline/sources/prep/prep_block_groups.py`), split along enacted district lines where a plan cuts
@@ -208,10 +208,10 @@ Configured in `pipeline/core/states.py`; each gets a full section here once buil
   Open-water block groups (Census tracts 9900 and up: no residents; 4 in Connecticut, 25 in Hawaii) are left out as units
   in every block-group state (2026-12-24): kept as units, they let districts connect across the sea.
 - **Maine, Rhode Island, New Hampshire, Montana, Wyoming, North Dakota and South Dakota, rebuilt from block groups
-  (2026-12-24, user):** the same sources and method as Connecticut and Hawaii (TIGER/Line 2020 block groups; RDH 2024
+  (2026-12-24):** the same sources and method as Connecticut and Hawaii (TIGER/Line 2020 block groups; RDH 2024
   results by block, summed), because their towns or precincts were too coarse for a legislative chamber. Water: USGS National
   Hydrography Dataset state files (`NHD_H_<State>_State_Shape.zip`, prd-tnm.s3.amazonaws.com), public domain. All are
-  built. Mississippi was planned too, but keeps its precincts (user, 2026-12-24). Alaska's and Maine's House also get water links joining the parts of a few
+  built. Mississippi was planned too, but keeps its precincts (2026-12-24). Alaska's and Maine's House also get water links joining the parts of a few
   enacted districts (`pipeline/build/add_enacted_links.py`), run again after any rebuild.
 - **Alaska:** precinct results from the Division of Elections (`ENRbyPrecinct.csv`, saved by hand), with absentee,
   early and questioned ballots reported per House district allocated to precincts by
@@ -249,7 +249,7 @@ Configured in `pipeline/core/states.py`; each gets a full section here once buil
 - **BDistricting** (Brian Olson, https://bdistricting.com/2020/), 2020 neutral compact plans per chamber,
   `https://bdistricting.com/2020/<ST>_<Chamber>/solution.zip` (block assignment CSV, districts numbered from 0).
   CC BY-SA 3.0. Snapped to the map's precincts (majority population per precinct) and used as a starting point for
-  compact maps until 2026-12-27 (user: no longer used). Only U.S. House plans were used, in up
+  compact maps until 2026-12-27 (no longer used). Only U.S. House plans were used, in up
   to 39 states. The two published maps with a recorded link (both Hawaii) were replaced by a new search without them. Later searches
   did not pass the credit on, so other descendants can't be ruled out; of 3,370 distinct published House maps in those states none is
   within 2% of residents of his, 9 are within 5% (Maine, Montana), 48 within 10%. Cited on the sources page under Research.
@@ -415,7 +415,7 @@ internal point (`INTPTLAT20`/`INTPTLON20` of the state's TIGER block file); no b
 | NC | 2021 plan SL 2021-174, invalidated 2022-02-04 (*Harper v. Hall*) | RDH "2021 North Carolina Congressional Districts Plan - Invalidated on February 4, 2022" (shapes) | 0.000% |
 | MO | 2025 plan HB 1, rejected by voters 2026-11-03 | RDH "2025 Missouri Congressional Districts Plan" (shapes) | 0.000% |
 | VA | 2026 plan (HB 29, amended 2026-02-13), struck down with the amendment 2026-05-08 | RDH "2026 Virginia Congressional Districts Approved Plan - Overturned" (`VA cong VA Congressional Proposed - Amended.csv`) | 0.44% (Virginia counts prisoners at home; likely the cause) |
-| IN | 2025 plan HB 1032 (passed the House, rejected by the Senate 2025-12-11) | Text of the bill, version of the Senate committee report (`HB1032.03.COMS.pdf`, downloaded from iga.in.gov by the user 2026-12-25): counties, townships, precincts and blocks per district, matched to the 2020 Census geography header by `pipeline/sources/prep/prep_in_hb1032.py`. One block without residents isn't in the bill and takes its nearest neighbor's district | every district 753,947 or 753,948 |
+| IN | 2025 plan HB 1032 (passed the House, rejected by the Senate 2025-12-11) | Text of the bill, version of the Senate committee report (`HB1032.03.COMS.pdf`, downloaded by hand from iga.in.gov 2026-12-25): counties, townships, precincts and blocks per district, matched to the 2020 Census geography header by `pipeline/sources/prep/prep_in_hb1032.py`. One block without residents isn't in the bill and takes its nearest neighbor's district | every district 753,947 or 753,948 |
 
 ### Legislatures: changes since the Census 2024 files (checked 2026-12-25)
 Every state's plan was compared block by block with the Census Bureau's 2026 legislative files (`data/raw/_shared/sldu26.zip`,
@@ -518,7 +518,7 @@ block, from the state's DHC zip) and `pipeline/sources/census_extra.py <STATE>`,
     faint shade so every populated area is visible (only empty areas stay blank).
     Density, average age, education and income are also on the national screen (2026-12-22), by district, county or
     precinct; each state's file is read the first time one is picked. No number scale under the menu for density or
-    income (user, 2026-12-22). Whole-state hovers and the statewide fill use each state's sums
+    income (2026-12-22). Whole-state hovers and the statewide fill use each state's sums
     (`pipeline/build/build_us.py --add-extra` → `US/states_extra.json`).
 - **Education and income:** American Community Survey 2019–2023 5-year estimates, table-based summary file, national
   per-table files `acsdt5y2023-b15003.dat` (educational attainment, 25+) and `acsdt5y2023-b19001.dat` (household
@@ -531,7 +531,7 @@ block, from the state's DHC zip) and `pipeline/sources/census_extra.py <STATE>`,
     associate's degree (19–21), bachelor's (22), graduate or professional degree (23–25), each over cell 1. The color stays
     bachelor's or more. Tables downloaded again 2026-12-22 for this and deleted after the rebuild.
   - Median household income: the bracket holding the median household (e.g. "$50,000–$59,999"; top "$200,000+"),
-    no estimate within the bracket (user, 2026-12-22); colored at the bracket's middle.
+    no estimate within the bracket (2026-12-22); colored at the bracket's middle.
   - Hover breakdown (2026-12-22): households in the national exit polls' income groups (under $30,000, $30,000–$49,999,
     $50,000–$99,999, $100,000–$199,999, $200,000 or more), all on Census bracket edges.
   - Each block group's estimates are shared out to its blocks by adults (DHC), then summed into precincts. Small
@@ -557,7 +557,7 @@ map passed by both parties) or a court. One-seat states have no label. Where the
 
 - Loyola calls the Idaho, Montana and Washington commissions independent; Brennan counts them as political, since party
   leaders choose the members. They are labeled bipartisan.
-- Cases the final-say rule didn't settle (user, 2026-12-17): Iowa "Nonpartisan staff, passed by Republicans"; Ohio's current
+- Cases the final-say rule didn't settle (2026-12-17): Iowa "Nonpartisan staff, passed by Republicans"; Ohio's current
   maps, the Wisconsin legislature and the New York Assembly "Bipartisan"; Alaska "Independent commission".
 - Mississippi's legislative maps are the ones adopted 2026-12-11.
 
@@ -622,11 +622,11 @@ Built by `pipeline/sources/elections2026.py <STATE> sen2026|gov2026` (`--check` 
   last one left on each side. Alabama has 16 pairs by hand (`BY_HAND`).
 - **Sharing votes.** A result covering several map precincts is shared by their 2024 votes with one shift in lean (`elections.allocate`). Votes
   counted countywide (absentee, vote centers) go to the whole county; a precinct not found, to the parts of its county no other result covers.
-- **2026 U.S. House winners** (user, 2026-12-29; `pipeline/site/results_2026.py` -> `web/src/map/house2026.json`, shown in the current
+- **2026 U.S. House winners** (2026-12-29; `pipeline/site/results_2026.py` -> `web/src/map/house2026.json`, shown in the current
   districts' popups): Call the Map's races.csv as of 2026-12-26 (CC BY 4.0; 136 of the 435 rows civicAPI's, 13 of Ohio's from Wikipedia's
   table). Winners only: 260 D, 175 R. Checked: 435 districts, the seat counts, and each district's 2026 share against its 2024 one, so that the numbers
   are those of the maps on the site. Names shortened to the ones in common use. Vacancies since the election aren't tracked.
-- **2026 results by district** (user, 2026-12-29; `pipeline/site/results_2026.py` -> `<ST>/results2026.json`, `US/results2026.json`): Call the
+- **2026 results by district** (2026-12-29; `pipeline/site/results_2026.py` -> `<ST>/results2026.json`, `US/results2026.json`): Call the
   Map's races.csv (U.S. House) and legislatures.csv (read 2026-12-28; CC BY 4.0; state election offices, 1,868 rows civicAPI's). Not used:
   chambers with only special elections (KS, NM and SC senates, VA house, LA, MS), Nebraska's legislature (no parties on its ballot), and the lower
   chambers of MD, ND, NH, SD and all of VT (not on the site). Numbers matched by hand: Massachusetts' senate (D01-D40), Alaska's senate (letters),
@@ -634,7 +634,7 @@ Built by `pipeline/sources/elections2026.py <STATE> sen2026|gov2026` (`--check` 
   district click view (`<ST>/results2026_counties.json`): its counties.csv, all 435 races but the unopposed ones without votes; Alaska by state house
   district. Short of the certified totals where the county count is older: Ohio 1-2.5%, Kansas 1.4-1.9%, CT-2 3%, CT-3 8%. Checked against each district's 2024 share; Massachusetts also by county names. No winner yet in the source:
   Georgia house 161, Texas house 61 and 93.
-- **Rule for publishing** (Claude's choice, after Call the Map's own): at most 5% of votes in precincts that can't be found, not counting
+- **Rule for publishing** (after Call the Map's own): at most 5% of votes in precincts that can't be found, not counting
   votes the office itself reports countywide.
 - **Checks.** Statewide totals equal the official ones, except Kansas (0.04% short), Pennsylvania (under 0.01% over) and Rhode Island (0.3% short).
   Method test on South Carolina, against RDH's own block file: 0.08 points average difference in lean, 99.5% of votes within 2 points, every U.S. House
@@ -667,11 +667,11 @@ their votes shared over their map precincts by 2024 votes (70% of 2024 votes are
 are joined (`WI_JOINED`): Oconomowoc town with Lac La Belle, Rockland and Wrightstown towns with Greenleaf, Campbell (now French Island), Bloomfield town
 with the village, and Sheboygan town. Under 0.01% of votes are in new wards not found. Correlation with the 2024 lean: 0.984.
 
-**Tennessee Senate.** Tennessee Secretary of State, "Results by Precinct Spreadsheet" (https://sos.tn.gov/elections/results), saved by the user 2026-12-27;
+**Tennessee Senate.** Tennessee Secretary of State, "Results by Precinct Spreadsheet" (https://sos.tn.gov/elections/results), downloaded by hand 2026-12-27;
 `data/raw/manual2026/TN/20261103ResultsbyPrecinct.xlsx`. Bradshaw 887,623, Hagerty 1,138,901 (0.05% over Call the Map's county totals). Governor: the
 official count is due in January 2027.
 
-**Texas Senate and governor** (approximate; user's decision, 2026-12-27, over the 5% rule: `APPROXIMATE` in the importer). Talarico 5,469,589, Paxton 4,264,336;
+**Texas Senate and governor** (approximate; over the 5% rule, included since 2026-12-27: `APPROXIMATE` in the importer). Talarico 5,469,589, Paxton 4,264,336;
 Hinojosa 5,252,998, Abbott 4,540,484. Precinct results for 167 of 254 counties: OpenElections (164; `data/raw/TX/2026/openelections/`), Dallas and Tarrant from
 OpenData's copies of the counties' files (https://tryopendata.ai/datasets/opendata/tx-county-precinct-results-2026-general), Angelina read from the county's PDF.
 Boundaries: Texas Legislative Council, Precincts26G (https://data.capitol.texas.gov/dataset/precincts, CC BY). The other 87 counties: Call the Map's county
@@ -685,7 +685,7 @@ new precincts, both agree poorly. Kentucky fails this in Daviess, Pike and Knox 
 
 Built by `pipeline/sources/elections.py <STATE> pres2020` (`rdh_pres2020`); shown as "President 2020" (Biden–Trump).
 
-- **Source, every state (user's choice, 2026-12-10):** the Redistricting Data Hub (used with permission),
+- **Source, every state (since 2026-12-10):** the Redistricting Data Hub (used with permission),
   "<State> 2020 General Election Results Disaggregated to the 2020 Block": VEST's 2020 precinct results (votes
   reported only for a county or district are placed into precincts, so totals match the certified results), split
   by RDH over each precinct's Census 2020 blocks in proportion to voting-age population minus prison population
@@ -760,7 +760,7 @@ Built by `pipeline/sources/elections.py <STATE> pres2020` (`rdh_pres2020`); show
   Louisiana or Virginia and leaves out countywide absentee votes in some states; its raw file stays in
   `data/raw/US/nyt_precincts_2020.geojson.gz`.
 
-**National screen, 2020 option** (user, 2026-12-10): the statewide fills, national popular vote and Electoral
+**National screen, 2020 option** (2026-12-10): the statewide fills, national popular vote and Electoral
 College use the FEC's 2020 table 2 (`build_us.py --add-2020` adds `dem20`, `rep20`, `total20`, `ev20`, `ev_dem20`,
 `ev_rep20` to `US/states.geojson`; Maine and Nebraska are written "ME*", "NE*" there). Electoral votes are 2020's own
 (2010 census), so no swing gives 306–232 as cast. The House, Precincts and Counties views use each state's

@@ -1,4 +1,4 @@
-"""Keeps visitors' saved maps when a state's precincts are rebuilt (user, 2026-12-29). Run once after each rebuild, with a copy of the
+"""Keeps visitors' saved maps when a state's precincts are rebuilt. Run once after each rebuild, with a copy of the
 state's data from before it:
 
     .venv/bin/python pipeline/build/precinct_versions.py ST data/backup/<before>/ST

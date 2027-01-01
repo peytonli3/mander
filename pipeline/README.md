@@ -10,7 +10,7 @@ Each script's opening comment says what it does and how to call it. Heavy jobs s
 | `sources/` | downloads and input data: Redistricting Data Hub, other elections, Census groups and ages, plan files; `prep/` has one-time preparation for single states |
 | `build/` | from source files to a state's map: precincts, links, borders, tiles, exports, the national map, and the checks |
 | `ensembles/` | the random maps |
-| `optimize/` | the searched maps: `optimize.py` (search and selection), `scheduler.py` (long runs), `refine.py` and `climb.py` (polishing), `seats.py` (more seats), `rebuild.py` (keeping maps when precincts or limits change); `native/` has their C code, `rustrecom/` our patch to the search engine |
+| `optimize/` | the searched maps: `optimize.py` (search and selection), `scheduler.py` (long runs), `refine.py` and `climb.py` (polishing), `seats.py` (more seats), `rebuild.py` (keeping maps when precincts or limits change); `native/` has their C code, `rustrecom/` the patch to the search engine |
 | `site/` | numbers and drawings for the home, Findings and Sources pages |
 
 It is a Python package, installed in place by the setup in the main [README](../README.md) (`uv pip install -p .venv -e .`), so files import

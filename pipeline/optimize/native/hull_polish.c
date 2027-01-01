@@ -27,18 +27,18 @@ int pieces(i32 n,const i32*x,const i32*adj,const i32*a,i32 d){room(n);stamp+=2;i
     while(h<t){i32 v=queue[h++];for(i32 e=x[v];e<x[v+1];e++){i32 w=adj[e];if(a[w]==d&&mark[w]!=S){mark[w]=S;queue[t++]=w;}}}}
   return c;}
 static double WP=20,WP2=2000,WV=20,WV2=2000;
-// splits over the cap (user, 2026-12-18: may be crossed along the way; finished maps must meet it): each costs what a
+// splits over the cap (may be crossed along the way; finished maps must meet it): each costs what a
 // district 1% of the ideal population out of range costs
 static inline double f_spl(i32 s,i32 cap){return cap>=0&&s>cap?(s-cap)*(WP*0.01+WP2*0.0001):0;}
 // even population (metrics.tidy_terms "pop"): W per district at the limit (TOL), in proportion below it
 static double WE=0,TOL=1; void set_pop(double w,double tol){WE=w;TOL=tol;}
 static inline double f_pop(double P,double lo,double hi,double id){double b=WE>0?WE*fmin(fabs(P/id-1)/TOL,1):0,e=P>hi?(P-hi)/id:P<lo?(lo-P)/id:0;return b+WP*e+WP2*e*e;}
 static inline double f_vote(double D,double V,double thr,double top){double t=D/V,e=t>top?t-top:thr-t;return e>0?WV*e+WV2*e*e:0;}
-// the ranking's seat term (2026-12-19, user: the repair rewards safer seats as the site's ranking does): span 0 ("Any", and
+// the ranking's seat term (the repair rewards safer seats as the site's ranking does): span 0 ("Any", and
 // +5..+20's small safety part): a won seat's margin / (margin + 10 points) (metrics.seat_safety); span < 0: win chance on the normal curve of width -span centered on c
 // (In reach, 2026-12-24: the margin is counted from its own line, set_line)
 static double LINE=0.5; void set_line(double t){LINE=t;}
-// every setting but "Any" (user, 2026-12-24, metrics.line_safety): full credit up to AT, CUSH times that beyond it (set_cushion)
+// every setting but "Any" (metrics.line_safety): full credit up to AT, CUSH times that beyond it (set_cushion)
 static double AT=1,CUSH=1; void set_cushion(double at,double c){AT=at;CUSH=c;}
 static inline double safe(double D,double V,double span,double c){double t=D/V;
   if(span<0)return 0.5*(1+erf((t-c)/(-span)*M_SQRT1_2)); double m=t-LINE;if(m<=0)return 0;
@@ -59,7 +59,7 @@ double anneal(i32 n,i32 k,const i32*nx,const i32*nadj,const double*nlen,const i3
     if(cc[(size_t)d*nc+county[u]]++==0)pr[county[u]]++;
     for(i32 e=nx[u];e<nx[u+1];e++)if(a[nadj[e]]!=d)R[d]+=nlen[e];}
   i32 spl=0; for(i32 c=0;c<nc;c++)if(pr[c]>1)spl+=pr[c]-1;
-  // wsafe2 (+5..+20, user 2026-12-20): "Any"'s safety curve for every seat won, on top of the win chances
+  // wsafe2 (+5..+20): "Any"'s safety curve for every seat won, on top of the win chances
   double S=0,Z=0,Z2=0; for(i32 d=0;d<k;d++){S+=R[d]*R[d]/(4*M_PI*A[d]);Z+=safe(D[d],V[d],span,zbase);Z2+=safe(D[d],V[d],0,0);}
   // the land links between two active districts (both directions), kept up to date: only those are drawn
   i32 M=lx[n],*pos=malloc(4*(size_t)M+4),*lst=malloc(4*(size_t)M+4),*own=malloc(4*(size_t)M+4),*rev=malloc(4*(size_t)M+4),m=0;
