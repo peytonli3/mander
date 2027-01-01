@@ -667,6 +667,9 @@ setting and compactness level.
   browser. Submitted maps already in use stay.
 - 2026-12-25 (user): shared links store only what a model can't guess from the neighbors, the county, how full each district is
   and the enacted map (web/src/map/plancode.ts). Tested on 9 chambers' optimized maps: 81,281 characters in all before, 15,398 now.
+  Since 2027-01-01 a second method is tried too, and the shorter link wins: one district at a time, followed outward from its first precinct
+  with one question per neighbor ("does it go on here?"), as districts are nearly always connected. Gerrymanders' links are 8-25% shorter.
+  Districts in several pieces and unassigned precincts work with both. Older links still open (`web/tests/plancode.test.mjs`).
   They depend on the state's precincts, borders, population and enacted map: when those change, older links say so instead of
   opening. Links made before this still open.
 - 2026-12-25: exported shapes no longer carry zero-size holes or outlines that touch themselves, and the shapefile sits at
