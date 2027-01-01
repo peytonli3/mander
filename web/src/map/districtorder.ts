@@ -5,6 +5,7 @@ import { DEM, DEM_LETTER, DEM_WORD, REP, TIED, shareColor } from "../shared/colo
 import { isTied } from "../shared/metrics";
 import { type Ensemble, planAssignment } from "./ensemble";
 import { gerryBase } from "../shared/gerryscore";
+import { ordinal } from "../shared/ordinal";
 
 /** Each random map's districts' Democratic shares in order, rows of `seats` (NaN row: a district without votes). */
 function sortedShares(ens: Ensemble, seats: number, shares: Float64Array, tp: Float64Array): Float64Array {
@@ -84,11 +85,13 @@ export function rangesOf(rows: Float64Array, seats: number): RankRanges {
 }
 
 /** shares: two-party Democratic share by district number - 1 (NaN: no votes, left out). ranges: null while drawing, or
- *  for a chamber without random maps. Each column's data-d is its district, data-r its rank. */
-export function districtOrderSvg(shares: number[], ranges: RankRanges | null): string {
+ *  for a chamber without random maps. need: a statehouse's seats for a majority and a supermajority, marked by lines once
+ *  every district has votes. Each column's data-d is its district, data-r its rank. */
+export function districtOrderSvg(shares: number[], ranges: RankRanges | null, need?: ArrayLike<number>): string {
   const ds = shares.map((s, i) => ({ s, d: i + 1 })).filter((x) => x.s >= 0).sort((a, b) => a.s - b.s);
   if (!ds.length) return "";
   const rg = ranges && ranges.lo.length === ds.length ? ranges : null;
+  const marks = need && ds.length === shares.length ? need : null;
   const W = 300, H = 150, left = 37, top = 5, bottom = 5;
   const vals = [...ds.map((x) => x.s), ...(rg ? [...rg.lo, ...rg.hi] : []), 0.45, 0.55];
   const lo = Math.max(0, Math.floor(Math.min(...vals) * 20 - 0.2) / 20), hi = Math.min(1, Math.ceil(Math.max(...vals) * 20 + 0.2) / 20);
@@ -107,6 +110,13 @@ export function districtOrderSvg(shares: number[], ranges: RankRanges | null): s
       `<rect x="${x(r) - w / 2}" y="${y(rg.hi[r])}" width="${w}" height="${Math.max(1, y(rg.lo[r]) - y(rg.hi[r]))}" rx="${step > 6 ? 2 : 0}" fill="#d9d9d9"/>`));
     ds.forEach((_, r) => out.push(`<line x1="${x(r) - w / 2}" x2="${x(r) + w / 2}" y1="${y(rg.mid[r])}" y2="${y(rg.mid[r])}" stroke="#8a8a8a" stroke-width="1.5"/>`));
   }
+  if (marks) { // a party holds the majority once its districts reach past the middle, a supermajority past the far line
+    const [maj, sup] = [marks[0], marks[1]], n = ds.length;
+    const mark = (at: number, color: string) => out.push(
+      `<line x1="${left + at * step}" x2="${left + at * step}" y1="${top}" y2="${H - bottom}" stroke="${color}" stroke-dasharray="3 3"/>`);
+    mark(n / 2, "var(--ink-2)");
+    if (sup > maj) { mark(n - sup, "#b0b0b0"); mark(sup, "#b0b0b0"); }
+  }
   const R = Math.max(1.1, Math.min(4.5, step * 0.36));
   ds.forEach((c, r) => out.push(`<circle data-d="${c.d}" cx="${x(r)}" cy="${y(c.s)}" r="${R}" fill="${shareColor(c.s)}" stroke="${isTied(c.s) ? TIED : c.s > 0.5 ? DEM : REP}" stroke-width="${R > 2.5 ? 1.2 : R > 1.5 ? 0.7 : 0}"/>`));
   ds.forEach((c, r) => out.push(`<rect class="hit" x="${left + r * step}" y="0" width="${step}" height="${H}" fill="transparent" data-d="${c.d}" data-r="${r}"/>`));
@@ -115,4 +125,15 @@ export function districtOrderSvg(shares: number[], ranges: RankRanges | null): s
     <svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Districts from most Republican to most ${DEM_WORD}: ${ds.length - dem - tied} Republican, ${dem} ${DEM_WORD}${tied ? `, ${tied} tied` : ""}">${out.join("")}</svg>
     <div class="mh-axis"><span>Most Republican</span><span>Most ${DEM_WORD}</span></div>
   </div>`;
+}
+
+/** A district's place in the order, from the nearer end (r: 0 = most Republican, of n); the district that brings a party
+ *  its majority or supermajority is counted from that party's end. */
+export function rankText(r: number, n: number, need?: ArrayLike<number>): string {
+  const fromDem = n - r, fromRep = r + 1;
+  const at = (k: number) => (fromDem === k ? "D" : fromRep === k ? "R" : "");
+  const maj = need ? at(need[0]) : "", sup = need && need[1] > need[0] ? at(need[1]) : "";
+  const dem = maj || sup ? (maj || sup) === "D" : fromDem <= fromRep, k = dem ? fromDem : fromRep;
+  if (fromDem === fromRep) return `median district${maj ? " (majority seat)" : ""}`; // (an odd number of districts)
+  return `${k > 1 ? `${ordinal(k)} most` : "most"} ${dem ? DEM_WORD : "Republican"} district${maj ? " (majority seat)" : sup ? " (supermajority seat)" : ""}`;
 }

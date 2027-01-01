@@ -21,7 +21,8 @@ import { precinctLineOpacity, COARSE_ZOOM, DEFAULT_NAT, National } from "./natio
 import { type Found, type SearchBox, addSearch } from "./search";
 import { type StateScore, type StateScores, loadScores, scoreOf, scoreValue, seatValue } from "./statescores";
 import { type GerryScore, gerryGrade, gerryParty, gerryScore } from "../shared/gerryscore";
-import { type RankRanges, districtOrderSvg, orderPlans, rangesOf, rankRanges } from "./districtorder";
+import { type RankRanges, districtOrderSvg, orderPlans, rangesOf, rankRanges, rankText } from "./districtorder";
+import { ordinal } from "../shared/ordinal";
 import { marginHistogram } from "./marginhist";
 import { type CountyPart, DistrictFocus, type FocusSpec } from "./focus";
 import type { NatSetting, NatYear, SeatRow } from "./national";
@@ -84,11 +85,6 @@ const partyPts = (m: number) => `${m >= 0 ? DEM_LETTER : "R"}+${ptsAbs(m)}`;
 const pct = (x: number, digits = 1) => `${(x * 100).toFixed(digits)}%`;
 const int = (x: number) => Math.round(x).toLocaleString("en-US");
 const signedPct = (x: number) => `${x >= 0 ? "+" : "−"}${Math.abs(x * 100).toFixed(1)}%`;
-const ordinal = (x: number) => {
-  const n = Math.round(x);
-  const s = n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] ?? "th";
-  return `${n}${s}`;
-};
 
 type View = "precincts" | "counties" | string; // "precincts", "counties" or a chamber key
 /** Views that show results, not a plan: precincts, or the same precincts colored by their county. */
@@ -2869,7 +2865,7 @@ function renderSeatHero(seats: number) {
   }
   const won = shownResults();
   if (won) { // (the 2026 seats and margins; the random maps' ranges are of 2024 votes)
-    $("seat-hero").innerHTML = resultsSummary([won], seats - Object.keys(won).length) + districtOrderSvg(Array.from({ length: seats }, (_, k) => districtShare(won[k + 1])), null);
+    $("seat-hero").innerHTML = resultsSummary([won], seats - Object.keys(won).length) + districtOrderSvg(Array.from({ length: seats }, (_, k) => districtShare(won[k + 1])), null, powerSeats());
     return;
   }
   const d = result.demSeats, tied = result.tied, districts = seats, reps = result.reps;
@@ -2894,7 +2890,7 @@ function renderSeatHero(seats: number) {
       <i class="majority" style="left:50%"></i>
     </div>
     ` +
-    districtOrderSvg(Array.from({ length: districts }, (_, k) => (result!.votes[k + 1] > 0 ? result!.share[k + 1] : NaN)), currentRanges());
+    districtOrderSvg(Array.from({ length: districts }, (_, k) => (result!.votes[k + 1] > 0 ? result!.share[k + 1] : NaN)), currentRanges(), reps ? undefined : powerSeats());
 }
 
 /** The ordered district chart's random-plan ranges at the election and swing shown. A new swing first moves the last
@@ -2926,7 +2922,9 @@ function wireDistrictOrder() {
     const assign = currentAssignment();
     if (!t || !result || !assign) { hideTooltip(); if (map) clearHover(); return; }
     const d = Number(t.dataset.d), r = Number(t.dataset.r), won = shownResults(), rg = won ? null : currentRanges();
-    const share = result.share[d];
+    const share = result.share[d], n = box.querySelectorAll(".do rect.hit").length;
+    const rank = rankText(r, n, n === result.seats && !result.reps ? powerSeats() : undefined);
+    const note = `<div class="muted tt-note">${rg ? `Random maps: median and middle 90% for the ${rank}` : rank[0].toUpperCase() + rank.slice(1)}</div>`;
     markOrder(d);
     if (map) {
       setHighlight(districtEdges.get(d) ?? []);
@@ -2936,12 +2934,12 @@ function wireDistrictOrder() {
         return ids;
       });
     }
-    if (won) { showTooltip(`<div class="tt-title">District ${d} · ${marginHtml(districtShare(won[d]))}</div>` + contestRows(won[d], esc) + swingNote(), e.clientX, e.clientY); return; }
+    if (won) { showTooltip(`<div class="tt-title">District ${d} · ${marginHtml(districtShare(won[d]))}</div>` + contestRows(won[d], esc) + swingNote() + note, e.clientX, e.clientY); return; }
     showTooltip(`<div class="tt-title">District ${d} · ${marginHtml(share)}</div>` +
       voteRows(result.dem[d], result.votes[d] - result.dem[d], result.allVotes[d], swing !== 0, true, undefined,
         thirdOf(third ? Array.from(assign, (_, i) => i).filter((i) => assign[i] === d) : [])) +
       (rg ? `<div class="tt-grid"><span>Random maps</span><span style="white-space:nowrap">${marginHtml(rg.mid[r])} (${marginHtml(rg.lo[r])} – ${marginHtml(rg.hi[r])})</span></div>` : "") +
-      (rg ? `<div class="muted tt-note">Random maps: median and middle 90%</div>` : ""), e.clientX, e.clientY);
+      note, e.clientX, e.clientY);
   });
   box.addEventListener("mouseleave", () => { hideTooltip(); if (map) clearHover(); });
 }
